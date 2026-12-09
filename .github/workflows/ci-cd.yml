@@ -32,7 +32,7 @@ jobs:
 
     - name: Assert test count
       run: |
-        COUNT=$(pytest tests/ -q 2>&1 | grep -oP '^\d+ passed' | grep -oP '^\d+')
+        COUNT=$(pytest tests/ -q 2>&1 | grep -oP '\b\d+(?= passed)' | tail -1)
         EXPECTED=188
         echo "Python: $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
@@ -232,15 +232,17 @@ jobs:
     - name: Set up Python
       uses: actions/setup-python@v5
       with:
-        python-version: '3.10'
+        python-version: '3.12'
 
     - name: Install dependencies
-      run: pip install -e .
+      run: |
+        pip install --upgrade pip setuptools filelock
+        pip install -e .
 
     - name: Run pip-audit
       run: |
-        pip install pip-audit
-        pip-audit
+        pip install --upgrade pip-audit filelock setuptools
+        pip-audit --skip-editable
 
   # ─── Docker Build ───
   build-docker:
