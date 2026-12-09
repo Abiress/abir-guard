@@ -93,12 +93,13 @@ def test_ml_kem():
     # Decapsulate
     ss2 = kem.decapsulate(ct, sk)
     print(f"[✓] Decapsulate: SS match = {ss == ss2}")
-    
+    assert ss == ss2, "ML-KEM decapsulated shared secret mismatch!"
+
     # Test Hybrid
     hybrid = HybridKem(require_pq=False)
     print(f"[✓] Hybrid quantum-safe: {hybrid.is_quantum_safe}")
-    
-    return True
+
+    return ss == ss2
 
 
 def test_hsm():
@@ -147,8 +148,11 @@ def run_all_tests():
     results = []
     for name, test_fn in tests:
         try:
-            test_fn()
-            results.append((name, "PASS"))
+            ok = test_fn()
+            if ok:
+                results.append((name, "PASS"))
+            else:
+                results.append((name, "FAIL: test returned False"))
         except Exception as e:
             results.append((name, f"FAIL: {e}"))
             print(f"[!] Error in {name}: {e}")

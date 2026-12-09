@@ -179,17 +179,30 @@ class MLKEM1024:
         return self.encapsulate(public_key)
 
     def decapsulate(self, ciphertext: bytes, secret_key: bytes) -> bytes:
+        """Decapsulate with security watchdog."""
         if self._backend == "x25519" and MLKEM1024._FIPS_MODE:
             from .fips_mode import FIPSModeError
 
             raise FIPSModeError(
                 "X25519 fallback blocked in FIPS mode. Install pqcrypto or liboqs for ML-KEM-1024."
             )
+        start_time = time.perf_counter()
+
         if self._backend == "pqcrypto":
-            return cast(bytes, self._kem["decrypt"](secret_key, ciphertext))
+            ss = cast(bytes, self._kem["decrypt"](secret_key, ciphertext))
         elif self._backend == "liboqs":
-            return cast(bytes, self._kem.decapsulate(ciphertext, secret_key))
-        return self._x25519_decapsulate(ciphertext, secret_key)
+            ss = cast(bytes, self._kem.decapsulate(ciphertext, secret_key))
+        else:
+            ss = self._x25519_decapsulate(ciphertext, secret_key)
+
+        elapsed = time.perf_counter() - start_time
+        if elapsed > HANDSHAKE_TIMEOUT:
+            raise SecurityException(
+                f"Latency Anomaly: {elapsed:.3f}s (expected <{HANDSHAKE_TIMEOUT}s). "
+                "Potential side-channel attack."
+            )
+
+        return ss
 
     def _x25519_keygen(self) -> Tuple[bytes, bytes]:
         """X25519 key generation — real ECDH keypair"""
@@ -223,7 +236,7 @@ class MLKEM1024:
             info=b"kem-shared-secret",
             backend=default_backend(),
         )
-        return hkdf.derive(shared_secret)
+        return cast(bytes, hkdf.derive(shared_secret))
 
     def _derive_shared(self, peer_public: bytes, private_key: bytes) -> bytes:
         """Derive shared secret (legacy, not used by proper X25519 methods)"""
@@ -234,7 +247,7 @@ class MLKEM1024:
             info=b"kem-shared-secret",
             backend=default_backend(),
         )
-        return hkdf.derive(peer_public + private_key)
+        return cast(bytes, hkdf.derive(peer_public + private_key))
 
 
 def create_ml_kem(**kwargs: Any) -> MLKEM1024:

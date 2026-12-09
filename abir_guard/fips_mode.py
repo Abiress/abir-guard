@@ -26,7 +26,7 @@ Blocked:
 
 import hashlib
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, cast
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
@@ -146,7 +146,7 @@ class FIPSEncryptor:
         plaintext = cipher.decrypt(nonce, ct_full, None)
 
         self._log_operation("decrypt", len(plaintext))
-        return plaintext
+        return cast(bytes, plaintext)
 
     def derive_key(self, secret: bytes, info: bytes = b"") -> bytes:
         """FIPS-compliant key derivation using HKDF-SHA256."""
@@ -160,7 +160,7 @@ class FIPSEncryptor:
             info=info,
             backend=default_backend(),
         )
-        return hkdf.derive(secret)
+        return cast(bytes, hkdf.derive(secret))
 
     def hash_data(self, data: bytes, algorithm: str = "sha256") -> bytes:
         """FIPS-compliant hashing."""

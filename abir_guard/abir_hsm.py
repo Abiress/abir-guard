@@ -8,7 +8,7 @@ import os
 import secrets
 import sys
 from pathlib import Path
-from typing import Any, Optional, Tuple
+from typing import Any, Optional, Tuple, cast
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -128,12 +128,15 @@ class HSMKeyStore:
 
     def _derive_file_key(self, salt: bytes, key_id: str) -> bytes:
         machine_id = self._get_machine_id()
-        return HKDF(
-            algorithm=hashes.SHA256(),
-            length=32,
-            salt=salt,
-            info=b"abir-guard-hsm-file:" + key_id.encode("utf-8"),
-        ).derive(machine_id)
+        return cast(
+            bytes,
+            HKDF(
+                algorithm=hashes.SHA256(),
+                length=32,
+                salt=salt,
+                info=b"abir-guard-hsm-file:" + key_id.encode("utf-8"),
+            ).derive(machine_id),
+        )
 
     def _store_file(self, key_id: str, secret: bytes) -> bool:
         """Store in AES-256-GCM encrypted file with 0o600 permissions."""
@@ -174,7 +177,7 @@ class HSMKeyStore:
             nonce = raw[20:32]
             ct = raw[32:]
             aes_key = self._derive_file_key(salt, key_id)
-            return AESGCM(aes_key).decrypt(nonce, ct, key_id.encode("utf-8"))
+            return cast(bytes, AESGCM(aes_key).decrypt(nonce, ct, key_id.encode("utf-8")))
         except Exception:
             return None
 

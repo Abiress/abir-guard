@@ -35,7 +35,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, cast
 
 
 class TPM2Error(Exception):
@@ -475,12 +475,15 @@ class TPM2Sealer:
         from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
         root_key = self._get_software_wrapping_key()
-        return HKDF(
-            algorithm=hashes.SHA256(),
-            length=32,
-            salt=b"Abir-Guard-TPM2-SW-v1",
-            info=str(sorted(pcr_sim.items())).encode(),
-        ).derive(root_key)
+        return cast(
+            bytes,
+            HKDF(
+                algorithm=hashes.SHA256(),
+                length=32,
+                salt=b"Abir-Guard-TPM2-SW-v1",
+                info=str(sorted(pcr_sim.items())).encode(),
+            ).derive(root_key),
+        )
 
     def _software_seal(self, data: bytes, pcr_indices: Optional[List[int]] = None) -> SealedData:
         """Software fallback when TPM is not available."""
@@ -524,7 +527,7 @@ class TPM2Sealer:
 
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-        return AESGCM(key).decrypt(nonce, ct_and_tag, sealed.policy_hash.encode())
+        return cast(bytes, AESGCM(key).decrypt(nonce, ct_and_tag, sealed.policy_hash.encode()))
 
     def _simulate_pcr_values(self, indices: Optional[List[int]] = None) -> Dict[int, str]:
         """Simulate PCR values for software fallback."""

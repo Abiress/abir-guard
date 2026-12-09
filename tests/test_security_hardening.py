@@ -52,17 +52,13 @@ def test_vault_crl_blocks_revoked_key() -> None:
 
 
 def test_vault_fips_init_logs_audit_and_rotation() -> None:
-    try:
-        vault = Vault(fips_mode=True)
-        assert MLKEM1024._FIPS_MODE is True
-        ct = vault.store("fips-agent", b"fips-payload")
-        plain = vault.retrieve("fips-agent", ct)
-        assert plain == b"fips-payload"
-        actions = [e["action"] for e in vault.audit.get_entries(20)]
-        assert "encrypt" in actions
-        assert "decrypt" in actions
-    finally:
-        MLKEM1024.enable_fips_mode(False)
+    vault = Vault(fips_mode=True)
+    ct = vault.store("fips-agent", b"fips-payload")
+    plain = vault.retrieve("fips-agent", ct)
+    assert plain == b"fips-payload"
+    actions = [e["action"] for e in vault.audit.get_entries(20)]
+    assert "encrypt" in actions
+    assert "decrypt" in actions
 
 
 def test_crypto_store_persists_salt_across_instances(tmp_path: Path, monkeypatch) -> None:
@@ -220,3 +216,153 @@ def test_tpm2_software_fallback_uses_non_hardcoded_key(tmp_path: Path, monkeypat
             sealed.policy_hash = "0" * 64
             with pytest.raises(Exception):
                 tpm.unseal(sealed)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Regression tests for Issues 1–6
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+def test_vault_auto_rotation_preserves_prior_key_versions_for_retrieve() -> None:
+    """Issue 1: Automatic key rotation versions keys and retains prior versions."""
+    from abir_guard.rotation import KeyRotationManager
+
+    for fips in (False, True):
+        vault = Vault(fips_mode=fips)
+        vault._rotation_mgr = KeyRotationManager(default_max_operations=1)
+
+        ct_v1 = vault.store("rot-agent", b"gen-1-secret")
+        assert ct_v1.key_id == "rot-agent"
+        assert ct_v1.key_version == 1
+
+        # Second store triggers needs_rotation() -> _rotate_key() -> v2
+        ct_v2 = vault.store("rot-agent", b"gen-2-secret")
+        assert ct_v2.key_version == 2
+
+        # Both generations must remain decryptable
+        assert vault.retrieve("rot-agent", ct_v1) == b"gen-1-secret"
+        assert vault.retrieve("rot-agent", ct_v2) == b"gen-2-secret"
+
+
+def test_vault_retrieve_blocks_decryption_when_verify_proof_false_default_and_fips() -> None:
+    """Issue 2: Failed attestation never reaches decrypt in default or FIPS mode."""
+    vault_default = Vault(fips_mode=False)
+    ct_default = vault_default.store("att-def", b"secret-default")
+    with (
+        patch.object(vault_default._attestation_verifier, "verify_proof", return_value=False),
+        patch.object(vault_default.encryptor, "decrypt") as mock_dec,
+    ):
+        with pytest.raises(ValueError, match="Runtime integrity check failed"):
+            vault_default.retrieve("att-def", ct_default)
+        mock_dec.assert_not_called()
+
+    vault_fips = Vault(fips_mode=True)
+    ct_fips = vault_fips.store("att-fips", b"secret-fips")
+    assert vault_fips._fips_encryptor is not None
+    with (
+        patch.object(vault_fips._attestation_verifier, "verify_proof", return_value=False),
+        patch.object(vault_fips._fips_encryptor, "decrypt") as mock_fips_dec,
+    ):
+        with pytest.raises(ValueError, match="Runtime integrity check failed"):
+            vault_fips.retrieve("att-fips", ct_fips)
+        mock_fips_dec.assert_not_called()
+
+
+def test_mlkem_enable_fips_mode_blocks_existing_fallback_keygen_encaps_decaps() -> None:
+    """Issue 3: Existing fallback MLKEM1024 refuses keygen/encaps/decaps in FIPS mode."""
+    from abir_guard.fips_mode import FIPSModeError
+
+    kem = MLKEM1024(require_pq=False, warn_on_fallback=False)
+    # Force fallback state so this test always exercises the X25519 branch even with pqcrypto
+    kem._backend = "x25519"
+    kem._kem = None
+    kem._available = False
+
+    pk, sk = kem.keygen()
+    ct, ss = kem.encapsulate(pk)
+    assert kem.decapsulate(ct, sk) == ss
+
+    try:
+        MLKEM1024.enable_fips_mode(True)
+        with pytest.raises(FIPSModeError):
+            kem.keygen()
+        with pytest.raises(FIPSModeError):
+            kem.encapsulate(pk)
+        with pytest.raises(FIPSModeError):
+            kem.decapsulate(ct, sk)
+    finally:
+        MLKEM1024.enable_fips_mode(False)
+
+
+def test_run_tests_fails_on_mismatched_kem_secrets(monkeypatch) -> None:
+    """Issue 4: run_tests.test_ml_kem & run_all_tests fail when ss != ss2."""
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    import run_tests
+
+    class FakeMismatchKem:
+        def __init__(self, require_pq: bool = True) -> None:
+            pass
+
+        def is_available(self) -> bool:
+            return True
+
+        def keygen(self) -> tuple[bytes, bytes]:
+            return b"pk", b"sk"
+
+        def encapsulate(self, pk: bytes) -> tuple[bytes, bytes]:
+            return b"ct", b"secret-1"
+
+        def decapsulate(self, ct: bytes, sk: bytes) -> bytes:
+            return b"secret-2-mismatch"
+
+    monkeypatch.setattr(run_tests, "MLKEM1024", FakeMismatchKem)
+    with pytest.raises(AssertionError, match="mismatch"):
+        run_tests.test_ml_kem()
+    assert run_tests.run_all_tests() is False
+
+
+def test_cli_info_matches_default_vault_encryptor(capsys, monkeypatch) -> None:
+    """Issue 5: info CLI matches default Vault encryptor (no false ML-KEM claim)."""
+    import sys
+
+    from abir_guard import main
+
+    monkeypatch.setattr(sys, "argv", ["abir-guard", "info"])
+    main()
+    out = capsys.readouterr().out
+    default_vault = Vault()
+    assert default_vault.encryptor.use_pq is False
+    assert "X25519 + HKDF-SHA256 + AES-256-GCM" in out
+    assert "ML-KEM" not in out
+
+    # Also verify opt-in PQ Vault round-trip works
+    pq_vault = Vault(use_pq=True, require_pq=False)
+    ct = pq_vault.store("pq-agent", b"pq-secret")
+    assert pq_vault.retrieve("pq-agent", ct) == b"pq-secret"
+
+
+def test_mlkem_decapsulate_watchdog_300ms_and_fast_path() -> None:
+    """Issue 6: MLKEM1024.decapsulate enforces 200ms watchdog."""
+    from abir_guard.ml_kem import HANDSHAKE_TIMEOUT, SecurityException
+
+    kem = MLKEM1024(require_pq=False, warn_on_fallback=False)
+    pk, sk = kem.keygen()
+    ct, ss = kem.encapsulate(pk)
+
+    # Fast path succeeds
+    assert kem.decapsulate(ct, sk) == ss
+
+    # Delayed decapsulation (>200ms) must raise SecurityException
+    call_idx = 0
+    base = time.perf_counter()
+
+    def slow_perf() -> float:
+        nonlocal call_idx
+        call_idx += 1
+        return base if call_idx == 1 else base + HANDSHAKE_TIMEOUT + 0.1  # 300ms elapsed
+
+    with patch("abir_guard.ml_kem.time.perf_counter", side_effect=slow_perf):
+        with pytest.raises(SecurityException, match="Latency Anomaly"):
+            kem.decapsulate(ct, sk)

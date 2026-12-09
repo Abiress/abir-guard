@@ -31,7 +31,7 @@ import platform
 import secrets
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict
+from typing import Any, Dict, cast
 
 
 class EnclavePlatform(Enum):
@@ -316,7 +316,7 @@ class HardwareEnclave:
 
         cipher = Cipher(algorithms.AES(key), modes.GCM(nonce, tag))
         decryptor = cipher.decryptor()
-        return decryptor.update(ct) + decryptor.finalize()
+        return cast(bytes, decryptor.update(ct) + decryptor.finalize())
 
     def attest(self, challenge: bytes) -> Dict[str, Any]:
         """

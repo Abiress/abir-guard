@@ -27,7 +27,7 @@ import re
 import secrets
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple, cast
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
@@ -82,6 +82,8 @@ class Ciphertext:
     nonce: str
     ciphertext: str
     auth_tag: str = ""  # For JS SDK compatibility
+    key_id: str = ""
+    key_version: Optional[int] = None
 
 
 class AuditLogger:
@@ -290,7 +292,7 @@ class HybridEncryptor:
         cipher = AESGCM(aes_key)
         plaintext = cipher.decrypt(nonce, ct, None)
 
-        return plaintext
+        return cast(bytes, plaintext)
 
 
 class EntropyCollector:
@@ -330,6 +332,8 @@ class Vault:
         self.encryptor = HybridEncryptor(use_pq=use_pq, require_pq=require_pq)
         self.keypairs: Dict[str, KeyPair] = {}
         self.secret_keys: Dict[str, bytes] = {}
+        self._key_versions: Dict[str, Dict[int, bytes]] = {}
+        self._active_version: Dict[str, int] = {}
         self.cache: Dict[str, bytes] = {}
         self.entropy = EntropyCollector()
         self.audit = AuditLogger()
@@ -344,10 +348,8 @@ class Vault:
 
         if fips_mode:
             from .fips_mode import FIPSEncryptor
-            from .ml_kem import MLKEM1024
 
             self._fips_encryptor = FIPSEncryptor()
-            MLKEM1024.enable_fips_mode(True)
 
         # Initialize key rotation manager
         from .rotation import KeyRotationManager
@@ -368,12 +370,15 @@ class Vault:
         self._integrity_proof.compute(challenge)
 
     def generate_keypair(self, key_id: str) -> Tuple[str, str]:
-        """Generate keypair for agent"""
+        """Generate versioned keypair for agent."""
         key_id = validate_key_id(key_id)
         kp, sk = self.encryptor.generate_keypair()
+        next_version = self._active_version.get(key_id, 0) + 1
+        self._key_versions.setdefault(key_id, {})[next_version] = sk
+        self._active_version[key_id] = next_version
         self.keypairs[key_id] = kp
         self.secret_keys[key_id] = sk
-        self.audit.log("keygen", key_id, True)
+        self.audit.log("keygen", key_id, True, f"version={next_version}")
 
         # Register key for rotation tracking
         if self._rotation_mgr:
@@ -382,15 +387,11 @@ class Vault:
         return kp.public_key, kp.secret_key
 
     def _rotate_key(self, key_id: str) -> None:
-        """Internal method to rotate a key"""
+        """Rotate active key to a new version while retaining prior versions for decrypt."""
         if key_id in self._canary_ids:
             return  # Don't rotate canary keys
-        old_secret = self.secret_keys.get(key_id)
-        if old_secret:
-            # Clear old key from memory
-            del self.secret_keys[key_id]
         self.generate_keypair(key_id)
-        self.audit.log("key_rotation", key_id, True)
+        self.audit.log("key_rotation", key_id, True, f"version={self._active_version.get(key_id)}")
 
     def enable_fips_mode(self) -> None:
         """Enable FIPS 140-3 compliance mode"""
@@ -413,7 +414,7 @@ class Vault:
         MLKEM1024.enable_fips_mode(False)
         self.audit.log("fips_disabled", "", True)
 
-    def verify_runtime_integrity(self, challenge: str | None = None) -> bool:
+    def verify_runtime_integrity(self, challenge: Optional[str] = None) -> bool:
         """Verify runtime integrity using attestation"""
         if not self._attestation_verifier:
             return True  # No attestation configured
@@ -483,6 +484,8 @@ class Vault:
         if self._rotation_mgr and self._rotation_mgr.needs_rotation(key_id):
             self._rotate_key(key_id)
 
+        active_version = self._active_version.get(key_id, 1)
+
         # Use FIPS mode if enabled
         if self.fips_mode and self._fips_encryptor:
             key_bytes = self.secret_keys[key_id]
@@ -491,9 +494,13 @@ class Vault:
                 nonce=base64.b64encode(fips_result["nonce"]).decode(),
                 ciphertext=base64.b64encode(fips_result["ciphertext"]).decode(),
                 auth_tag=base64.b64encode(fips_result["auth_tag"]).decode(),
+                key_id=key_id,
+                key_version=active_version,
             )
         else:
             ct = self.encryptor.encrypt(plaintext, self.keypairs[key_id])
+            ct.key_id = key_id
+            ct.key_version = active_version
 
         self.audit.log("encrypt", key_id, True)
 
@@ -511,9 +518,26 @@ class Vault:
             self.audit.log("decrypt", key_id, False, "Key is revoked")
             raise ValueError(f"Key '{key_id}' has been revoked")
 
+        if ciphertext.key_id and ciphertext.key_id != key_id:
+            self.audit.log("decrypt", key_id, False, "Ciphertext key_id mismatch")
+            raise ValueError(
+                f"Ciphertext key_id mismatch: expected {key_id}, got {ciphertext.key_id}"
+            )
+
         if key_id not in self.secret_keys:
             self.audit.log("decrypt", key_id, False, "Key not found")
             raise ValueError(f"No keypair for {key_id}")
+
+        if ciphertext.key_version is not None:
+            versions = self._key_versions.get(key_id, {})
+            if ciphertext.key_version not in versions:
+                self.audit.log(
+                    "decrypt", key_id, False, f"Key version {ciphertext.key_version} not found"
+                )
+                raise ValueError(f"No key version {ciphertext.key_version} for {key_id}")
+            key_bytes = versions[ciphertext.key_version]
+        else:
+            key_bytes = self.secret_keys[key_id]
 
         if key_id in self._canary_ids:
             self._canary_breached = True
@@ -530,13 +554,12 @@ class Vault:
 
         # Use FIPS mode if enabled
         if self.fips_mode and self._fips_encryptor:
-            key_bytes = self.secret_keys[key_id]
             ct_bytes = base64.b64decode(ciphertext.ciphertext)
             tag_bytes = base64.b64decode(ciphertext.auth_tag) if ciphertext.auth_tag else b""
             nonce_bytes = base64.b64decode(ciphertext.nonce)
             plaintext = self._fips_encryptor.decrypt(ct_bytes, tag_bytes, nonce_bytes, key_bytes)
         else:
-            plaintext = self.encryptor.decrypt(ciphertext, self.secret_keys[key_id])
+            plaintext = self.encryptor.decrypt(ciphertext, key_bytes)
 
         self.audit.log("decrypt", key_id, True)
 
@@ -551,12 +574,14 @@ class Vault:
         return [k for k in self.keypairs if not k.startswith("__")]
 
     def remove_keypair(self, key_id: str) -> None:
-        """Delete keypair"""
+        """Delete keypair and all retained key versions."""
         key_id = validate_key_id(key_id)
         if key_id in self.keypairs:
             del self.keypairs[key_id]
         if key_id in self.secret_keys:
             del self.secret_keys[key_id]
+        self._key_versions.pop(key_id, None)
+        self._active_version.pop(key_id, None)
         if key_id in self.cache:
             del self.cache[key_id]
         if self._rotation_mgr and hasattr(self._rotation_mgr, "_metadata"):
@@ -683,9 +708,15 @@ def main() -> None:
     if command == "demo":
         demo()
     elif command == "info":
+        vault = Vault()
+        kem_desc = (
+            "ML-KEM-1024 + X25519"
+            if getattr(vault.encryptor, "use_pq", False)
+            else "X25519 + HKDF-SHA256"
+        )
         print(f"Abir-Guard v{VERSION}")
-        print("PQC Agent Memory Vault")
-        print("ML-KEM + AES-256-GCM")
+        print("Agent Memory Vault")
+        print(f"{kem_desc} + AES-256-GCM")
     else:
         print(f"Unknown command: {command}")
 

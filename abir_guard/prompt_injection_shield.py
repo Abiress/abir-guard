@@ -8,7 +8,7 @@ import hmac
 import re
 import secrets
 from dataclasses import dataclass
-from typing import Iterable, List, Optional
+from typing import Iterable, List, Optional, cast
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -85,4 +85,4 @@ class PromptInjectionShield:
         ciphertext = base64.b64decode(encrypted.ciphertext_b64)
         cipher = AESGCM(quarantine_key)
         plaintext = cipher.decrypt(nonce, ciphertext, None)
-        return plaintext.decode("utf-8")
+        return cast(str, plaintext.decode("utf-8"))

@@ -25,7 +25,7 @@
 <p align="center">
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Phases-7%2F7%20%2B%20v3.4.0%20Hardened-brightgreen?style=flat-square" alt="All 7 Phases + v3.4.0 Hardened"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Rust-182%20lib%20%2B%202%20CLI%20passing-orange?style=flat-square&logo=rust" alt="Rust tests"></a>
-  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Python-182%20tests%20passing-yellow?style=flat-square&logo=python" alt="Python tests"></a>
+  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Python-188%20tests%20passing-yellow?style=flat-square&logo=python" alt="Python tests"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Go-13%20SDK%20tests%20passing-cyan?style=flat-square&logo=go" alt="Go SDK"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Throughput-68%2C961%20ops%2Fs-brightgreen?style=flat-square" alt="68961 ops/s"></a>
 </p>
@@ -84,7 +84,7 @@
 | **AI Security** | Model weight encryption, prompt injection shield, AI red-team runner, ZK-style compliance proofs, multi-agent key sharing |
 | **Distributed** | Federated CRDT vault mesh, BB84 QKD simulation, hybrid PQ-TLS, DID + verifiable credentials |
 | **Compliance** | FIPS 140-3 mode, GDPR/CCPA/HIPAA primitives, tamper-evident audit chain, CRL revocation |
-| **Validated** | Rust: 182 lib + 2 CLI tests · Python: 182 tests (181 passed, 1 skipped when `pqcrypto` active) · Go SDK: 13 passing (`-race`) · JS SDK: passing · 68,961 ops/s measured |
+| **Validated** | Rust: 182 lib + 2 CLI tests · Python: 188 tests (187 passed, 1 skipped when `pqcrypto` active) · Go SDK: 13 passing (`-race`) · JS SDK: passing · 68,961 ops/s measured |
 
 ---
 
@@ -1207,7 +1207,7 @@ All benchmarks measured locally on the development environment (2026-05-12). Res
 | Rust CLI startup footprint | `/usr/bin/time ./target/release/abir-guard --help` | 0.00 s, 2688 KB max RSS |
 | Rust lib tests (release) | `cargo test --lib --release` | 182/182 passing |
 | Go SDK tests (race detector) | `go test -v -race ./...` | 13/13 passing |
-| Python test suite | `pytest tests/ -q` | 182 tests (181 passed, 1 skipped with `pqcrypto`) |
+| Python test suite | `pytest tests/ -q` | 188 tests (187 passed, 1 skipped with `pqcrypto`) |
 | Python vault throughput | 5000 keygen + encrypt + decrypt cycles | 18,956 ops/s |
 | Phase 4 async benchmark | 12,000 roundtrips via `performance_benchmark.py` | **68,961 ops/s** (target: 10,000) |
 | Prompt shield throughput | 20,000 `analyze()` calls | 347,999 ops/s |

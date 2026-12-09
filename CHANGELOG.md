@@ -33,7 +33,9 @@ All notable changes to Abir-Guard are documented in this file. The format is bas
 ### Validation
 
 - Rust: `182` lib + `2` bin + `2` doc tests passing; `cargo clippy --all-targets --all-features -- -D warnings` & `cargo fmt -- --check` passing.
-- Python: `182` tests (`181 passed, 1 skipped` with `pqcrypto 0.4.0` installed); `ruff check`, `ruff format --check`, and `mypy abir_guard/ --ignore-missing-imports` passing cleanly.
+- **Key-Versioned Auto-Rotation (`abir_guard/__init__.py`):** `Ciphertext` now carries `key_id` and `key_version`, and `Vault` retains prior key versions across automatic/manual rotations while purging all versions on `remove_keypair()`/`revoke_key()`.
+- **Decapsulation 200ms Watchdog & CLI Accuracy:** `MLKEM1024.decapsulate()` now enforces the 200ms `HANDSHAKE_TIMEOUT` watchdog; `tests/run_tests.py` asserts KEM shared-secret equality and propagates boolean failures; `abir-guard info` accurately reports the default `X25519 + HKDF-SHA256 + AES-256-GCM` cipher suite.
+- Python: `188` tests (`187 passed, 1 skipped` with `pqcrypto 0.4.0` installed); `ruff check`, `ruff format --check`, and `mypy abir_guard/ --ignore-missing-imports` passing cleanly.
 - Go: `13` tests passing under `go test -v -race ./...`.
 - JavaScript: `node sdk/js/abir_guard_test.js` passing (`js_phase5_ok`).
 
