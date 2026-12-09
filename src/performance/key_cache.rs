@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use thiserror::Error;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// Errors produced by the derived-key cache.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -58,6 +59,7 @@ impl CacheKey {
     }
 }
 
+#[derive(Zeroize, ZeroizeOnDrop)]
 struct CacheEntry {
     key_bytes: Vec<u8>,
     hits: u64,
@@ -116,17 +118,17 @@ impl DerivedKeyCache {
         if let Some(entry) = self.entries.get_mut(&cache_key) {
             entry.hits = entry.hits.saturating_add(1);
             self.total_hits = self.total_hits.saturating_add(1);
-            return Ok(entry.key_bytes.clone());
+            let out = entry.key_bytes.clone();
+            // Maintain true LRU order: move accessed key to back
+            self.order.retain(|k| k != &cache_key);
+            self.order.push_back(cache_key);
+            return Ok(out);
         }
 
-        // Cache miss — derive with Argon2id.
+        // Cache miss — derive with Argon2id (supports 1..=64 bytes and arbitrary byte passwords).
+        let (key_bytes, _) = kdf::derive_key_bytes(password, Some(salt), output_len)
+            .map_err(CacheError::DerivationFailed)?;
         self.total_misses = self.total_misses.saturating_add(1);
-        let (full_key, _) = kdf::derive_key(
-            // derive_key takes &str; convert password bytes via lossy UTF-8
-            &String::from_utf8_lossy(password),
-            Some(salt),
-        );
-        let key_bytes = full_key[..output_len].to_vec();
 
         // Evict oldest entry if at capacity.
         if self.entries.len() >= self.capacity {
@@ -276,5 +278,16 @@ mod tests {
     #[test]
     fn test_zero_capacity_rejected() {
         assert!(DerivedKeyCache::new(0).is_err());
+    }
+
+    #[test]
+    fn test_64_byte_output_and_short_salt_do_not_panic() {
+        let mut cache = DerivedKeyCache::new(4).unwrap();
+        let k64 = cache.get_or_derive(PW, SALT, 64).expect("64-byte key");
+        assert_eq!(k64.len(), 64);
+
+        // Short salt must return Err instead of panicking
+        let res = cache.get_or_derive(PW, b"short", 32);
+        assert!(matches!(res, Err(CacheError::DerivationFailed(_))));
     }
 }

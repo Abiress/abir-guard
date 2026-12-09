@@ -152,15 +152,12 @@ class SpectreMeltdownDefender:
     @staticmethod
     def constant_time_compare(a: bytes, b: bytes) -> bool:
         """
-        Compare two byte strings in constant time.
+        Compare two byte strings in constant time using hmac.compare_digest.
         Prevents timing side-channel attacks.
         """
-        if len(a) != len(b):
-            return False
-        result = 0
-        for x, y in zip(a, b):
-            result |= x ^ y
-        return result == 0
+        import hmac
+
+        return hmac.compare_digest(a, b)
 
     @staticmethod
     def pad_to_cache_line(data: bytes, line_size: int = 64) -> bytes:
@@ -179,11 +176,13 @@ class SpectreMeltdownDefender:
         """
         Inject random delay to defeat timing analysis.
         Delays are in microseconds.
-        Uses CSPRNG for the random value.
+        Uses unbiased CSPRNG via secrets.randbelow.
         """
-        raw = os.urandom(8)
-        int_val = struct.unpack("<Q", raw)[0]
-        delay_us = int_val % (max_us - min_us + 1) + min_us
+        import secrets
+
+        if min_us > max_us:
+            raise ValueError("min_us must be <= max_us")
+        delay_us = min_us + secrets.randbelow(max_us - min_us + 1)
         delay = delay_us / 1_000_000
         time.sleep(delay)
 

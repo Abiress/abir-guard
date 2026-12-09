@@ -71,9 +71,7 @@ impl TrustZoneAttestationVerifier {
         let is_fresh = age <= self.policy.max_age_seconds;
 
         let has_expected_format = if self.policy.require_format_marker {
-            report
-                .attestation_data
-                .starts_with(b"TZ-ATTEST")
+            report.attestation_data.starts_with(b"TZ-ATTEST")
         } else {
             true
         };

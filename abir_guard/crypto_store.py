@@ -21,6 +21,7 @@ from typing import Any, Optional, cast
 from cryptography.hazmat.primitives import hashes, hmac
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 VAULT_DIR = Path.home() / ".abir_guard"
 KEYS_FILE = VAULT_DIR / "keys.enc"
@@ -59,23 +60,41 @@ def derive_master_key(passphrase: str, salt: Optional[bytes] = None) -> tuple[by
     return key, salt
 
 
+def _split_enc_and_mac_keys(key: bytes) -> tuple[bytes, bytes]:
+    """Derive independent AES-GCM and HMAC-SHA256 keys from a master key."""
+    enc_key = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=b"Abir-Guard-Store-Enc-v1",
+        info=b"aes-256-gcm",
+    ).derive(key)
+    mac_key = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=b"Abir-Guard-Store-Mac-v1",
+        info=b"hmac-sha256",
+    ).derive(key)
+    return enc_key, mac_key
+
+
 def encrypt_blob(data: bytes, key: bytes) -> bytes:
     """
-    Encrypt data with AES-256-GCM + HMAC-SHA256 auth tag.
+    Encrypt data with AES-256-GCM + HMAC-SHA256 auth tag using domain-separated subkeys.
 
-    Returns: salt(16) + nonce(12) + ciphertext + tag(32)
+    Returns: nonce(12) + ciphertext + gcm_tag(16) + mac(32)
     """
+    enc_key, mac_key = _split_enc_and_mac_keys(key)
     nonce = secrets.token_bytes(NONCE_SIZE)
-    aesgcm = AESGCM(key)
+    aesgcm = AESGCM(enc_key)
     ct_with_tag = cast(bytes, aesgcm.encrypt(nonce, data, None))
 
     # Separate ciphertext and GCM tag
     gcm_tag = ct_with_tag[-16:]
     ciphertext = ct_with_tag[:-16]
 
-    # HMAC-SHA256 over salt + nonce + ciphertext for tamper detection
-    h = hmac.HMAC(key, hashes.SHA256())
-    h.update(nonce + ciphertext)
+    # HMAC-SHA256 over nonce + ciphertext for fail-fast tamper detection
+    h = hmac.HMAC(mac_key, hashes.SHA256())
+    h.update(nonce + ciphertext + gcm_tag)
     mac = h.finalize()
 
     return cast(bytes, nonce + ciphertext + gcm_tag + mac)
@@ -90,15 +109,16 @@ def decrypt_blob(blob: bytes, key: bytes) -> bytes:
     if len(blob) < NONCE_SIZE + TAG_SIZE + 16:
         raise ValueError("Blob too short to be valid encrypted data")
 
+    enc_key, mac_key = _split_enc_and_mac_keys(key)
     nonce = blob[:NONCE_SIZE]
-    # Last 16 bytes = GCM tag, last 32 bytes before that = HMAC
+    # Last 32 bytes = HMAC, 16 bytes before that = GCM tag
     mac = blob[-TAG_SIZE:]
     gcm_tag = blob[-(TAG_SIZE + 16) : -TAG_SIZE]
     ciphertext = blob[NONCE_SIZE : -(TAG_SIZE + 16)]
 
     # Verify HMAC first (constant-time comparison)
-    h = hmac.HMAC(key, hashes.SHA256())
-    h.update(nonce + ciphertext)
+    h = hmac.HMAC(mac_key, hashes.SHA256())
+    h.update(nonce + ciphertext + gcm_tag)
     try:
         h.verify(mac)
     except Exception:
@@ -106,7 +126,7 @@ def decrypt_blob(blob: bytes, key: bytes) -> bytes:
 
     # Decrypt
     ct_with_tag = ciphertext + gcm_tag
-    aesgcm = AESGCM(key)
+    aesgcm = AESGCM(enc_key)
     return cast(bytes, aesgcm.decrypt(nonce, ct_with_tag, None))
 
 
@@ -143,6 +163,9 @@ class EncryptedVault:
 
     def store_key(self, key_id: str, public_key: str, secret_key: str) -> None:
         """Store a keypair in memory (not yet persisted)"""
+        from . import validate_key_id
+
+        key_id = validate_key_id(key_id)
         self._keys[key_id] = {
             "public_key": public_key,
             "secret_key": secret_key,
@@ -163,16 +186,17 @@ class EncryptedVault:
         return list(self._keys.keys())
 
     def save(self) -> None:
-        """Encrypt and persist all keys to disk"""
+        """Encrypt and persist all keys to disk (with Argon2id salt header)."""
         VAULT_DIR.mkdir(parents=True, exist_ok=True)
 
-        # Derive key and encrypt
+        # Derive key and encrypt; ensure self._salt is populated and persisted
         master_key = self._get_key()
+        assert self._salt is not None
         data = json.dumps(self._keys, indent=2).encode("utf-8")
         encrypted = encrypt_blob(data, master_key)
 
-        # Write encrypted file
-        KEYS_FILE.write_bytes(encrypted)
+        # Write salt-prefixed file: b"AGV2"(4) + salt(16) + encrypted_blob
+        KEYS_FILE.write_bytes(b"AGV2" + self._salt + encrypted)
 
         # Set restrictive permissions (owner read/write only)
         try:
@@ -186,7 +210,13 @@ class EncryptedVault:
             return False
 
         try:
-            encrypted = KEYS_FILE.read_bytes()
+            raw = KEYS_FILE.read_bytes()
+            if raw.startswith(b"AGV2") and len(raw) >= 4 + SALT_SIZE + NONCE_SIZE + TAG_SIZE + 16:
+                self._salt = raw[4 : 4 + SALT_SIZE]
+                self._master_key = None
+                encrypted = raw[4 + SALT_SIZE :]
+            else:
+                encrypted = raw
             master_key = self._get_key()
             data = decrypt_blob(encrypted, master_key)
             self._keys = json.loads(data.decode("utf-8"))

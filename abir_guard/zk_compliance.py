@@ -7,6 +7,7 @@ an auditor to verify evidence against pre-registered digests.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import secrets
 from dataclasses import dataclass
 
@@ -42,11 +43,11 @@ class ZkComplianceVerifier:
         policy_id: str,
     ) -> bool:
         ciphertext_digest = hashlib.sha256(ciphertext).hexdigest()
-        if ciphertext_digest != proof.ciphertext_digest:
+        if not hmac.compare_digest(ciphertext_digest, proof.ciphertext_digest):
             return False
         check = hashlib.sha256(
             f"{expected_plaintext_digest}:{ciphertext_digest}:{policy_id}:{proof.public_salt}".encode(
                 "utf-8"
             )
         ).hexdigest()
-        return check == proof.commitment
+        return hmac.compare_digest(check, proof.commitment)

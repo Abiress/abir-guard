@@ -5,9 +5,9 @@
 //! - DCAP (Data Center Attestation Primitives) - recommended for production
 //! - IAS (Intel Attestation Service) - legacy, for compatibility
 
-use super::{Quote, AttestationConfig, AttestationProvider, EnclaveError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use super::{AttestationConfig, AttestationProvider, EnclaveError, Quote};
 use serde::{Deserialize, Serialize};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Attestation result from remote verification
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -205,12 +205,9 @@ impl AttestationVerifier {
     pub fn from_config(config: &AttestationConfig) -> Result<Self, EnclaveError> {
         match config.provider {
             AttestationProvider::DCAP => {
-                let collateral_url = config
-                    .dcap_collateral_url
-                    .clone()
-                    .ok_or_else(|| EnclaveError::AttestationFailed(
-                        "DCAP collateral URL not provided".to_string(),
-                    ))?;
+                let collateral_url = config.dcap_collateral_url.clone().ok_or_else(|| {
+                    EnclaveError::AttestationFailed("DCAP collateral URL not provided".to_string())
+                })?;
 
                 Ok(Self {
                     dcap: Some(DcapVerifier::new(
@@ -221,12 +218,9 @@ impl AttestationVerifier {
                 })
             }
             AttestationProvider::IAS => {
-                let api_key = config
-                    .ias_api_key
-                    .clone()
-                    .ok_or_else(|| EnclaveError::AttestationFailed(
-                        "IAS API key not provided".to_string(),
-                    ))?;
+                let api_key = config.ias_api_key.clone().ok_or_else(|| {
+                    EnclaveError::AttestationFailed("IAS API key not provided".to_string())
+                })?;
 
                 Ok(Self {
                     dcap: None,

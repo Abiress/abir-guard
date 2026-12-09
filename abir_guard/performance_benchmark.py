@@ -10,7 +10,7 @@ import asyncio
 import os
 import time
 from dataclasses import dataclass
-from typing import Callable
+from typing import Any, Callable, Coroutine
 
 from . import HybridEncryptor
 from .cloud_kms import CloudKmsEnvelope, LocalMockKmsBackend
@@ -29,7 +29,7 @@ class BenchmarkResult:
 class Phase4Benchmark:
     """Benchmark runner for Phase 4 performance objectives."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._encryptor = HybridEncryptor()
 
     async def run_vault_roundtrip(
@@ -117,6 +117,6 @@ class Phase4Benchmark:
         return result.operations_per_second >= target_ops_per_second
 
 
-def run_sync(coro_factory: Callable[[], asyncio.Future]) -> BenchmarkResult:
+def run_sync(coro_factory: Callable[[], Coroutine[Any, Any, BenchmarkResult]]) -> BenchmarkResult:
     """Synchronous helper for CLI/scripts."""
     return asyncio.run(coro_factory())

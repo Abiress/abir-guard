@@ -73,12 +73,7 @@ pub struct SealedData {
 
 impl SealedData {
     /// Create new sealed data
-    pub fn new(
-        tee_type: TeeType,
-        ciphertext: Vec<u8>,
-        auth_tag: Vec<u8>,
-        nonce: Vec<u8>,
-    ) -> Self {
+    pub fn new(tee_type: TeeType, ciphertext: Vec<u8>, auth_tag: Vec<u8>, nonce: Vec<u8>) -> Self {
         Self {
             tee_type,
             ciphertext,
@@ -117,12 +112,7 @@ mod tests {
 
     #[test]
     fn test_sealed_data_creation() {
-        let sealed = SealedData::new(
-            TeeType::SGX,
-            vec![1, 2, 3],
-            vec![0u8; 16],
-            vec![0u8; 12],
-        );
+        let sealed = SealedData::new(TeeType::SGX, vec![1, 2, 3], vec![0u8; 16], vec![0u8; 12]);
         assert_eq!(sealed.tee_type, TeeType::SGX);
     }
 }

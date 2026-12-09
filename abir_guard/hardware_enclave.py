@@ -76,7 +76,7 @@ class HardwareEnclave:
     5. Software encryption (last resort)
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._platform = self._detect_platform()
         self._keys: Dict[str, bytes] = {}
         self._initialized = False
@@ -104,8 +104,8 @@ class HardwareEnclave:
 
     def _check_apple_se(self) -> EnclaveInfo:
         """Check for Apple Secure Enclave."""
-        details = {}
-        warnings = []
+        details: Dict[str, Any] = {}
+        warnings: list[str] = []
         available = False
 
         try:

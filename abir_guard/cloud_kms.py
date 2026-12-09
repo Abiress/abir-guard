@@ -13,7 +13,7 @@ import base64
 import hashlib
 import secrets
 from dataclasses import dataclass
-from typing import Optional, Protocol
+from typing import Optional, Protocol, cast
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -105,14 +105,14 @@ class AwsKmsBackend:
     def wrap_key(self, plaintext_key: bytes) -> bytes:
         try:
             resp = self._client.encrypt(KeyId=self.key_id, Plaintext=plaintext_key)
-            return resp["CiphertextBlob"]
+            return cast(bytes, resp["CiphertextBlob"])
         except Exception as exc:
             raise KmsError(f"AWS KMS encrypt failed: {exc}") from exc
 
     def unwrap_key(self, wrapped_key: bytes) -> bytes:
         try:
-            resp = self._client.decrypt(CiphertextBlob=wrapped_key)
-            return resp["Plaintext"]
+            resp = self._client.decrypt(KeyId=self.key_id, CiphertextBlob=wrapped_key)
+            return cast(bytes, resp["Plaintext"])
         except Exception as exc:
             raise KmsError(f"AWS KMS decrypt failed: {exc}") from exc
 
@@ -132,14 +132,14 @@ class GcpKmsBackend:
     def wrap_key(self, plaintext_key: bytes) -> bytes:
         try:
             resp = self._client.encrypt(request={"name": self.key_id, "plaintext": plaintext_key})
-            return resp.ciphertext
+            return cast(bytes, resp.ciphertext)
         except Exception as exc:
             raise KmsError(f"GCP KMS encrypt failed: {exc}") from exc
 
     def unwrap_key(self, wrapped_key: bytes) -> bytes:
         try:
             resp = self._client.decrypt(request={"name": self.key_id, "ciphertext": wrapped_key})
-            return resp.plaintext
+            return cast(bytes, resp.plaintext)
         except Exception as exc:
             raise KmsError(f"GCP KMS decrypt failed: {exc}") from exc
 
@@ -150,6 +150,7 @@ class CloudKmsEnvelope:
     def __init__(self, provider: str, key_id: str, backend: Optional[KmsBackend] = None):
         self.provider = provider.lower()
         self.key_id = key_id
+        self._backend: KmsBackend
 
         if backend is not None:
             self._backend = backend
@@ -185,6 +186,8 @@ class CloudKmsEnvelope:
             raise KmsError(
                 f"Provider mismatch: payload={payload.provider}, configured={self.provider}"
             )
+        if payload.key_id != self.key_id:
+            raise KmsError(f"Key ID mismatch: payload={payload.key_id}, configured={self.key_id}")
 
         wrapped = base64.b64decode(payload.wrapped_key)
         nonce = base64.b64decode(payload.nonce)
@@ -192,4 +195,4 @@ class CloudKmsEnvelope:
 
         dek = self._backend.unwrap_key(wrapped)
         cipher = AESGCM(dek)
-        return cipher.decrypt(nonce, ct, aad)
+        return cast(bytes, cipher.decrypt(nonce, ct, aad))

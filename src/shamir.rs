@@ -9,10 +9,25 @@
 /// Prime for GF(251) — largest prime < 256
 const PRIME: u16 = 251;
 
-fn get_random_bytes(n: usize) -> Vec<u8> {
-    let mut buf = vec![0u8; n];
-    getrandom::fill(&mut buf).expect("Failed to get random bytes");
-    buf
+fn sample_gf251_nonzero() -> u8 {
+    let mut b = [0u8; 1];
+    loop {
+        getrandom::fill(&mut b).expect("Failed to get random bytes");
+        // Rejection sampling over 1..=250 eliminates modulo bias
+        if b[0] >= 1 && b[0] < PRIME as u8 {
+            return b[0];
+        }
+    }
+}
+
+fn sample_gf251() -> u8 {
+    let mut b = [0u8; 1];
+    loop {
+        getrandom::fill(&mut b).expect("Failed to get random bytes");
+        if b[0] < PRIME as u8 {
+            return b[0];
+        }
+    }
 }
 
 /// A single share: (x-coordinate, y-byte-array)
@@ -74,11 +89,14 @@ pub fn split(secret: &[u8], threshold: usize, num_shares: usize) -> Vec<Share> {
         let mut coeffs = vec![0u8; threshold];
         coeffs[0] = b1;
 
-        // Fill random coefficients (avoid zero for security)
-        let rand_bytes = get_random_bytes(threshold - 1);
-        for (i, &b) in rand_bytes.iter().enumerate() {
-            coeffs[i + 1] = (b % (PRIME as u8 - 1)) + 1; // 1..250
+        // Generate uniform random polynomial coefficients in GF(251).
+        // Highest-degree term is sampled non-zero so degree == threshold - 1.
+        let mut coeffs = vec![0u8; threshold];
+        coeffs[0] = b1;
+        for coeff in coeffs.iter_mut().take(threshold - 1).skip(1) {
+            *coeff = sample_gf251();
         }
+        coeffs[threshold - 1] = sample_gf251_nonzero();
 
         // Evaluate polynomial at each x = 1, 2, ..., n
         for share in shares.iter_mut() {
@@ -100,10 +118,34 @@ pub fn split(secret: &[u8], threshold: usize, num_shares: usize) -> Vec<Share> {
 }
 
 /// Reconstruct the secret from at least t shares using Lagrange interpolation.
+///
+/// # Panics
+/// - If `shares` is empty, contains duplicate or out-of-range (`0` or `>= 251`) indices,
+///   or has mismatched share lengths.
 pub fn reconstruct(shares: &[Share]) -> Vec<u8> {
     assert!(!shares.is_empty(), "Need at least one share");
 
     let secret_len = shares[0].data.len();
+    let mut seen_indices = std::collections::HashSet::with_capacity(shares.len());
+    for share in shares {
+        assert!(
+            share.index >= 1 && (share.index as u16) < PRIME,
+            "Invalid share index {} (must be in 1..250)",
+            share.index
+        );
+        assert!(
+            seen_indices.insert(share.index),
+            "Duplicate share index {}",
+            share.index
+        );
+        assert_eq!(
+            share.data.len(),
+            secret_len,
+            "Mismatched share lengths ({} vs {})",
+            share.data.len(),
+            secret_len
+        );
+    }
     let t = shares.len();
     let mut secret = vec![0u8; secret_len];
 
@@ -259,5 +301,12 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "Duplicate share index")]
+    fn test_duplicate_share_index_rejected() {
+        let shares = split(b"secret", 2, 3);
+        let _ = reconstruct(&[shares[0].clone(), shares[0].clone()]);
     }
 }

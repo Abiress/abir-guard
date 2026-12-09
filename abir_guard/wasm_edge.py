@@ -16,7 +16,7 @@ class WasmTarget:
 class WasmEdgeBuilder:
     """Generate deployment specs for browser and edge runtimes."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.targets = {
             "browser": WasmTarget("browser", "web", "abir_guard_wasm.js"),
             "deno": WasmTarget("deno", "deno", "mod.ts"),

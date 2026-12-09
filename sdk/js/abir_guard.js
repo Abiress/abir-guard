@@ -11,10 +11,20 @@
 
 const crypto = require('crypto');
 
-const VERSION = '3.3.0';
+const VERSION = '3.4.0';
 const ALGORITHM = 'aes-256-gcm';
 const KEY_LENGTH = 32;
 const NONCE_LENGTH = 12;
+const AUTH_TAG_LENGTH = 16;
+const DOMAIN = Buffer.from('Abir-Guard-Hybrid-2026');
+const KEY_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
+
+function validateKeyId(keyId) {
+  if (typeof keyId !== 'string' || !KEY_ID_REGEX.test(keyId) || keyId.startsWith('__')) {
+    throw new Error(`Invalid keyId: ${keyId}`);
+  }
+  return keyId;
+}
 
 function getSubtleCrypto() {
   if (globalThis.crypto && globalThis.crypto.subtle) {
@@ -62,12 +72,12 @@ class PQCAdapter {
       return this.provider.generateMlKemKeyPair();
     }
 
-    // Simulated ML-KEM keypair for local deterministic testing.
-    const secretKey = crypto.randomBytes(KEY_LENGTH);
+    // Simulated asymmetric X25519 fallback (NOT post-quantum; publicKey !== secretKey).
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519');
     return {
-      algorithm: 'ML-KEM-1024(simulated)',
-      publicKey: toB64(secretKey),
-      secretKey: toB64(secretKey),
+      algorithm: 'ML-KEM-1024(simulated-x25519)',
+      publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+      secretKey: privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64'),
       simulated: true,
     };
   }
@@ -77,12 +87,19 @@ class PQCAdapter {
       return this.provider.encapsulate(publicKeyB64);
     }
 
-    const publicKey = fromB64(publicKeyB64);
-    const nonce = crypto.randomBytes(KEY_LENGTH);
-    const sharedSecret = crypto.createHash('sha256').update(Buffer.concat([publicKey, nonce])).digest();
+    const recipientPub = crypto.createPublicKey({
+      key: fromB64(publicKeyB64),
+      format: 'der',
+      type: 'spki',
+    });
+    const { publicKey: ephPub, privateKey: ephPriv } = crypto.generateKeyPairSync('x25519');
+    const shared = crypto.diffieHellman({ privateKey: ephPriv, publicKey: recipientPub });
+    const sharedSecret = Buffer.from(
+      crypto.hkdfSync('sha256', shared, DOMAIN, Buffer.from('simulated-kem'), 32)
+    );
     return {
-      algorithm: 'ML-KEM-1024(simulated)',
-      ciphertext: toB64(nonce),
+      algorithm: 'ML-KEM-1024(simulated-x25519)',
+      ciphertext: ephPub.export({ type: 'spki', format: 'der' }).toString('base64'),
       sharedSecret: toB64(sharedSecret),
       simulated: true,
     };
@@ -93,11 +110,22 @@ class PQCAdapter {
       return this.provider.decapsulate(ciphertextB64, secretKeyB64);
     }
 
-    const ciphertext = fromB64(ciphertextB64);
-    const secretKey = fromB64(secretKeyB64);
-    const sharedSecret = crypto.createHash('sha256').update(Buffer.concat([secretKey, ciphertext])).digest();
+    const ephPub = crypto.createPublicKey({
+      key: fromB64(ciphertextB64),
+      format: 'der',
+      type: 'spki',
+    });
+    const recipientPriv = crypto.createPrivateKey({
+      key: fromB64(secretKeyB64),
+      format: 'der',
+      type: 'pkcs8',
+    });
+    const shared = crypto.diffieHellman({ privateKey: recipientPriv, publicKey: ephPub });
+    const sharedSecret = Buffer.from(
+      crypto.hkdfSync('sha256', shared, DOMAIN, Buffer.from('simulated-kem'), 32)
+    );
     return {
-      algorithm: 'ML-KEM-1024(simulated)',
+      algorithm: 'ML-KEM-1024(simulated-x25519)',
       sharedSecret: toB64(sharedSecret),
       simulated: true,
     };
@@ -108,11 +136,12 @@ class PQCAdapter {
       return this.provider.generateMlDsaKeyPair();
     }
 
-    const secretKey = crypto.randomBytes(KEY_LENGTH);
+    // Simulated asymmetric Ed25519 fallback (NOT post-quantum; publicKey !== secretKey).
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
     return {
-      algorithm: 'ML-DSA-65(simulated)',
-      publicKey: toB64(secretKey),
-      secretKey: toB64(secretKey),
+      algorithm: 'ML-DSA-65(simulated-ed25519)',
+      publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+      secretKey: privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64'),
       simulated: true,
     };
   }
@@ -122,10 +151,14 @@ class PQCAdapter {
       return this.provider.sign(data, secretKeyB64);
     }
 
-    const secretKey = fromB64(secretKeyB64);
-    const signature = crypto.createHmac('sha256', secretKey).update(Buffer.from(data)).digest();
+    const privateKey = crypto.createPrivateKey({
+      key: fromB64(secretKeyB64),
+      format: 'der',
+      type: 'pkcs8',
+    });
+    const signature = crypto.sign(null, Buffer.from(data), privateKey);
     return {
-      algorithm: 'ML-DSA-65(simulated)',
+      algorithm: 'ML-DSA-65(simulated-ed25519)',
       signature: toB64(signature),
       simulated: true,
     };
@@ -136,9 +169,16 @@ class PQCAdapter {
       return this.provider.verify(data, signatureB64, publicKeyB64);
     }
 
-    const publicKey = fromB64(publicKeyB64);
-    const expected = crypto.createHmac('sha256', publicKey).update(Buffer.from(data)).digest();
-    return timingSafeEquals(expected, fromB64(signatureB64));
+    try {
+      const publicKey = crypto.createPublicKey({
+        key: fromB64(publicKeyB64),
+        format: 'der',
+        type: 'spki',
+      });
+      return crypto.verify(null, Buffer.from(data), publicKey, fromB64(signatureB64));
+    } catch (_) {
+      return false;
+    }
   }
 }
 
@@ -156,28 +196,43 @@ class AbirGuard {
    * Generate a new keypair for an agent
    */
   async generateKeyPair(keyId) {
+    validateKeyId(keyId);
+    const { publicKey: xPub, privateKey: xPriv } = crypto.generateKeyPairSync('x25519');
     const secret = crypto.randomBytes(KEY_LENGTH);
-    const publicKey = crypto.createHash('sha256').update(secret).digest();
+    const publicKey = xPub.export({ type: 'spki', format: 'der' });
 
-    this.keys.set(keyId, { publicKey, secret });
+    this.keys.set(keyId, {
+      publicKey,
+      secret,
+      privateKey: xPriv.export({ type: 'pkcs8', format: 'der' }),
+    });
 
     return {
       keyId,
       publicKey: publicKey.toString('base64'),
-      secret: secret.toString('base64')
+      secret: secret.toString('base64'),
     };
   }
 
   async _deriveAesKey(secret) {
-    const hash = crypto.createHash('sha256');
-    hash.update(Buffer.concat([secret, Buffer.from('Abir-Guard-PQC-2026')]));
-    return hash.digest();
+    const subtle = getSubtleCrypto();
+    if (subtle && typeof crypto.hkdfSync !== 'function') {
+      const ikm = await subtle.importKey('raw', secret, 'HKDF', false, ['deriveBits']);
+      const bits = await subtle.deriveBits(
+        { name: 'HKDF', hash: 'SHA-256', salt: DOMAIN, info: Buffer.from('aes-key') },
+        ikm,
+        256
+      );
+      return Buffer.from(bits);
+    }
+    return Buffer.from(crypto.hkdfSync('sha256', secret, DOMAIN, Buffer.from('aes-key'), 32));
   }
 
   /**
    * Encrypt data
    */
   async encrypt(keyId, data) {
+    validateKeyId(keyId);
     let keyData = this.keys.get(keyId);
     if (!keyData) {
       await this.generateKeyPair(keyId);
@@ -226,6 +281,7 @@ class AbirGuard {
    * Decrypt data
    */
   async decrypt(keyId, encrypted) {
+    validateKeyId(keyId);
     const keyData = this.keys.get(keyId);
     if (!keyData) {
       throw new Error(`No key found for ${keyId}`);
@@ -234,6 +290,12 @@ class AbirGuard {
     const nonce = Buffer.from(encrypted.nonce, 'base64');
     const ciphertext = Buffer.from(encrypted.ciphertext, 'base64');
     const authTag = Buffer.from(encrypted.authTag, 'base64');
+    if (nonce.length !== NONCE_LENGTH) {
+      throw new Error(`Invalid nonce length: expected ${NONCE_LENGTH}, got ${nonce.length}`);
+    }
+    if (authTag.length !== AUTH_TAG_LENGTH) {
+      throw new Error(`Invalid authTag length: expected ${AUTH_TAG_LENGTH}, got ${authTag.length}`);
+    }
     const aesKey = await this._deriveAesKey(keyData.secret);
     const subtle = getSubtleCrypto();
 
@@ -252,7 +314,9 @@ class AbirGuard {
       return plaintext.toString('utf8');
     }
 
-    const decipher = crypto.createDecipheriv(ALGORITHM, aesKey, nonce);
+    const decipher = crypto.createDecipheriv(ALGORITHM, aesKey, nonce, {
+      authTagLength: AUTH_TAG_LENGTH,
+    });
     decipher.setAuthTag(authTag);
     const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
     return plaintext.toString('utf8');
@@ -335,17 +399,32 @@ class AbirGuardBrowserExtension {
  * MCP Server Client
  */
 class AbirGuardMCP {
-  constructor(port = 9090) {
-    this.port = port;
-    this.url = `http://localhost:${port}`;
+  constructor(portOrOptions = 9090, apiKey = null) {
+    if (typeof portOrOptions === 'object' && portOrOptions !== null) {
+      const host = portOrOptions.host || 'localhost';
+      const port = portOrOptions.port || 9090;
+      const scheme = portOrOptions.https ? 'https' : 'http';
+      this.port = port;
+      this.apiKey = portOrOptions.apiKey || null;
+      this.url = `${scheme}://${host}:${port}`;
+    } else {
+      this.port = portOrOptions;
+      this.apiKey = apiKey;
+      this.url = `http://localhost:${this.port}`;
+    }
   }
 
   async request(method, params) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (this.apiKey) {
+      headers.Authorization = `Bearer ${this.apiKey}`;
+    }
     const response = await fetch(this.url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         jsonrpc: '2.0',
+        id: 1,
         method,
         params
       })

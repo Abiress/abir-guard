@@ -168,8 +168,7 @@ impl PqcJwk {
     /// # Errors
     /// Returns [`JwkError::MissingField`] when the JSON is missing required members.
     pub fn from_json(json: &str) -> Result<Self, JwkError> {
-        serde_json::from_str(json)
-            .map_err(|e| JwkError::MissingField(e.to_string()))
+        serde_json::from_str(json).map_err(|e| JwkError::MissingField(e.to_string()))
     }
 }
 
@@ -204,8 +203,8 @@ mod tests {
 
     #[test]
     fn test_mlkem_public_jwk() {
-        let jwk = PqcJwk::from_public(&PqcAlgorithm::MlKem1024, FAKE_PK, None)
-            .expect("from_public");
+        let jwk =
+            PqcJwk::from_public(&PqcAlgorithm::MlKem1024, FAKE_PK, None).expect("from_public");
         assert_eq!(jwk.alg, "ML-KEM-1024");
         assert_eq!(jwk.algorithm().expect("alg"), PqcAlgorithm::MlKem1024);
     }
@@ -221,15 +220,14 @@ mod tests {
 
     #[test]
     fn test_empty_public_key_rejected() {
-        let err = PqcJwk::from_public(&PqcAlgorithm::MlDsa65, b"", None)
-            .expect_err("empty key");
+        let err = PqcJwk::from_public(&PqcAlgorithm::MlDsa65, b"", None).expect_err("empty key");
         assert_eq!(err, JwkError::EmptyKey);
     }
 
     #[test]
     fn test_empty_private_key_rejected() {
-        let err = PqcJwk::from_keypair(&PqcAlgorithm::MlDsa65, FAKE_PK, b"", None)
-            .expect_err("empty sk");
+        let err =
+            PqcJwk::from_keypair(&PqcAlgorithm::MlDsa65, FAKE_PK, b"", None).expect_err("empty sk");
         assert_eq!(err, JwkError::EmptyKey);
     }
 

@@ -26,10 +26,9 @@ Hybrid mode combines both: ML-KEM + X25519 secrets hashed together via SHA-256.
 import hashlib
 import logging
 import os
-import secrets
 import time
 import warnings
-from typing import Tuple
+from typing import Any, Optional, Tuple, cast
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
@@ -64,11 +63,18 @@ class MLKEM1024:
                 downgrade. Use create_ml_kem() to read ABIR_GUARD_REQUIRE_PQ.
             warn_on_fallback: Emit a UserWarning when falling back to X25519.
         """
-        self._backend = None
-        self._kem = None
+        self._backend: Optional[str] = None
+        self._kem: Any = None
         self._require_pq = require_pq
         self._warn_on_fallback = warn_on_fallback
         self._available = self._init_backend()
+
+        if self._backend == "x25519" and MLKEM1024._FIPS_MODE:
+            from .fips_mode import FIPSModeError
+
+            raise FIPSModeError(
+                "X25519 fallback blocked in FIPS mode. Install pqcrypto or liboqs for ML-KEM-1024."
+            )
 
         if self._backend == "x25519" and self._require_pq:
             raise SecurityException(
@@ -125,12 +131,19 @@ class MLKEM1024:
         )
 
     def keygen(self) -> Tuple[bytes, bytes]:
+        if self._backend == "x25519" and MLKEM1024._FIPS_MODE:
+            from .fips_mode import FIPSModeError
+
+            raise FIPSModeError(
+                "X25519 fallback blocked in FIPS mode. Install pqcrypto or liboqs for ML-KEM-1024."
+            )
         if self._backend == "pqcrypto":
-            return self._kem["keygen"]()
+            pk, sk = self._kem["keygen"]()
+            return cast(bytes, pk), cast(bytes, sk)
         elif self._backend == "liboqs":
             pk = self._kem.generate_keypair()
             sk = self._kem.export_secret_key()
-            return pk, sk
+            return cast(bytes, pk), cast(bytes, sk)
         return self._x25519_keygen()
 
     def encapsulate(self, public_key: bytes) -> Tuple[bytes, bytes]:
@@ -166,10 +179,16 @@ class MLKEM1024:
         return self.encapsulate(public_key)
 
     def decapsulate(self, ciphertext: bytes, secret_key: bytes) -> bytes:
+        if self._backend == "x25519" and MLKEM1024._FIPS_MODE:
+            from .fips_mode import FIPSModeError
+
+            raise FIPSModeError(
+                "X25519 fallback blocked in FIPS mode. Install pqcrypto or liboqs for ML-KEM-1024."
+            )
         if self._backend == "pqcrypto":
-            return self._kem["decrypt"](secret_key, ciphertext)
+            return cast(bytes, self._kem["decrypt"](secret_key, ciphertext))
         elif self._backend == "liboqs":
-            return self._kem.decapsulate(ciphertext, secret_key)
+            return cast(bytes, self._kem.decapsulate(ciphertext, secret_key))
         return self._x25519_decapsulate(ciphertext, secret_key)
 
     def _x25519_keygen(self) -> Tuple[bytes, bytes]:
@@ -218,7 +237,7 @@ class MLKEM1024:
         return hkdf.derive(peer_public + private_key)
 
 
-def create_ml_kem(**kwargs) -> MLKEM1024:
+def create_ml_kem(**kwargs: Any) -> MLKEM1024:
     """Create MLKEM1024 with ABIR_GUARD_REQUIRE_PQ env var support.
 
     This is the single entry point that reads the environment variable.
@@ -254,31 +273,26 @@ class HybridKem:
         """Hybrid encapsulate with security watchdog"""
         start_time = time.perf_counter()
 
-        if len(public_key) > 32:
-            ml_pk = public_key[:-32]
-        else:
-            ml_pk = public_key
+        if len(public_key) <= 32:
+            raise ValueError("Invalid HybridKem public_key: too short")
+        ml_pk = public_key[:-32]
 
         ml_ct, ml_ss = self.ml_kem.encapsulate(ml_pk)
 
-        try:
-            x_pk_bytes = public_key[-32:]
-            x_recipient_pk = x25519.X25519PublicKey.from_public_bytes(x_pk_bytes)
-            x_eph_sk = x25519.X25519PrivateKey.generate()
-            x_eph_pk = x_eph_sk.public_key()
-            x_raw_shared = x_eph_sk.exchange(x_recipient_pk)
-            # Derive x_ss via HKDF so it's independent of ml_ss
-            x_ss = HKDF(
-                algorithm=hashes.SHA256(),
-                length=32,
-                salt=b"Abir-Guard-Hybrid-X25519-2026",
-                info=b"hybrid-kem-x25519",
-                backend=default_backend(),
-            ).derive(x_raw_shared)
-            x_ct_part = x_eph_pk.public_bytes_raw()  # ephemeral PK in CT
-        except Exception:
-            x_ss = secrets.token_bytes(32)
-            x_ct_part = secrets.token_bytes(32)
+        x_pk_bytes = public_key[-32:]
+        x_recipient_pk = x25519.X25519PublicKey.from_public_bytes(x_pk_bytes)
+        x_eph_sk = x25519.X25519PrivateKey.generate()
+        x_eph_pk = x_eph_sk.public_key()
+        x_raw_shared = x_eph_sk.exchange(x_recipient_pk)
+        # Derive x_ss via HKDF so it's independent of ml_ss
+        x_ss = HKDF(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=b"Abir-Guard-Hybrid-X25519-2026",
+            info=b"hybrid-kem-x25519",
+            backend=default_backend(),
+        ).derive(x_raw_shared)
+        x_ct_part = x_eph_pk.public_bytes_raw()  # ephemeral PK in CT
 
         # Combine both secrets
         combined_ss = hashlib.sha256(ml_ss + x_ss).digest()
@@ -323,12 +337,8 @@ class HybridKem:
 def _is_truthy(value: str) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
-    @property
-    def is_quantum_safe(self) -> bool:
-        return self.ml_kem.is_available()
 
-
-def demo():
+def demo() -> None:
     """Demo ML-KEM with security watchdog"""
     print("=" * 50)
     print("Abir-Guard: ML-KEM Key Encapsulation")

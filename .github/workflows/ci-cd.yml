@@ -33,7 +33,7 @@ jobs:
     - name: Assert test count
       run: |
         COUNT=$(pytest tests/ -q 2>&1 | grep -oP '^\d+ passed' | grep -oP '^\d+')
-        EXPECTED=167
+        EXPECTED=182
         echo "Python: $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
           echo "FAIL: Python test count mismatch"
@@ -74,7 +74,7 @@ jobs:
     - name: Assert test count
       run: |
         COUNT=$(cargo test --lib --release 2>&1 | grep -oP 'test result: ok\. \K\d+')
-        EXPECTED=176
+        EXPECTED=182
         echo "Rust: $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
           echo "FAIL: Rust test count mismatch"
@@ -98,13 +98,13 @@ jobs:
         go-version: '1.21'
 
     - name: Run tests
-      run: go test -v ./...
+      run: go test -v -race ./...
       working-directory: sdk/go
 
     - name: Assert test count
       run: |
         COUNT=$(go test -v ./... 2>&1 | grep -c "^--- PASS")
-        EXPECTED=12
+        EXPECTED=13
         echo "Go: $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
           echo "FAIL: Go test count mismatch"
@@ -197,14 +197,17 @@ jobs:
       with:
         python-version: '3.10'
 
-    - name: Install ruff
-      run: pip install ruff
+    - name: Install ruff and mypy
+      run: pip install ruff mypy
 
     - name: Run ruff check
       run: ruff check abir_guard/
 
     - name: Run ruff format check
       run: ruff format --check abir_guard/
+
+    - name: Run mypy
+      run: mypy abir_guard/ --ignore-missing-imports
 
   # ─── Security Audit ───
   security:

@@ -62,14 +62,23 @@ class Bb84Network:
 
         mismatches = sum(1 for a, b in zip(sifted_alice, sifted_bob) if a != b)
         qber = mismatches / len(sifted_alice)
+        accepted = qber <= self.acceptance_qber
 
-        corrected = bytes((a ^ b) & 1 for a, b in zip(sifted_alice, sifted_bob))
-        key = hashlib.sha256(corrected).digest()
+        # Reconcile sifted key bits into packed bytes and apply SHA-256 privacy amplification
+        # (fixes prior XOR-mask bug where noise=0 produced an all-zero key)
+        if not accepted:
+            key = b""
+        else:
+            packed = bytearray((len(sifted_alice) + 7) // 8)
+            for idx, bit in enumerate(sifted_alice):
+                if bit & 1:
+                    packed[idx >> 3] |= 1 << (idx & 7)
+            key = hashlib.sha256(bytes(packed)).digest()
 
         return QkdSession(
             sifted_key=key,
             qber=qber,
-            accepted=qber <= self.acceptance_qber,
+            accepted=accepted,
             rounds=rounds,
         )
 

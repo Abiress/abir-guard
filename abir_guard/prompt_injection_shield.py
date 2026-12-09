@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import re
+import secrets
 from dataclasses import dataclass
 from typing import Iterable, List, Optional
 
@@ -55,17 +56,21 @@ class PromptInjectionShield:
         )
 
     def sign_prompt(self, prompt: str, signing_key: bytes) -> str:
+        if not signing_key:
+            raise ValueError("signing_key cannot be empty")
         digest = hmac.new(signing_key, prompt.encode("utf-8"), hashlib.sha256).digest()
         return base64.b64encode(digest).decode("utf-8")
 
     def verify_prompt_signature(self, prompt: str, signature_b64: str, signing_key: bytes) -> bool:
+        if not signing_key:
+            return False
         expected = self.sign_prompt(prompt, signing_key)
         return hmac.compare_digest(expected, signature_b64)
 
     def quarantine_prompt(self, prompt: str, quarantine_key: bytes) -> EncryptedPrompt:
         if len(quarantine_key) != 32:
             raise ValueError("quarantine_key must be exactly 32 bytes")
-        nonce = hashlib.sha256(prompt.encode("utf-8")).digest()[:12]
+        nonce = secrets.token_bytes(12)
         cipher = AESGCM(quarantine_key)
         ciphertext = cipher.encrypt(nonce, prompt.encode("utf-8"), None)
         return EncryptedPrompt(
@@ -74,6 +79,8 @@ class PromptInjectionShield:
         )
 
     def restore_quarantined_prompt(self, encrypted: EncryptedPrompt, quarantine_key: bytes) -> str:
+        if len(quarantine_key) != 32:
+            raise ValueError("quarantine_key must be exactly 32 bytes")
         nonce = base64.b64decode(encrypted.nonce_b64)
         ciphertext = base64.b64decode(encrypted.ciphertext_b64)
         cipher = AESGCM(quarantine_key)

@@ -205,7 +205,9 @@ mod tests {
         let mut dpki = DecentralizedPki::new();
         dpki.register_key("did:carol", &pk("carol"), 0, Some(500), 0)
             .expect("register");
-        let err = dpki.resolve("did:carol", 501).expect_err("should be expired");
+        let err = dpki
+            .resolve("did:carol", 501)
+            .expect_err("should be expired");
         assert!(matches!(err, DpkiError::Expired { .. }));
     }
 
@@ -214,7 +216,9 @@ mod tests {
         let mut dpki = DecentralizedPki::new();
         dpki.register_key("did:dan", &pk("dan"), 1000, None, 0)
             .expect("register");
-        let err = dpki.resolve("did:dan", 500).expect_err("should be not-yet-valid");
+        let err = dpki
+            .resolve("did:dan", 500)
+            .expect_err("should be not-yet-valid");
         assert!(matches!(err, DpkiError::NotYetValid { .. }));
     }
 
@@ -225,7 +229,10 @@ mod tests {
             .expect("register");
         dpki.invalidate("did:eve").expect("invalidate should pass");
         let err = dpki.resolve("did:eve", 100).expect_err("should be revoked");
-        assert!(matches!(err, DpkiError::AnchorError(KeyAnchorError::Revoked)));
+        assert!(matches!(
+            err,
+            DpkiError::AnchorError(KeyAnchorError::Revoked)
+        ));
     }
 
     #[test]

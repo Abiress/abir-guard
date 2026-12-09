@@ -3,11 +3,11 @@ Abir-Guard LangChain Integration
 Use Abir-Guard as a LangChain tool
 """
 
-from typing import Optional, Type
+from typing import Any, List, Optional, Type
 
 try:
     from langchain.tools import BaseTool
-    from pydantic import BaseModel, Field
+    from pydantic import BaseModel, Field, PrivateAttr
 except ImportError:
     raise ImportError(
         "langchain and pydantic are required for LangChain integration. "
@@ -40,26 +40,31 @@ class KeyGenInput(BaseModel):
 class SilentQEncryptTool(BaseTool):
     """Abir-Guard Encryption Tool for LangChain"""
 
-    name = "abir_guard_encrypt"
-    description = "Encrypts data with quantum-resistant encryption for protecting secrets."
+    name: str = "abir_guard_encrypt"
+    description: str = "Encrypts data with quantum-resistant encryption for protecting secrets."
     args_schema: Type[BaseModel] = EncryptInput
+    _vault: Vault = PrivateAttr()
 
-    def __init__(self, vault: Optional[Vault] = None):
-        super().__init__()
-        if vault is None:
-            from . import Vault as V
+    def __init__(self, vault: Optional[Vault] = None, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._vault = vault if vault is not None else Vault()
 
-            vault = V()
-        self.vault = vault
+    @property
+    def vault(self) -> Vault:
+        return self._vault
 
     def _run(self, key_id: str, data: str) -> dict:
         """Encrypt data"""
-        ct = self.vault.store(key_id, data.encode())
+        ct = self._vault.store(key_id, data.encode())
 
         return {
             "success": True,
             "key_id": key_id,
-            "ciphertext": {"nonce": ct.nonce, "ciphertext": ct.ciphertext},
+            "ciphertext": {
+                "nonce": ct.nonce,
+                "ciphertext": ct.ciphertext,
+                "auth_tag": ct.auth_tag,
+            },
             "message": "Data encrypted successfully",
         }
 
@@ -70,18 +75,23 @@ class SilentQEncryptTool(BaseTool):
 class SilentQDecryptTool(BaseTool):
     """Abir-Guard Decryption Tool for LangChain"""
 
-    name = "abir_guard_decrypt"
-    description = "Decrypts Abir-Guard encrypted data."
+    name: str = "abir_guard_decrypt"
+    description: str = "Decrypts Abir-Guard encrypted data."
     args_schema: Type[BaseModel] = DecryptInput
+    _vault: Vault = PrivateAttr()
 
-    def __init__(self, vault: Optional[Vault] = None):
-        super().__init__()
-        self.vault = vault or Vault()
+    def __init__(self, vault: Optional[Vault] = None, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._vault = vault if vault is not None else Vault()
+
+    @property
+    def vault(self) -> Vault:
+        return self._vault
 
     def _run(self, key_id: str, ciphertext: dict) -> dict:
         """Decrypt data"""
         ct = Ciphertext(**ciphertext)
-        plaintext = self.vault.retrieve(key_id, ct)
+        plaintext = self._vault.retrieve(key_id, ct)
 
         return {
             "success": True,
@@ -97,17 +107,22 @@ class SilentQDecryptTool(BaseTool):
 class SilentQKeyGenTool(BaseTool):
     """Abir-Guard Key Generation Tool for LangChain"""
 
-    name = "abir_guard_keygen"
-    description = "Generates a quantum-resistant keypair for an AI agent."
+    name: str = "abir_guard_keygen"
+    description: str = "Generates a quantum-resistant keypair for an AI agent."
     args_schema: Type[BaseModel] = KeyGenInput
+    _vault: Vault = PrivateAttr()
 
-    def __init__(self, vault: Optional[Vault] = None):
-        super().__init__()
-        self.vault = vault or Vault()
+    def __init__(self, vault: Optional[Vault] = None, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._vault = vault if vault is not None else Vault()
+
+    @property
+    def vault(self) -> Vault:
+        return self._vault
 
     def _run(self, key_id: str) -> dict:
         """Generate keypair"""
-        pub, sec = self.vault.generate_keypair(key_id)
+        pub, _sec = self._vault.generate_keypair(key_id)
 
         return {
             "success": True,
@@ -120,9 +135,9 @@ class SilentQKeyGenTool(BaseTool):
         return self._run(key_id)
 
 
-def get_langchain_tools(vault: Optional[Vault] = None):
+def get_langchain_tools(vault: Optional[Vault] = None) -> List[BaseTool]:
     """
-    Get all Abir-Guard tools for LangChain
+    Get all Abir-Guard tools for LangChain (sharing a single Vault instance).
 
     Usage:
         from abir_guard.langchain import get_langchain_tools
@@ -130,14 +145,15 @@ def get_langchain_tools(vault: Optional[Vault] = None):
         tools = get_langchain_tools()
         agent = Agent(tools=tools)
     """
+    shared_vault = vault if vault is not None else Vault()
     return [
-        SilentQKeyGenTool(vault),
-        SilentQEncryptTool(vault),
-        SilentQDecryptTool(vault),
+        SilentQKeyGenTool(shared_vault),
+        SilentQEncryptTool(shared_vault),
+        SilentQDecryptTool(shared_vault),
     ]
 
 
-def demo():
+def demo() -> None:
     """Demo LangChain integration"""
     print("=" * 50)
     print("Abir-Guard: LangChain Integration")

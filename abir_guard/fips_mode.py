@@ -26,6 +26,7 @@ Blocked:
 
 import hashlib
 import os
+from typing import Any, Dict, List
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
@@ -112,9 +113,9 @@ class FIPSEncryptor:
     Non-compliant operations raise FIPSModeError.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.validator = FIPSValidator()
-        self._operation_log = []
+        self._operation_log: List[Dict[str, Any]] = []
 
     def encrypt(self, plaintext: bytes, key: bytes) -> dict:
         """FIPS-compliant encryption."""
@@ -189,5 +190,5 @@ class FIPSEncryptor:
             }
         )
 
-    def get_operation_log(self) -> list:
+    def get_operation_log(self) -> List[Dict[str, Any]]:
         return self._operation_log.copy()

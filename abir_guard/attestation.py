@@ -20,11 +20,12 @@ For full remote attestation, integrate with TPM 2.0 or secure enclave.
 """
 
 import hashlib
+import hmac
 import os
 import secrets
 import sys
 import time
-from typing import Dict, List
+from typing import Any, Dict, List
 
 
 class AttestationError(Exception):
@@ -38,7 +39,7 @@ class IntegrityProof:
     Cryptographic proof of runtime integrity.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.timestamp = time.time()
         self.challenge = ""
         self.binary_hash = ""
@@ -86,9 +87,9 @@ class IntegrityProof:
             f"{self.environment_hash}:{self.memory_canary}:{self.process_id}"
         )
         expected_sig = hashlib.sha3_256(proof_data.encode()).hexdigest()
-        return self.signature == expected_sig
+        return hmac.compare_digest(self.signature, expected_sig)
 
-    def to_dict(self) -> Dict:
+    def to_dict(self) -> Dict[str, Any]:
         return {
             "timestamp": self.timestamp,
             "challenge": self.challenge,
@@ -151,7 +152,7 @@ class AttestationVerifier:
     validates incoming proofs against them.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._known_hashes: Dict[str, str] = {}
         self._challenges: Dict[str, float] = {}
 
@@ -185,10 +186,17 @@ class AttestationVerifier:
             if expected_hash and proof.binary_hash != expected_hash:
                 return False
 
+        # Verify timestamp freshness (reject future-dated or expired proofs > 5 minutes)
+        now = time.time()
+        if abs(now - proof.timestamp) > 300:
+            return False
+
         # Verify challenge freshness (within 5 minutes)
-        if proof.challenge in self._challenges:
+        if self._challenges:
+            if proof.challenge not in self._challenges:
+                return False
             challenge_time = self._challenges[proof.challenge]
-            if time.time() - challenge_time > 300:
+            if now - challenge_time > 300:
                 return False
 
         return True
@@ -215,7 +223,7 @@ class AttestationVerifier:
 
         return warnings
 
-    def get_security_report(self) -> Dict:
+    def get_security_report(self) -> Dict[str, Any]:
         """Generate a comprehensive security report."""
         env_warnings = self.check_environment_sanity()
         return {

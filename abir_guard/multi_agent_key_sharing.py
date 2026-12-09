@@ -47,6 +47,8 @@ class MultiAgentKeySharing:
             raise ValueError("agent count mismatch")
 
         secret_int = self._to_int(secret)
+        if secret_int >= PRIME:
+            raise ValueError("secret exceeds GF(2^521 - 1) field limit (max 65 bytes)")
         coeffs = [secret_int] + [
             secrets.randbelow(PRIME - 1) + 1 for _ in range(self.policy.threshold - 1)
         ]
@@ -65,6 +67,12 @@ class MultiAgentKeySharing:
             raise ValueError("insufficient quorum")
 
         subset = subset[: self.policy.threshold]
+        xs = [s.x for s in subset]
+        if any(x <= 0 for x in xs):
+            raise ValueError("share x-coordinates must be positive")
+        if len(set(xs)) != len(xs):
+            raise ValueError("duplicate share x-coordinates cannot reconstruct secret")
+
         secret = 0
         for i, share_i in enumerate(subset):
             num = 1

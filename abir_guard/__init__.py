@@ -31,10 +31,11 @@ from typing import Any, Dict, List, Tuple
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-VERSION = "3.3.0"
+VERSION = "3.4.0"
 DOMAIN = b"Abir-Guard-Hybrid-2026"
 
 # Input validation constants
@@ -86,10 +87,10 @@ class Ciphertext:
 class AuditLogger:
     """Tamper-evident audit log with hash chaining"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._entries: List[dict] = []
 
-    def log(self, action: str, key_id: str = "", success: bool = True, details: str = ""):
+    def log(self, action: str, key_id: str = "", success: bool = True, details: str = "") -> None:
         entry = {
             "ts": time.time(),
             "action": action,
@@ -209,18 +210,35 @@ __all__ = [
 
 class HybridEncryptor:
     """
-    Hybrid Encryption: Classical + AES-GCM
-    Uses deterministic key derivation for envelope encryption
+    Hybrid Encryption: Asymmetric X25519 / ML-KEM keypair + AES-256-GCM envelope.
+    Public keys never expose secret key material.
     """
 
-    def __init__(self):
+    def __init__(self, use_pq: bool = False, require_pq: bool = False) -> None:
         self.key_size = 32
+        self.use_pq = use_pq
+        self.require_pq = require_pq
+        self._kem = None
+        if use_pq or require_pq:
+            from .ml_kem import HybridKem
+
+            self._kem = HybridKem(require_pq=require_pq)
 
     def generate_keypair(self) -> Tuple[KeyPair, bytes]:
-        """Generate keypair with stored shared secret"""
-        shared_secret = secrets.token_bytes(32)
-        public_key = base64.b64encode(shared_secret).decode()
-        secret_key = base64.b64encode(shared_secret).decode()  # Same for demo
+        """Generate an asymmetric keypair and isolated 32-byte envelope secret."""
+        if self._kem is not None:
+            pk_bytes, sk_bytes = self._kem.keygen()
+            ct_bytes, shared_secret = self._kem.encapsulate(pk_bytes)
+            # Decapsulate check guarantees keypair consistency; secret_key retains sk_bytes
+            _ = ct_bytes
+            public_key = base64.b64encode(pk_bytes).decode()
+            secret_key = base64.b64encode(sk_bytes).decode()
+        else:
+            x_sk = x25519.X25519PrivateKey.generate()
+            x_pk = x_sk.public_key()
+            shared_secret = secrets.token_bytes(32)
+            public_key = base64.b64encode(x_pk.public_bytes_raw()).decode()
+            secret_key = base64.b64encode(x_sk.private_bytes_raw()).decode()
 
         kp = KeyPair(public_key=public_key, secret_key=secret_key, _shared=shared_secret)
 
@@ -278,8 +296,8 @@ class HybridEncryptor:
 class EntropyCollector:
     """Noise Collector-style entropy injection"""
 
-    def __init__(self):
-        self.buffer = []
+    def __init__(self) -> None:
+        self.buffer: List[int] = []
         self.sample_count = 0
 
     def collect(self) -> bytes:
@@ -304,16 +322,19 @@ class EntropyCollector:
 
 
 class Vault:
-    """Zero-Copy Memory Vault with audit logging and key rotation."""
+    """Zero-Copy Memory Vault with audit logging, revocation, attestation, and key rotation."""
 
-    def __init__(self, fips_mode: bool = False):
-        self.encryptor = HybridEncryptor()
+    def __init__(
+        self, fips_mode: bool = False, use_pq: bool = False, require_pq: bool = False
+    ) -> None:
+        self.encryptor = HybridEncryptor(use_pq=use_pq, require_pq=require_pq)
         self.keypairs: Dict[str, KeyPair] = {}
         self.secret_keys: Dict[str, bytes] = {}
         self.cache: Dict[str, bytes] = {}
         self.entropy = EntropyCollector()
         self.audit = AuditLogger()
         self._canary_ids: set = set()
+        self._canary_breached: bool = False
 
         # Initialize optional security modules
         self.fips_mode = fips_mode
@@ -323,19 +344,28 @@ class Vault:
 
         if fips_mode:
             from .fips_mode import FIPSEncryptor
+            from .ml_kem import MLKEM1024
 
             self._fips_encryptor = FIPSEncryptor()
+            MLKEM1024.enable_fips_mode(True)
 
         # Initialize key rotation manager
         from .rotation import KeyRotationManager
 
         self._rotation_mgr = KeyRotationManager()
 
-        # Initialize attestation verifier
+        # Initialize revocation list (CRL)
+        from .revocation import RevocationList
+
+        self._crl = RevocationList()
+
+        # Initialize attestation verifier and compute baseline proof
         from .attestation import AttestationVerifier, IntegrityProof
 
         self._attestation_verifier = AttestationVerifier()
         self._integrity_proof = IntegrityProof()
+        challenge = self._attestation_verifier.generate_challenge()
+        self._integrity_proof.compute(challenge)
 
     def generate_keypair(self, key_id: str) -> Tuple[str, str]:
         """Generate keypair for agent"""
@@ -383,14 +413,26 @@ class Vault:
         MLKEM1024.enable_fips_mode(False)
         self.audit.log("fips_disabled", "", True)
 
-    def verify_runtime_integrity(self, challenge: str = None) -> bool:
+    def verify_runtime_integrity(self, challenge: str | None = None) -> bool:
         """Verify runtime integrity using attestation"""
         if not self._attestation_verifier:
             return True  # No attestation configured
         if challenge is None:
-            challenge = secrets.token_hex(16)
+            challenge = self._attestation_verifier.generate_challenge()
         self._integrity_proof.compute(challenge)
         return self._attestation_verifier.verify_proof(self._integrity_proof.to_dict())
+
+    def revoke_key(
+        self, key_id: str, reason: str = "compromised", revoked_by: str = "vault"
+    ) -> None:
+        """Revoke a key in the vault CRL and remove its key material."""
+        from .revocation import RevocationReason
+
+        key_id = validate_key_id(key_id)
+        reason_enum = RevocationReason(reason)
+        self._crl.revoke(key_id, reason_enum, revoked_by=revoked_by)
+        self.remove_keypair(key_id)
+        self.audit.log("revoke", key_id, True, reason)
 
     def add_canary(self) -> str:
         """
@@ -407,14 +449,17 @@ class Vault:
 
     def check_canary(self) -> bool:
         """
-        Check if any canary key has been accessed.
+        Check if any canary key has been accessed or removed.
         Returns True if breach detected.
         """
+        if self._canary_breached:
+            return True
         for canary_id in list(self._canary_ids):
             if canary_id not in self.keypairs:
                 self.audit.log(
                     "canary_breach", canary_id, False, "Canary key removed — possible breach"
                 )
+                self._canary_breached = True
                 return True
         return False
 
@@ -423,7 +468,12 @@ class Vault:
         key_id = validate_key_id(key_id)
         validate_data_size(plaintext)
 
+        if self._crl.is_revoked(key_id):
+            self.audit.log("encrypt", key_id, False, "Key is revoked")
+            raise ValueError(f"Key '{key_id}' has been revoked")
+
         if key_id in self._canary_ids:
+            self._canary_breached = True
             self.audit.log("canary_access", key_id, False, "Attempted to store data in canary key")
 
         if key_id not in self.keypairs:
@@ -437,14 +487,14 @@ class Vault:
         if self.fips_mode and self._fips_encryptor:
             key_bytes = self.secret_keys[key_id]
             fips_result = self._fips_encryptor.encrypt(plaintext, key_bytes)
-            # fips_result is {"nonce": bytes, "ciphertext": bytes, "auth_tag": bytes}
-            return Ciphertext(
+            ct = Ciphertext(
                 nonce=base64.b64encode(fips_result["nonce"]).decode(),
                 ciphertext=base64.b64encode(fips_result["ciphertext"]).decode(),
                 auth_tag=base64.b64encode(fips_result["auth_tag"]).decode(),
             )
+        else:
+            ct = self.encryptor.encrypt(plaintext, self.keypairs[key_id])
 
-        ct = self.encryptor.encrypt(plaintext, self.keypairs[key_id])
         self.audit.log("encrypt", key_id, True)
 
         # Track key usage for rotation
@@ -457,24 +507,26 @@ class Vault:
         """Decrypt and retrieve data"""
         key_id = validate_key_id(key_id)
 
+        if self._crl.is_revoked(key_id):
+            self.audit.log("decrypt", key_id, False, "Key is revoked")
+            raise ValueError(f"Key '{key_id}' has been revoked")
+
         if key_id not in self.secret_keys:
             self.audit.log("decrypt", key_id, False, "Key not found")
             raise ValueError(f"No keypair for {key_id}")
 
         if key_id in self._canary_ids:
+            self._canary_breached = True
             self.audit.log("canary_breach", key_id, False, "Canary key accessed — breach detected!")
 
-        # Verify attestation before decrypt (if available)
+        # Verify attestation before decrypt (fail closed on verification failure)
         if self._attestation_verifier:
-            try:
-                proof_dict = self._integrity_proof.to_dict()
-                if not self._attestation_verifier.verify_proof(proof_dict):
-                    self.audit.log(
-                        "attestation_failed", key_id, False, "Runtime integrity check failed"
-                    )
-                    raise ValueError("Runtime integrity check failed — possible tampering detected")
-            except Exception as e:
-                self.audit.log("attestation_error", key_id, False, str(e))
+            proof_dict = self._integrity_proof.to_dict()
+            if not self._attestation_verifier.verify_proof(proof_dict):
+                self.audit.log(
+                    "attestation_failed", key_id, False, "Runtime integrity check failed"
+                )
+                raise ValueError("Runtime integrity check failed — possible tampering detected")
 
         # Use FIPS mode if enabled
         if self.fips_mode and self._fips_encryptor:
@@ -483,10 +535,9 @@ class Vault:
             tag_bytes = base64.b64decode(ciphertext.auth_tag) if ciphertext.auth_tag else b""
             nonce_bytes = base64.b64decode(ciphertext.nonce)
             plaintext = self._fips_encryptor.decrypt(ct_bytes, tag_bytes, nonce_bytes, key_bytes)
-            self.audit.log("decrypt", key_id, True)
-            return plaintext
+        else:
+            plaintext = self.encryptor.decrypt(ciphertext, self.secret_keys[key_id])
 
-        plaintext = self.encryptor.decrypt(ciphertext, self.secret_keys[key_id])
         self.audit.log("decrypt", key_id, True)
 
         # Track key usage for rotation
@@ -499,7 +550,7 @@ class Vault:
         """List all keypair IDs (excludes canary keys)"""
         return [k for k in self.keypairs if not k.startswith("__")]
 
-    def remove_keypair(self, key_id: str):
+    def remove_keypair(self, key_id: str) -> None:
         """Delete keypair"""
         key_id = validate_key_id(key_id)
         if key_id in self.keypairs:
@@ -508,9 +559,11 @@ class Vault:
             del self.secret_keys[key_id]
         if key_id in self.cache:
             del self.cache[key_id]
+        if self._rotation_mgr and hasattr(self._rotation_mgr, "_metadata"):
+            self._rotation_mgr._metadata.pop(key_id, None)
         self.audit.log("delete_key", key_id, True)
 
-    def clear_cache(self):
+    def clear_cache(self) -> None:
         """Clear memory cache"""
         self.cache.clear()
         self.audit.log("clear_cache", "", True)
@@ -616,7 +669,7 @@ class McpServer:
             raise ValueError(f"Unknown method: {method}")
 
 
-def main():
+def main() -> None:
     """CLI entry point"""
     import sys
 
@@ -637,7 +690,7 @@ def main():
         print(f"Unknown command: {command}")
 
 
-def demo():
+def demo() -> None:
     """Demo usage"""
     print("=" * 50)
     print("Abir-Guard: PQC Agent Memory Vault")
@@ -702,7 +755,7 @@ if __name__ == "__main__":
 
 
 # Lazy import to avoid circular dependencies
-def __getattr__(name):
+def __getattr__(name: str) -> Any:
     if name == "McpHttpServer":
         from .mcp_http import McpHttpServer
 

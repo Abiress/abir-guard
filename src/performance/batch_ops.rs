@@ -98,10 +98,7 @@ pub fn batch_verify(requests: &[VerifyRequest]) -> Result<BatchVerifyResult, Bat
 
     let results: Vec<bool> = requests
         .iter()
-        .map(|req| {
-            verify(&req.message, &req.signature, &req.verifying_key)
-                .unwrap_or(false)
-        })
+        .map(|req| verify(&req.message, &req.signature, &req.verifying_key).unwrap_or(false))
         .collect();
 
     let passed = results.iter().filter(|&&v| v).count();

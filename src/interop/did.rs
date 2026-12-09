@@ -226,11 +226,8 @@ mod tests {
     fn test_add_verification_method_authentication() {
         let mut doc = DidDocument::new("did:example:alice").unwrap();
         let method = make_method("did:example:alice", "key-1");
-        doc.add_verification_method(
-            method,
-            &[VerificationRelationship::Authentication],
-        )
-        .expect("add method");
+        doc.add_verification_method(method, &[VerificationRelationship::Authentication])
+            .expect("add method");
         assert_eq!(doc.verification_methods.len(), 1);
         assert_eq!(doc.authentication, vec!["did:example:alice#key-1"]);
         assert!(doc.assertion_method.is_empty());
@@ -258,9 +255,7 @@ mod tests {
         let m1 = make_method("did:example:carol", "key-1");
         let m2 = make_method("did:example:carol", "key-1");
         doc.add_verification_method(m1, &[]).expect("first");
-        let err = doc
-            .add_verification_method(m2, &[])
-            .expect_err("duplicate");
+        let err = doc.add_verification_method(m2, &[]).expect_err("duplicate");
         assert!(matches!(err, DidError::DuplicateVerificationMethod(_)));
     }
 
@@ -269,16 +264,16 @@ mod tests {
         let mut doc = DidDocument::new("did:example:dan").unwrap();
         let method = make_method("did:example:dan", "key-1");
         doc.add_verification_method(method, &[]).unwrap();
-        let found = doc
-            .get_method("did:example:dan#key-1")
-            .expect("get method");
+        let found = doc.get_method("did:example:dan#key-1").expect("get method");
         assert_eq!(found.method_type, "JsonWebKey2020");
     }
 
     #[test]
     fn test_get_method_not_found() {
         let doc = DidDocument::new("did:example:eve").unwrap();
-        let err = doc.get_method("did:example:eve#missing").expect_err("not found");
+        let err = doc
+            .get_method("did:example:eve#missing")
+            .expect_err("not found");
         assert!(matches!(err, DidError::VerificationMethodNotFound(_)));
     }
 
@@ -294,7 +289,8 @@ mod tests {
             ],
         )
         .unwrap();
-        doc.remove_method("did:example:frank#key-1").expect("remove");
+        doc.remove_method("did:example:frank#key-1")
+            .expect("remove");
         assert!(doc.verification_methods.is_empty());
         assert!(doc.authentication.is_empty());
         assert!(doc.key_agreement.is_empty());
@@ -303,7 +299,9 @@ mod tests {
     #[test]
     fn test_remove_nonexistent_returns_error() {
         let mut doc = DidDocument::new("did:example:grace").unwrap();
-        let err = doc.remove_method("did:example:grace#ghost").expect_err("not found");
+        let err = doc
+            .remove_method("did:example:grace#ghost")
+            .expect_err("not found");
         assert!(matches!(err, DidError::VerificationMethodNotFound(_)));
     }
 

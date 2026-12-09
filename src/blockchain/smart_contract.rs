@@ -49,10 +49,7 @@ pub trait SmartContractAnchor {
     ) -> Result<String, ContractError>;
 
     /// Verify whether an anchor is currently valid on-chain.
-    fn verify_on_chain(
-        &self,
-        anchor_id: &str,
-    ) -> Result<OnChainVerificationResult, ContractError>;
+    fn verify_on_chain(&self, anchor_id: &str) -> Result<OnChainVerificationResult, ContractError>;
 
     /// Revoke an existing anchor on-chain.
     fn revoke_anchor(
@@ -95,10 +92,7 @@ impl SmartContractAnchor for SimulatedContractAnchor {
         Ok(anchor.anchor_id)
     }
 
-    fn verify_on_chain(
-        &self,
-        anchor_id: &str,
-    ) -> Result<OnChainVerificationResult, ContractError> {
+    fn verify_on_chain(&self, anchor_id: &str) -> Result<OnChainVerificationResult, ContractError> {
         match self.registry.lookup(anchor_id) {
             None => Err(ContractError::VerificationFailed {
                 reason: format!("anchor {anchor_id} not found"),
@@ -180,14 +174,19 @@ mod tests {
         let err = contract
             .revoke_anchor(&anchor_id, "attacker")
             .expect_err("wrong owner should fail");
-        assert!(matches!(err, ContractError::AnchorError(KeyAnchorError::OwnerMismatch { .. })));
+        assert!(matches!(
+            err,
+            ContractError::AnchorError(KeyAnchorError::OwnerMismatch { .. })
+        ));
     }
 
     #[test]
     fn test_block_height_increments() {
         let mut contract = SimulatedContractAnchor::new();
         assert_eq!(contract.block_height, 0);
-        contract.submit_anchor(&pk("dan"), "dan", 0).expect("submit");
+        contract
+            .submit_anchor(&pk("dan"), "dan", 0)
+            .expect("submit");
         assert_eq!(contract.block_height, 1);
         let anchor_id = contract
             .submit_anchor(&pk("eve"), "eve", 0)

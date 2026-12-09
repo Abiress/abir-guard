@@ -63,8 +63,10 @@ class RevocationList:
 
     def verify_integrity(self) -> bool:
         """Verify CRL hasn't been tampered with."""
-        if not self._signature:
+        if not self._entries and not self._signature:
             return True
+        if not self._signature:
+            return False
         return hmac.compare_digest(self._signature, self._compute_signature())
 
     def revoke(
@@ -86,8 +88,8 @@ class RevocationList:
         return any(e.key_id == key_id for e in self._entries)
 
     def get_entry(self, key_id: str) -> Optional[RevocationEntry]:
-        """Get revocation details for a key."""
-        for entry in self._entries:
+        """Get latest revocation details for a key."""
+        for entry in reversed(self._entries):
             if entry.key_id == key_id:
                 return entry
         return None

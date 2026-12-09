@@ -24,7 +24,7 @@ class ComplianceRecord:
 class ComplianceManager:
     """In-memory compliance state with deterministic exports for auditing."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._records: Dict[str, ComplianceRecord] = {}
         self._audit_events: List[dict] = []
 

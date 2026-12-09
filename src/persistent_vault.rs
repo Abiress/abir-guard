@@ -13,6 +13,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use zeroize::Zeroize;
 
 use crate::kdf;
 use crate::ml_dsa::MldsaKeypair;
@@ -73,47 +74,47 @@ fn decrypt_data(blob: &[u8], key: &[u8; 32]) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("Decryption failed: {}", e))
 }
 
-/// Get or create a Vault with persisted keys loaded
-pub fn get_vault(passphrase: &str) -> Vault {
+/// Load Vault with persisted keys, returning an explicit error if the file
+/// exists but cannot be decrypted (prevents accidental overwrite on wrong passphrase).
+pub fn load_vault(passphrase: &str) -> Result<Vault, String> {
     let vault = Vault::new();
 
     let keys_path = get_keys_path();
     if !keys_path.exists() {
-        return vault;
+        return Ok(vault);
     }
 
-    let blob = match fs::read(&keys_path) {
-        Ok(d) => d,
-        Err(_) => return vault,
-    };
+    let blob = fs::read(&keys_path).map_err(|e| format!("Failed to read vault: {}", e))?;
 
     // Format: salt(16) + nonce(12) + ciphertext + GCM_tag(16)
     if blob.len() < kdf::SALT_LENGTH + 12 + 16 {
-        return vault;
+        return Err("Corrupt vault file: too short".to_string());
     }
 
     let salt = &blob[..kdf::SALT_LENGTH];
     let encrypted_blob = &blob[kdf::SALT_LENGTH..];
 
-    let key = kdf::derive_key_with_salt(passphrase, salt);
+    let mut key = kdf::derive_key_with_salt(passphrase, salt);
+    let data_res = decrypt_data(encrypted_blob, &key);
+    key.zeroize();
+    let mut data = data_res?;
 
-    let data = match decrypt_data(encrypted_blob, &key) {
-        Ok(d) => d,
-        Err(_) => return vault,
-    };
+    let stored: Vec<StoredKey> =
+        serde_json::from_slice(&data).map_err(|e| format!("Corrupt vault JSON: {}", e))?;
+    data.zeroize();
 
-    let stored: Vec<StoredKey> = match serde_json::from_slice(&data) {
-        Ok(s) => s,
-        Err(_) => return vault,
-    };
-
-    for key in stored {
+    for k in stored {
         vault
-            .import_key(&key.key_id, &key.public_key, &key.secret_key)
+            .import_key(&k.key_id, &k.public_key, &k.secret_key)
             .ok();
     }
 
-    vault
+    Ok(vault)
+}
+
+/// Get or create a Vault with persisted keys loaded
+pub fn get_vault(passphrase: &str) -> Vault {
+    load_vault(passphrase).unwrap_or_else(|_| Vault::new())
 }
 
 /// Persist all keys from vault to disk (encrypted with Argon2id-derived key)
@@ -134,16 +135,24 @@ pub fn persist(vault: &Vault, passphrase: &str) {
         })
         .collect();
 
-    if let Ok(data) = serde_json::to_vec(&stored_keys) {
-        let (key, salt) = kdf::derive_key(passphrase, None);
+    if let Ok(mut data) = serde_json::to_vec(&stored_keys) {
+        let (mut key, salt) = kdf::derive_key(passphrase, None);
         let encrypted = encrypt_data(&data, &key);
+        key.zeroize();
+        data.zeroize();
 
         // Write: salt + encrypted_blob
         let mut blob = Vec::with_capacity(kdf::SALT_LENGTH + encrypted.len());
         blob.extend_from_slice(&salt);
         blob.extend_from_slice(&encrypted);
 
-        fs::write(&keys_path, blob).ok();
+        if fs::write(&keys_path, blob).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&keys_path, fs::Permissions::from_mode(0o600));
+            }
+        }
     }
 }
 

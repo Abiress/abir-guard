@@ -253,9 +253,7 @@ pub unsafe fn sgx_create_report(
 /// # Safety
 ///
 /// Caller must ensure the output pointer is valid.
-pub unsafe fn sgx_get_target_info(
-    _target_info: *mut SgxTargetInfo,
-) -> SgxStatus {
+pub unsafe fn sgx_get_target_info(_target_info: *mut SgxTargetInfo) -> SgxStatus {
     SgxStatus::SGX_SUCCESS
 }
 

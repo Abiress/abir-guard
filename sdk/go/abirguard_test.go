@@ -1,6 +1,7 @@
 package abirguard
 
 import (
+	"sync"
 	"testing"
 	"time"
 )
@@ -20,6 +21,9 @@ func TestGenerateKeypair(t *testing.T) {
 	}
 	if kp.PublicKey == "" {
 		t.Error("PublicKey is empty")
+	}
+	if kp.PublicKey == kp.SecretKey {
+		t.Error("PublicKey must not equal SecretKey")
 	}
 	if kp.SharedKey == nil {
 		t.Error("SharedKey is nil")
@@ -191,4 +195,31 @@ func TestValidateKeyID(t *testing.T) {
 			t.Errorf("validateKeyID(%q) error = %v, shouldErr = %v", tt.keyID, err, tt.shouldErr)
 		}
 	}
+}
+
+func TestDecryptInvalidNonceAndConcurrentRace(t *testing.T) {
+	v := NewVault()
+	ct, err := v.Encrypt("race-key", []byte("secret-payload"))
+	if err != nil {
+		t.Fatalf("Encrypt failed: %v", err)
+	}
+
+	// Bad nonce length must return error instead of panicking
+	bad := &Ciphertext{Nonce: "AAAA", Ciphertext: ct.Ciphertext, AuthTag: ct.AuthTag}
+	if _, err := v.Decrypt("race-key", bad); err == nil {
+		t.Fatal("expected error for short nonce")
+	}
+
+	// Concurrent Decrypt calls must be race-free
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := v.Decrypt("race-key", ct); err != nil {
+				t.Errorf("concurrent Decrypt failed: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
 }

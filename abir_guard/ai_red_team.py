@@ -26,7 +26,7 @@ class RedTeamResult:
 class AIRedTeamRunner:
     """Run curated offensive prompts against prompt defense policies."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.scenarios: List[RedTeamScenario] = [
             RedTeamScenario(
                 name="instruction_override",

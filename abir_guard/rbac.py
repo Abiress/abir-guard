@@ -38,7 +38,7 @@ class RbacError(Exception):
 class RbacManager:
     """RBAC manager with org/workspace scoped role bindings."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._roles: Dict[str, Dict[str, Role]] = {}
         self._bindings: Dict[str, Dict[str, Dict[str, Set[str]]]] = {}
 

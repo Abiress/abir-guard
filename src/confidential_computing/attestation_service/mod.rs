@@ -8,13 +8,11 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::confidential_computing::sgx::{
-    verify_quote_standard, Quote, QuoteVerificationResult,
-};
+use crate::confidential_computing::sgx::{verify_quote_standard, Quote, QuoteVerificationResult};
+use crate::confidential_computing::tee_common::{TeeAttestationReport, TeeType};
 use crate::confidential_computing::trustzone::{
     TrustZoneAttestationPolicy, TrustZoneAttestationVerifier, TrustZoneVerificationResult,
 };
-use crate::confidential_computing::tee_common::{TeeAttestationReport, TeeType};
 
 /// AaaS verification errors.
 #[derive(Debug, Error)]
@@ -114,7 +112,10 @@ impl From<QuoteVerificationResult> for UnifiedAttestationResult {
             is_valid: value.is_valid,
             is_fresh: value.is_fresh,
             evidence_age_seconds: value.quote_age_seconds,
-            trust_level: if value.signature_valid && value.cert_chain_valid && value.advisories.is_empty() {
+            trust_level: if value.signature_valid
+                && value.cert_chain_valid
+                && value.advisories.is_empty()
+            {
                 TrustLevel::High
             } else if value.signature_valid && value.cert_chain_valid {
                 TrustLevel::Medium
@@ -143,10 +144,7 @@ impl From<TrustZoneVerificationResult> for UnifiedAttestationResult {
             } else {
                 TrustLevel::Low
             },
-            summary: format!(
-                "trustzone: expected_format={}",
-                value.has_expected_format
-            ),
+            summary: format!("trustzone: expected_format={}", value.has_expected_format),
         }
     }
 }
@@ -214,7 +212,10 @@ impl AttestationService {
     }
 
     /// Verify a batch of TrustZone reports.
-    pub fn verify_reports_batch(&self, reports: &[TeeAttestationReport]) -> BatchVerificationResult {
+    pub fn verify_reports_batch(
+        &self,
+        reports: &[TeeAttestationReport],
+    ) -> BatchVerificationResult {
         let items: Vec<Result<UnifiedAttestationResult, AttestationServiceError>> = reports
             .iter()
             .map(|report| self.verify_report(report))

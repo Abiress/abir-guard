@@ -1,4 +1,6 @@
+use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
+use std::hint::black_box;
 use std::time::Instant;
 
 const ENTROPY_POOL_SIZE: usize = 256;
@@ -20,23 +22,27 @@ impl EntropyCollector {
     pub fn collect(&mut self) -> usize {
         let mut collected = 0;
 
-        // CPU timing jitter
+        // CPU timing jitter (black_box prevents dead-code elimination in release builds)
         for _ in 0..10 {
             let start = Instant::now();
-            let _ = (0..100).sum::<u64>();
+            let mut acc = 0u64;
+            for x in 0..100u64 {
+                acc = acc.wrapping_add(black_box(x));
+            }
+            black_box(acc);
             let end = Instant::now();
             let jitter = (end - start).as_nanos() as u64;
             self.buffer.push_back(jitter);
             collected += 1;
         }
 
-        // Add process memory info (rough entropy)
+        // Add process timing counter
         self.buffer.push_back(collected as u64);
         self.buffer.push_back(self.sample_count as u64);
 
         self.sample_count += collected;
 
-        if self.buffer.len() > ENTROPY_POOL_SIZE {
+        while self.buffer.len() > ENTROPY_POOL_SIZE {
             self.buffer.pop_front();
         }
 
@@ -48,32 +54,15 @@ impl EntropyCollector {
     }
 
     pub fn get_seed(&self) -> [u8; 32] {
-        let mut seed = [0u8; 32];
-        let mut i = 0;
-
-        for &val in self.buffer.iter() {
-            if i >= 32 {
-                break;
-            }
-            let bytes = val.to_le_bytes();
-            for b in bytes {
-                if i >= 32 {
-                    break;
-                }
-                seed[i] = seed[i].wrapping_add(b);
-                i += 1;
-            }
+        let mut hasher = Sha256::new();
+        for &val in &self.buffer {
+            hasher.update(val.to_le_bytes());
         }
-
-        // Mix in sample count
-        let cnt = self.sample_count.to_le_bytes();
-        for (j, &b) in cnt.iter().enumerate() {
-            if j < 4 {
-                seed[j] = seed[j].wrapping_add(b);
-            }
-        }
-
-        seed
+        hasher.update((self.sample_count as u64).to_le_bytes());
+        let mut os_rand = [0u8; 32];
+        getrandom::fill(&mut os_rand).expect("Failed to read OS CSPRNG");
+        hasher.update(os_rand);
+        hasher.finalize().into()
     }
 }
 

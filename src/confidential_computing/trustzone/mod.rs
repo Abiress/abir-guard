@@ -6,7 +6,9 @@
 pub mod attestation;
 pub mod interface;
 
-use crate::confidential_computing::tee_common::{SealedData, TeeAttestationReport, TeeConfig, TeeType};
+use crate::confidential_computing::tee_common::{
+    SealedData, TeeAttestationReport, TeeConfig, TeeType,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -180,7 +182,9 @@ mod tests {
             Err(_) => return,
         };
 
-        let tz_report = tz.get_attestation().expect("trustzone attestation should pass");
+        let tz_report = tz
+            .get_attestation()
+            .expect("trustzone attestation should pass");
         let sgx_report = sgx.get_quote().expect("sgx quote should pass");
 
         assert_eq!(tz_report.tee_type, TeeType::TrustZone);
@@ -196,7 +200,9 @@ mod tests {
             Err(_) => return,
         };
 
-        let tz_sealed = tz.seal_data(b"contract-secret").expect("trustzone seal should pass");
+        let tz_sealed = tz
+            .seal_data(b"contract-secret")
+            .expect("trustzone seal should pass");
         let sgx_policy = crate::confidential_computing::sgx::PcrPolicy::any();
         let sgx_sealed = sgx
             .seal_data(b"contract-secret", &sgx_policy)

@@ -30,10 +30,12 @@ import hashlib
 import importlib.util
 import os
 import secrets
+import struct
 import subprocess
 import tempfile
 from dataclasses import dataclass
-from typing import List, Optional
+from pathlib import Path
+from typing import Dict, List, Optional
 
 
 class TPM2Error(Exception):
@@ -78,10 +80,11 @@ class TPM2Sealer:
             tcti: TCTI interface string (default: device:/dev/tpmrm0)
         """
         self.tcti = tcti or self.TCTI
-        self._available = None
+        self._available: Optional[bool] = None
         self._temp_dir = tempfile.mkdtemp(prefix="abir_guard_tpm_")
         self._prefer_native_tss = prefer_native_tss
         self._native_tss_available = self._detect_native_tss()
+        self._sw_fallback_key: Optional[bytes] = None
 
     @staticmethod
     def _detect_native_tss() -> bool:
@@ -109,19 +112,19 @@ class TPM2Sealer:
         return "software"
 
     def is_available(self) -> bool:
-        """Check if TPM 2.0 is available."""
+        """Check if TPM 2.0 hardware/CLI is genuinely available."""
         if self._available is not None:
             return self._available
 
-        if self._prefer_native_tss and self._native_tss_available:
-            # Native API path enabled; sealing/unsealing still uses the same
-            # public API with fallback to CLI or software when unavailable.
-            self._available = True
-            return True
-
         try:
+            env = os.environ.copy()
+            env.setdefault("TPM2TOOLS_TCTI", self.tcti)
             result = subprocess.run(
-                ["tpm2_getcap", "properties-fixed"], capture_output=True, text=True, timeout=5
+                ["tpm2_getcap", "properties-fixed"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                env=env,
             )
             self._available = result.returncode == 0
         except (FileNotFoundError, subprocess.TimeoutExpired):
@@ -264,9 +267,9 @@ class TPM2Sealer:
 
         finally:
             # Cleanup temp files
-            for f in [secret_file, policy_file, f"{sealed_file}.pub", f"{sealed_file}.priv"]:
+            for path in [secret_file, policy_file, f"{sealed_file}.pub", f"{sealed_file}.priv"]:
                 try:
-                    os.unlink(f)
+                    os.unlink(path)
                 except FileNotFoundError:
                     pass
 
@@ -298,25 +301,35 @@ class TPM2Sealer:
         unsealed_file = f"{self._temp_dir}/unsealed_out.bin"
 
         try:
-            # Split sealed blob back to pub/priv (simplified)
-            # For now, assume sealed_blob contains both
+            # Unpack length-framed pub/priv blobs
             blob_data = sealed.sealed_blob
-            pub_data = blob_data[: len(blob_data) // 2]
-            priv_data = blob_data[len(blob_data) // 2 :]
+            if len(blob_data) < 8:
+                raise TPM2Error("Corrupt TPM sealed blob (missing framing header)")
+            pub_len, priv_len = struct.unpack(">II", blob_data[:8])
+            if 8 + pub_len + priv_len != len(blob_data):
+                raise TPM2Error("Corrupt TPM sealed blob (length mismatch)")
+            pub_data = blob_data[8 : 8 + pub_len]
+            priv_data = blob_data[8 + pub_len :]
 
             with open(sealed_pub, "wb") as f:
                 f.write(pub_data)
             with open(sealed_priv, "wb") as f:
                 f.write(priv_data)
 
+            env = os.environ.copy()
+            env.setdefault("TPM2TOOLS_TCTI", self.tcti)
+
             # Create primary key (same as seal)
             result = subprocess.run(
                 ["tpm2_createprimary", "-C", "o", "-g", "sha256", "-G", "ecc", "-c", primary_ctx],
                 capture_output=True,
                 timeout=10,
+                env=env,
             )
             if result.returncode != 0:
-                raise TPM2Error(f"Primary key creation failed: {result.stderr}")
+                raise TPM2Error(
+                    f"Primary key creation failed: {result.stderr.decode(errors='replace')}"
+                )
 
             # Load sealed object into TPM
             result = subprocess.run(
@@ -333,24 +346,30 @@ class TPM2Sealer:
                 ],
                 capture_output=True,
                 timeout=10,
+                env=env,
             )
             if result.returncode != 0:
-                raise TPM2Error(f"Failed to load sealed object: {result.stderr}")
+                raise TPM2Error(
+                    f"Failed to load sealed object: {result.stderr.decode(errors='replace')}"
+                )
 
             # Unseal
             cmd = ["tpm2_unseal", "-c", sealed_ctx, "-o", unsealed_file]
-            result = subprocess.run(cmd, capture_output=True, timeout=10)
+            result = subprocess.run(cmd, capture_output=True, timeout=10, env=env)
 
             if result.returncode != 0:
-                raise TPM2Error(f"TPM unseal failed (likely PCR mismatch): {result.stderr}")
+                raise TPM2Error(
+                    f"TPM unseal failed (likely PCR mismatch): "
+                    f"{result.stderr.decode(errors='replace')}"
+                )
 
-            with open(unsealed_file, "rb") as f:
-                return f.read()
+            with open(unsealed_file, "rb") as rf:
+                return rf.read()
 
         finally:
-            for f in [sealed_pub, sealed_priv, primary_ctx, sealed_ctx, unsealed_file]:
+            for path in [sealed_pub, sealed_priv, primary_ctx, sealed_ctx, unsealed_file]:
                 try:
-                    os.unlink(f)
+                    os.unlink(path)
                 except FileNotFoundError:
                     pass
 
@@ -417,15 +436,51 @@ class TPM2Sealer:
         return hashlib.sha256(policy_data).hexdigest()
 
     def _read_sealed_blob(self, base_file: str) -> bytes:
-        """Read and combine sealed public/private parts."""
+        """Read and length-frame sealed public/private parts."""
         try:
             with open(f"{base_file}.pub", "rb") as f:
                 pub = f.read()
             with open(f"{base_file}.priv", "rb") as f:
                 priv = f.read()
-            return pub + priv
+            return struct.pack(">II", len(pub), len(priv)) + pub + priv
         except FileNotFoundError:
             return b""
+
+    def _get_software_wrapping_key(self) -> bytes:
+        """Return per-host random 256-bit software fallback key (0o600), never hardcoded."""
+        if self._sw_fallback_key is not None:
+            return self._sw_fallback_key
+        key_path = Path.home() / ".abir_guard" / ".tpm_sw_key"
+        try:
+            if key_path.exists():
+                raw = key_path.read_bytes()
+                if len(raw) == 32:
+                    self._sw_fallback_key = raw
+                    return raw
+            key_path.parent.mkdir(parents=True, exist_ok=True)
+            key = secrets.token_bytes(32)
+            key_path.write_bytes(key)
+            try:
+                os.chmod(key_path, 0o600)
+            except OSError:
+                pass
+            self._sw_fallback_key = key
+            return key
+        except OSError:
+            self._sw_fallback_key = secrets.token_bytes(32)
+            return self._sw_fallback_key
+
+    def _derive_software_key(self, pcr_sim: Dict[int, str]) -> bytes:
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+        root_key = self._get_software_wrapping_key()
+        return HKDF(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=b"Abir-Guard-TPM2-SW-v1",
+            info=str(sorted(pcr_sim.items())).encode(),
+        ).derive(root_key)
 
     def _software_seal(self, data: bytes, pcr_indices: Optional[List[int]] = None) -> SealedData:
         """Software fallback when TPM is not available."""
@@ -437,41 +492,41 @@ class TPM2Sealer:
             UserWarning,
         )
 
-        # Simulate PCR binding with HMAC
         pcr_sim = self._simulate_pcr_values(pcr_indices)
-        key = hashlib.sha256(b"abir_guard_pcr_seal" + str(pcr_sim).encode()).digest()
+        policy_hash = hashlib.sha256(str(sorted(pcr_sim.items())).encode()).hexdigest()
+        key = self._derive_software_key(pcr_sim)
 
-        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
         nonce = secrets.token_bytes(12)
-        cipher = Cipher(algorithms.AES(key), modes.GCM(nonce))
-        encryptor = cipher.encryptor()
-        sealed = encryptor.update(data) + encryptor.finalize() + encryptor.tag
+        ct_and_tag = AESGCM(key).encrypt(nonce, data, policy_hash.encode())
 
         return SealedData(
-            sealed_blob=nonce + sealed,
+            sealed_blob=nonce + ct_and_tag,
             pcr_bank="sha256",
             pcr_indices=pcr_indices or [0, 7],
-            policy_hash=hashlib.sha256(str(pcr_sim).encode()).hexdigest(),
+            policy_hash=policy_hash,
             metadata={"software_fallback": True, "sealed_at": os.times()[0]},
         )
 
     def _software_unseal(self, sealed: SealedData) -> bytes:
         """Software fallback unseal."""
+        if len(sealed.sealed_blob) < 28:
+            raise TPM2Error("Corrupt software-sealed blob")
         nonce = sealed.sealed_blob[:12]
-        ciphertext = sealed.sealed_blob[12:-16]
-        tag = sealed.sealed_blob[-16:]
+        ct_and_tag = sealed.sealed_blob[12:]
 
         pcr_sim = self._simulate_pcr_values(sealed.pcr_indices)
-        key = hashlib.sha256(b"abir_guard_pcr_seal" + str(pcr_sim).encode()).digest()
+        expected_policy = hashlib.sha256(str(sorted(pcr_sim.items())).encode()).hexdigest()
+        if sealed.policy_hash != expected_policy:
+            raise TPM2Error("PCR policy hash mismatch")
+        key = self._derive_software_key(pcr_sim)
 
-        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-        cipher = Cipher(algorithms.AES(key), modes.GCM(nonce, tag))
-        decryptor = cipher.decryptor()
-        return decryptor.update(ciphertext) + decryptor.finalize()
+        return AESGCM(key).decrypt(nonce, ct_and_tag, sealed.policy_hash.encode())
 
-    def _simulate_pcr_values(self, indices: Optional[List[int]] = None) -> dict:
+    def _simulate_pcr_values(self, indices: Optional[List[int]] = None) -> Dict[int, str]:
         """Simulate PCR values for software fallback."""
         return {
             idx: hashlib.sha256(f"sim_pcr_{idx}".encode()).hexdigest()
@@ -487,5 +542,5 @@ class TPM2Sealer:
         except Exception:
             pass
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.cleanup()

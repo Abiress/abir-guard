@@ -5,9 +5,14 @@ Supports TPM, Keychain, and secure key storage
 
 import base64
 import os
+import secrets
 import sys
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 
 class HSMKeyStore:
@@ -44,7 +49,7 @@ class HSMKeyStore:
 
     def store_secret(self, key_id: str, secret: bytes) -> bool:
         """Store secret in HSM"""
-        if self.backend == "keychain":
+        if self.backend in ("keychain", "secret_service"):
             return self._store_keychain(key_id, secret)
         elif self.backend == "credential_manager":
             return self._store_credential(key_id, secret)
@@ -55,7 +60,7 @@ class HSMKeyStore:
 
     def retrieve_secret(self, key_id: str) -> Optional[bytes]:
         """Retrieve secret from HSM"""
-        if self.backend == "keychain":
+        if self.backend in ("keychain", "secret_service"):
             return self._retrieve_keychain(key_id)
         elif self.backend == "credential_manager":
             return self._retrieve_credential(key_id)
@@ -66,7 +71,7 @@ class HSMKeyStore:
 
     def delete_secret(self, key_id: str) -> bool:
         """Delete secret from HSM"""
-        if self.backend == "keychain":
+        if self.backend in ("keychain", "secret_service"):
             return self._delete_keychain(key_id)
         elif self.backend == "credential_manager":
             return self._delete_credential(key_id)
@@ -76,19 +81,17 @@ class HSMKeyStore:
         return False
 
     def _store_keychain(self, key_id: str, secret: bytes) -> bool:
-        """Store in macOS Keychain"""
+        """Store in OS keyring (Keychain / SecretService) with AES-GCM file fallback."""
         try:
             import keyring
 
             keyring.set_password("abir_guard", key_id, base64.b64encode(secret).decode())
             return True
-        except ImportError:
-            return self._store_file(key_id, secret)
         except Exception:
-            return False
+            return self._store_file(key_id, secret)
 
     def _retrieve_keychain(self, key_id: str) -> Optional[bytes]:
-        """Retrieve from macOS Keychain"""
+        """Retrieve from OS keyring with AES-GCM file fallback."""
         try:
             import keyring
 
@@ -97,17 +100,19 @@ class HSMKeyStore:
                 return base64.b64decode(data)
         except Exception:
             pass
-        return None
+        return self._retrieve_file(key_id)
 
     def _delete_keychain(self, key_id: str) -> bool:
-        """Delete from macOS Keychain"""
+        """Delete from OS keyring and file fallback."""
+        deleted = False
         try:
             import keyring
 
             keyring.delete_password("abir_guard", key_id)
-            return True
+            deleted = True
         except Exception:
-            return False
+            pass
+        return self._delete_file(key_id) or deleted
 
     def _store_credential(self, key_id: str, secret: bytes) -> bool:
         """Store in Windows Credential Manager"""
@@ -121,42 +126,64 @@ class HSMKeyStore:
         """Delete from Windows Credential Manager"""
         return self._delete_file(key_id)
 
+    def _derive_file_key(self, salt: bytes, key_id: str) -> bytes:
+        machine_id = self._get_machine_id()
+        return HKDF(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=salt,
+            info=b"abir-guard-hsm-file:" + key_id.encode("utf-8"),
+        ).derive(machine_id)
+
     def _store_file(self, key_id: str, secret: bytes) -> bool:
-        """Store in encrypted file"""
+        """Store in AES-256-GCM encrypted file with 0o600 permissions."""
         try:
+            from . import validate_key_id
+
+            key_id = validate_key_id(key_id)
             keyring_dir = Path.home() / ".abir_guard"
             keyring_dir.mkdir(exist_ok=True)
+            key_path = keyring_dir / f"{key_id}.key"
 
-            # XOR with machine ID for basic protection
-            machine_id = self._get_machine_id()
-            protected = bytes(
-                a ^ b for a, b in zip(secret, (machine_id * len(secret))[: len(secret)])
-            )
+            salt = secrets.token_bytes(16)
+            nonce = secrets.token_bytes(12)
+            aes_key = self._derive_file_key(salt, key_id)
+            ct = AESGCM(aes_key).encrypt(nonce, secret, key_id.encode("utf-8"))
 
-            (keyring_dir / f"{key_id}.key").write_bytes(base64.b64encode(protected))
+            key_path.write_bytes(b"AGH2" + salt + nonce + ct)
+            try:
+                os.chmod(key_path, 0o600)
+            except OSError:
+                pass
             return True
         except Exception:
             return False
 
     def _retrieve_file(self, key_id: str) -> Optional[bytes]:
-        """Retrieve from encrypted file"""
+        """Retrieve from AES-256-GCM encrypted file."""
         try:
+            from . import validate_key_id
+
+            key_id = validate_key_id(key_id)
             keyring_dir = Path.home() / ".abir_guard"
-            protected = base64.b64decode((keyring_dir / f"{key_id}.key").read_bytes())
+            raw = (keyring_dir / f"{key_id}.key").read_bytes()
+            if not raw.startswith(b"AGH2") or len(raw) < 4 + 16 + 12 + 16:
+                return None
 
-            # XOR with machine ID
-            machine_id = self._get_machine_id()
-            secret = bytes(
-                a ^ b for a, b in zip(protected, (machine_id * len(protected))[: len(protected)])
-            )
-
-            return secret
+            salt = raw[4:20]
+            nonce = raw[20:32]
+            ct = raw[32:]
+            aes_key = self._derive_file_key(salt, key_id)
+            return AESGCM(aes_key).decrypt(nonce, ct, key_id.encode("utf-8"))
         except Exception:
             return None
 
     def _delete_file(self, key_id: str) -> bool:
         """Delete from encrypted file"""
         try:
+            from . import validate_key_id
+
+            key_id = validate_key_id(key_id)
             keyring_dir = Path.home() / ".abir_guard"
             (keyring_dir / f"{key_id}.key").unlink()
             return True
@@ -164,18 +191,35 @@ class HSMKeyStore:
             return False
 
     def _get_machine_id(self) -> bytes:
-        """Get machine-specific ID"""
-        if sys.platform == "darwin":
-            # macOS
-            return b"abir_guard_mac"
-        elif sys.platform == "win32":
-            return b"abir_guard_windows"
-        else:
-            # Linux - use /etc/machine-id
+        """Get machine-specific ID (or persisted per-user secret)."""
+        secret_file = Path.home() / ".abir_guard" / ".hsm_root_key"
+        try:
+            if secret_file.exists():
+                raw = secret_file.read_bytes()
+                if len(raw) >= 32:
+                    return raw
+        except OSError:
+            pass
+
+        if sys.platform == "linux":
             try:
-                return Path("/etc/machine-id").read_bytes().strip()
-            except Exception:
-                return b"abir_guard_linux"
+                mid = Path("/etc/machine-id").read_bytes().strip()
+                if mid:
+                    return mid
+            except OSError:
+                pass
+
+        try:
+            secret_file.parent.mkdir(parents=True, exist_ok=True)
+            generated = secrets.token_bytes(32)
+            secret_file.write_bytes(generated)
+            try:
+                os.chmod(secret_file, 0o600)
+            except OSError:
+                pass
+            return generated
+        except OSError:
+            return secrets.token_bytes(32)
 
 
 class TPMKeyStore:
@@ -185,7 +229,7 @@ class TPMKeyStore:
     Uses hardware TPM for key storage
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.available = self._check_tpm()
 
     def _check_tpm(self) -> bool:
@@ -249,11 +293,11 @@ class SecureVault:
         vault.store("agent-1", b"secret")
     """
 
-    def __init__(self, use_hsm: bool = False, hsm_backend: str = "auto"):
+    def __init__(self, use_hsm: bool = False, hsm_backend: str = "auto") -> None:
         from . import Vault as V
 
         self.vault = V()
-        self.hsm = None
+        self.hsm: Optional[HSMKeyStore] = None
 
         if use_hsm:
             self.hsm = HSMKeyStore(hsm_backend)
@@ -269,16 +313,16 @@ class SecureVault:
 
         return pub, sec
 
-    def store(self, key_id: str, data: bytes):
+    def store(self, key_id: str, data: bytes) -> Any:
         """Store data"""
         return self.vault.store(key_id, data)
 
-    def retrieve(self, key_id: str, ciphertext):
+    def retrieve(self, key_id: str, ciphertext: Any) -> bytes:
         """Retrieve data"""
         return self.vault.retrieve(key_id, ciphertext)
 
 
-def demo():
+def demo() -> None:
     """Demo HSM integration"""
     print("=" * 50)
     print("Abir-Guard: HSM Integration")
@@ -297,7 +341,7 @@ def demo():
     # Test retrieval
     print("\n[3] Retrieving secret...")
     secret = hsm.retrieve_secret("test-key")
-    print(f"    Retrieved: {secret}")
+    print(f"    Retrieved: {secret!r}")
 
     # Test TPM
     print("\n[4] Checking TPM...")

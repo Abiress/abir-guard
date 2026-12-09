@@ -98,7 +98,12 @@ impl SealedStorage {
     /// # Returns
     ///
     /// Sealed blob that can be stored persistently
-    pub fn seal(&mut self, key_id: &str, plaintext: &[u8], pcr_policy: PcrPolicy) -> Result<SealedDataBlob, EnclaveError> {
+    pub fn seal(
+        &mut self,
+        key_id: &str,
+        plaintext: &[u8],
+        pcr_policy: PcrPolicy,
+    ) -> Result<SealedDataBlob, EnclaveError> {
         // In production, this would use sgx_seal_data()
         // For now, placeholder that creates a valid sealed blob structure
 

@@ -42,14 +42,21 @@ class ModelWeightEncryptor:
     ):
         self._envelope = CloudKmsEnvelope(provider=provider, key_id=key_id, backend=backend)
 
+    @staticmethod
+    def _metadata_aad(metadata: Dict[str, str]) -> Optional[bytes]:
+        if not metadata:
+            return None
+        return json.dumps(metadata, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
     def encrypt_bytes(
         self, data: bytes, metadata: Optional[Dict[str, str]] = None
     ) -> EncryptedModelBundle:
-        artifact = self._envelope.encrypt(data)
-        return EncryptedModelBundle(artifact=artifact, metadata=metadata or {})
+        meta = dict(metadata or {})
+        artifact = self._envelope.encrypt(data, aad=self._metadata_aad(meta))
+        return EncryptedModelBundle(artifact=artifact, metadata=meta)
 
     def decrypt_bytes(self, bundle: EncryptedModelBundle) -> bytes:
-        return self._envelope.decrypt(bundle.artifact)
+        return self._envelope.decrypt(bundle.artifact, aad=self._metadata_aad(bundle.metadata))
 
     def encrypt_file(
         self,

@@ -3,10 +3,13 @@
 //! Implements a Certificate Revocation List for agent keys.
 //! Allows marking keys as compromised/revoked, preventing their use.
 
+use hmac::{Hmac, Mac};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+type HmacSha256 = Hmac<Sha256>;
 
 /// Revocation reason
 #[derive(Debug, Clone)]
@@ -76,14 +79,21 @@ impl RevocationList {
     }
 
     fn compute_signature(&self) -> Vec<u8> {
-        let mut h = Sha256::new();
-        h.update(&self.revocation_key);
+        let mut mac =
+            HmacSha256::new_from_slice(&self.revocation_key).expect("HMAC accepts any key length");
         for entry in &self.entries {
-            h.update(entry.key_id.as_bytes());
-            h.update(entry.reason.as_bytes());
-            h.update(entry.timestamp.to_le_bytes());
+            for field in [
+                entry.key_id.as_bytes(),
+                entry.reason.as_bytes(),
+                &entry.timestamp.to_le_bytes(),
+                entry.revoked_by.as_bytes(),
+                entry.details.as_bytes(),
+            ] {
+                mac.update(&(field.len() as u64).to_le_bytes());
+                mac.update(field);
+            }
         }
-        h.finalize().to_vec()
+        mac.finalize().into_bytes().to_vec()
     }
 
     /// Revoke a key
@@ -128,26 +138,39 @@ impl RevocationList {
         &self.entries
     }
 
-    /// Verify CRL integrity
+    /// Verify CRL integrity using constant-time HMAC-SHA256 verification.
     pub fn verify_integrity(&self) -> bool {
-        if self.signature.is_empty() {
+        if self.entries.is_empty() && self.signature.is_empty() {
             return true;
         }
-        self.compute_signature() == self.signature
+        if self.signature.is_empty() {
+            return false;
+        }
+        let mut mac =
+            HmacSha256::new_from_slice(&self.revocation_key).expect("HMAC accepts any key length");
+        for entry in &self.entries {
+            for field in [
+                entry.key_id.as_bytes(),
+                entry.reason.as_bytes(),
+                &entry.timestamp.to_le_bytes(),
+                entry.revoked_by.as_bytes(),
+                entry.details.as_bytes(),
+            ] {
+                mac.update(&(field.len() as u64).to_le_bytes());
+                mac.update(field);
+            }
+        }
+        mac.verify_slice(&self.signature).is_ok()
     }
 
     /// Export CRL as JSON
     pub fn export_json(&self) -> String {
-        let entries_json: Vec<String> = self
-            .entries
-            .iter()
-            .map(|e| serde_json::to_string(e).unwrap_or_default())
-            .collect();
-        format!(
-            r#"{{"version":1,"entries":[{}],"signature":"{}"}}"#,
-            entries_json.join(","),
-            hex::encode(&self.signature)
-        )
+        serde_json::json!({
+            "version": 1,
+            "entries": self.entries,
+            "signature": hex::encode(&self.signature),
+        })
+        .to_string()
     }
 }
 
@@ -175,5 +198,9 @@ mod tests {
         let mut crl = RevocationList::new();
         crl.revoke("key-1", RevocationReason::Rotated, "system", "routine");
         assert!(crl.verify_integrity());
+
+        // Regression: stripping signature on non-empty CRL must fail
+        crl.signature.clear();
+        assert!(!crl.verify_integrity());
     }
 }

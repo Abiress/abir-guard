@@ -7,7 +7,7 @@
 //! - Known security advisories
 //! - PCR values
 
-use super::{Quote, EnclaveError};
+use super::{EnclaveError, Quote};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -128,9 +128,7 @@ impl QuoteVerifier {
         // Check for advisories
         let advisories = self.check_advisories(quote)?;
 
-        let cpu_patched = advisories
-            .iter()
-            .all(|adv| adv.severity != "CRITICAL");
+        let cpu_patched = advisories.iter().all(|adv| adv.severity != "CRITICAL");
 
         let is_valid = signature_valid
             && cert_chain_valid

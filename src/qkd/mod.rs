@@ -97,11 +97,7 @@ impl QuantumChannel {
         })
     }
 
-    fn maybe_flip(
-        &self,
-        bit: u8,
-        entropy: &mut impl EntropySource,
-    ) -> Result<u8, QkdError> {
+    fn maybe_flip(&self, bit: u8, entropy: &mut impl EntropySource) -> Result<u8, QkdError> {
         let draw = entropy.next_unit_f64()?;
         if draw < self.bit_flip_probability {
             Ok(bit ^ 1)
@@ -196,11 +192,8 @@ impl Bb84Simulator {
             return Err(QkdError::InsufficientSiftedBits);
         }
 
-        let sample_indices = random_unique_indices(
-            sifted_alice.len(),
-            self.params.sample_size,
-            entropy,
-        )?;
+        let sample_indices =
+            random_unique_indices(sifted_alice.len(), self.params.sample_size, entropy)?;
         let mut is_sample = vec![false; sifted_alice.len()];
         for &idx in &sample_indices {
             is_sample[idx] = true;
@@ -293,7 +286,10 @@ mod tests {
         assert_eq!(report.qber, 0.0);
         assert_eq!(report.raw_bits, 512);
         assert!(report.sifted_bits >= 40);
-        assert_eq!(report.final_key_bits.len(), report.sifted_bits - report.sampled_bits);
+        assert_eq!(
+            report.final_key_bits.len(),
+            report.sifted_bits - report.sampled_bits
+        );
     }
 
     #[test]

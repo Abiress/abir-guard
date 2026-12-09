@@ -19,6 +19,7 @@ class HybridTlsSecrets:
     client_hello_kem_ct: bytes
     shared_secret: bytes
     tls_exporter_secret: bytes
+    client_ephemeral_x25519_public_key: bytes = b""
 
 
 class PostQuantumTls:
@@ -40,16 +41,13 @@ class PostQuantumTls:
         ctx.options |= ssl.OP_NO_COMPRESSION
         return ctx
 
-    def derive_hybrid_secret(
-        self, server_kem_public_key: bytes, server_x25519_public_key: bytes
-    ) -> HybridTlsSecrets:
-        kem_ct, kem_ss = self.kem.encapsulate(server_kem_public_key)
-
-        eph_sk = x25519.X25519PrivateKey.generate()
-        server_pk = x25519.X25519PublicKey.from_public_bytes(server_x25519_public_key)
-        x25519_ss = eph_sk.exchange(server_pk)
-
-        combined = hashlib.sha256(kem_ss + x25519_ss).digest()
+    @staticmethod
+    def _combine_and_expand(
+        kem_ss: bytes,
+        x25519_ss: bytes,
+        transcript: bytes,
+    ) -> tuple[bytes, bytes]:
+        combined = hashlib.sha256(kem_ss + x25519_ss + transcript).digest()
         exporter = HKDF(
             algorithm=hashes.SHA256(),
             length=32,
@@ -57,9 +55,49 @@ class PostQuantumTls:
             info=b"tls13-exporter",
             backend=default_backend(),
         ).derive(combined)
+        return combined, exporter
+
+    def derive_hybrid_secret(
+        self, server_kem_public_key: bytes, server_x25519_public_key: bytes
+    ) -> HybridTlsSecrets:
+        kem_ct, kem_ss = self.kem.encapsulate(server_kem_public_key)
+
+        eph_sk = x25519.X25519PrivateKey.generate()
+        eph_pk_bytes = eph_sk.public_key().public_bytes_raw()
+        server_pk = x25519.X25519PublicKey.from_public_bytes(server_x25519_public_key)
+        x25519_ss = eph_sk.exchange(server_pk)
+
+        transcript = server_kem_public_key + server_x25519_public_key + eph_pk_bytes
+        combined, exporter = self._combine_and_expand(kem_ss, x25519_ss, transcript)
 
         return HybridTlsSecrets(
             client_hello_kem_ct=kem_ct,
             shared_secret=combined,
             tls_exporter_secret=exporter,
+            client_ephemeral_x25519_public_key=eph_pk_bytes,
+        )
+
+    def server_derive_hybrid_secret(
+        self,
+        client_kem_ct: bytes,
+        client_ephemeral_x25519_public_key: bytes,
+        server_kem_public_key: bytes,
+        server_kem_secret_key: bytes,
+        server_x25519_secret_key: bytes,
+    ) -> HybridTlsSecrets:
+        """Server-side counterpart recovering the matching hybrid + exporter secrets."""
+        kem_ss = self.kem.decapsulate(client_kem_ct, server_kem_secret_key)
+        srv_x_sk = x25519.X25519PrivateKey.from_private_bytes(server_x25519_secret_key)
+        srv_x_pk_bytes = srv_x_sk.public_key().public_bytes_raw()
+        cli_x_pk = x25519.X25519PublicKey.from_public_bytes(client_ephemeral_x25519_public_key)
+        x25519_ss = srv_x_sk.exchange(cli_x_pk)
+
+        transcript = server_kem_public_key + srv_x_pk_bytes + client_ephemeral_x25519_public_key
+        combined, exporter = self._combine_and_expand(kem_ss, x25519_ss, transcript)
+
+        return HybridTlsSecrets(
+            client_hello_kem_ct=client_kem_ct,
+            shared_secret=combined,
+            tls_exporter_secret=exporter,
+            client_ephemeral_x25519_public_key=client_ephemeral_x25519_public_key,
         )

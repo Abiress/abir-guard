@@ -4,6 +4,41 @@ All notable changes to Abir-Guard are documented in this file. The format is bas
 
 ---
 
+## [3.4.0] - 2026-12-10
+
+### Security Fixes
+
+- **Rust MCP Secret Key Disclosure (CRITICAL):** Fixed `src/mcp_gateway.rs:handle_generate_key` returning `(public_key, secret_key)` inside the `"public_key"` JSON field; now returns only `public_key` and validates `key_id` and `jsonrpc == "2.0"`.
+- **Rust MCP & Kernel Decrypt Panic DoS (HIGH):** Fixed missing `"nonce"` in `src/mcp_gateway.rs:handle_decrypt` and unchecked `Nonce::from_slice` in `src/quantum_kernel.rs:HybridEncryptor::decrypt` (now validates 12-byte nonce and >=16-byte ciphertext+tag without panicking).
+- **CRL Empty-Signature Bypass & Raw-Hash Forgery (HIGH):** Removed `if signature.is_empty() { return true; }` bypasses in both `abir_guard/revocation.py` and `src/revocation.rs`; upgraded `src/revocation.rs` to length-prefixed `HMAC-SHA256` over all entry fields (`hmac::Hmac<Sha256>`) with constant-time verification.
+- **Python `Vault` Attestation Fail-Open & CRL Integration (HIGH):** `Vault.__init__` now computes a baseline `IntegrityProof` challenge, `Vault.retrieve()` fails closed when runtime attestation fails, `Vault.revoke_key()` enforces CRL blocking across `store()`/`retrieve()`, and `Vault(fips_mode=True)` enables `MLKEM1024` FIPS mode and logs audit/rotation events consistently.
+- **Python `EncryptedVault` Salt Persistence & Subkey Separation (HIGH):** Fixed `abir_guard/crypto_store.py` omitting `self._salt` on `save()`, which broke cross-process `load()`, and separated AES-GCM and HMAC-SHA256 keys via HKDF-SHA256.
+- **Asymmetric Keypair Separation (HIGH):** `HybridEncryptor` (Python), `GenerateKeypair` (Go SDK), and `PQCAdapter` simulated fallback (JS SDK) no longer mirror `secret_key` as `public_key`; all generate real asymmetric X25519/Ed25519 keypairs.
+- **BB84 QKD Zero-Entropy Key Bug (HIGH):** Fixed `abir_guard/qkd_network.py` hashing the XOR error mask `(a ^ b) & 1` (all zeros at `noise_rate=0`) instead of packed sifted key bits, and returns empty `sifted_key` when `accepted=False`.
+- **PQ-TLS Missing Ephemeral Public Key (HIGH):** `abir_guard/pq_tls.py` `HybridTlsSecrets` now includes `client_ephemeral_x25519_public_key` with transcript binding and `server_derive_hybrid_secret()` for matching server key derivation.
+- **HTTP MCP Fail-Open Public Bind & Content-Length Bypass (HIGH):** `abir_guard/mcp_http.py` now refuses `public=True` (`0.0.0.0`) without `api_key` unless `allow_insecure_public=True`, rejects negative/non-numeric `Content-Length` with HTTP `400`, supports `X-Api-Key` on `GET /audit`, and isolates handler state per server instance with bounded audit history.
+- **Go SDK Data Race & Decrypt Panic (HIGH):** Fixed `sdk/go/abirguard.go:Decrypt` mutating metadata/audit logs under `RLock()` (now uses `Lock()`), validates 12-byte nonce and 16-byte auth tag before `aesGCM.Open`, fixes `Encrypt` revocation TOCTOU, and removes sub-second rotation ID collisions.
+- **JS SDK AuthTag Length & Key Validation (MEDIUM):** `sdk/js/abir_guard.js` now enforces 16-byte `authTagLength`, 12-byte `nonce`, and `validateKeyId()`, and adds `Authorization: Bearer` support to `AbirGuardMCP`.
+- **Cross-SDK HKDF-SHA256 Alignment:** Unified Python, Go, and JS AES-256 envelope key derivation on RFC 5869 HKDF-SHA256 (`salt="Abir-Guard-Hybrid-2026"`, `info="aes-key"`).
+- **TPM2 & File HSM Hardening:** Replaced `abir_guard/tpm2_seal.py` deterministic hardcoded fallback key with a per-host `0o600` key + policy-hash AAD and length-framed CLI `pub`/`priv` blobs; replaced `abir_guard/abir_hsm.py` repeating-XOR file obfuscation with AES-256-GCM + HKDF-SHA256 + `validate_key_id()`, and fixed Linux `"secret_service"` backend handling.
+- **Prompt Quarantine Nonce Reuse, Model Weight AAD, Enclave Replay & Shamir Validation:** Fixed `prompt_injection_shield.py` deterministic nonce (`secrets.token_bytes(12)`), bound `EncryptedModelBundle.metadata` as AES-GCM AAD, blocked future-dated/replayed evidence in `secure_enclave_llm.py`, rejected duplicate `x` coordinates & secrets `>= 2^521 - 1` in `multi_agent_key_sharing.py`, fixed `src/shamir.rs` coefficient bias & duplicate indices, fixed `src/performance/key_cache.rs` 64-byte/short-salt panics via `kdf::derive_key_bytes`, fixed `src/audit/audit_log.rs` unhashed `severity`/`index`, and fixed `src/entropy_inject.rs` dead-code elimination & hashing.
+
+### Fixed
+
+- **LangChain & CrewAI Round-Trips:** Fixed `SilentQEncryptTool` omitting `auth_tag`, `EncryptCrewTool` returning truncated prose instead of full ciphertext JSON, and `get_langchain_tools()`/`get_crewai_tools()` creating disconnected `Vault` instances when `vault=None`.
+- **Rust CLI Key Persistence:** `src/main.rs` now fails cleanly via `persistent_vault::load_vault` on wrong passphrases instead of wiping keys, and `mldsa-init --key-id` preserves existing ML-DSA keys.
+- **Python Strict Type Safety:** Fixed all 100 `mypy` errors across 35 Python files and added `mypy` + `go test -race` to CI.
+- **Documentation & Roadmap:** Updated `V3.2.0_ROADMAP.md` and reconciled `README.md` examples against actual module APIs.
+
+### Validation
+
+- Rust: `182` lib + `2` bin + `2` doc tests passing; `cargo clippy --all-targets --all-features -- -D warnings` & `cargo fmt -- --check` passing.
+- Python: `182` tests (`181 passed, 1 skipped` with `pqcrypto 0.4.0` installed); `ruff check`, `ruff format --check`, and `mypy abir_guard/ --ignore-missing-imports` passing cleanly.
+- Go: `13` tests passing under `go test -v -race ./...`.
+- JavaScript: `node sdk/js/abir_guard_test.js` passing (`js_phase5_ok`).
+
+---
+
 ## [3.3.0] - 2026-07-16
 
 ### Breaking Changes
@@ -293,7 +328,8 @@ b0ee8d5 style: apply rustfmt formatting and reorganize imports across all Rust m
 
 | Version | Python | Rust | Go | Node.js | Status |
 |---------|--------|------|-----|---------|--------|
-| 3.3.0 | 3.10+ | 1.85+ | 1.21+ | 18+ | ✅ Current |
+| 3.4.0 | 3.10+ | 1.85+ | 1.21+ | 18+ | ✅ Current |
+| 3.3.0 | 3.10+ | 1.85+ | 1.21+ | 18+ | ✅ Stable |
 | 3.2.0 | 3.10+ | 1.85+ | 1.21+ | 18+ | ✅ Stable |
 | 3.1.2 | 3.10+ | 1.70+ | 1.21+ | 18+ | ✅ Stable |
 | 3.1.1 | 3.10+ | 1.70+ | 1.21+ | 18+ | ✅ Stable |

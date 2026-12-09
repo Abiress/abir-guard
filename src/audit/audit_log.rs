@@ -101,10 +101,12 @@ impl AuditLog {
         let index = self.entries.len();
         let entry_hash = compute_entry_hash(
             &prev_hash,
+            index,
             timestamp,
             &actor,
             &action,
             detail.as_deref().unwrap_or(""),
+            &severity,
         );
 
         self.entries.push(AuditEntry {
@@ -135,12 +137,17 @@ impl AuditLog {
 
         let mut prev_hash = vec![0u8; 32];
         for (i, entry) in self.entries.iter().enumerate() {
+            if entry.index != i {
+                return Err(AuditError::ChainBroken(i));
+            }
             let expected = compute_entry_hash(
                 &prev_hash,
+                entry.index,
                 entry.timestamp,
                 &entry.actor,
                 &entry.action,
                 entry.detail.as_deref().unwrap_or(""),
+                &entry.severity,
             );
             if expected != entry.entry_hash {
                 return Err(AuditError::ChainBroken(i));
@@ -195,17 +202,22 @@ fn severity_level(s: &Severity) -> u8 {
 
 fn compute_entry_hash(
     prev_hash: &[u8],
+    index: usize,
     timestamp: u64,
     actor: &str,
     action: &str,
     detail: &str,
+    severity: &Severity,
 ) -> Vec<u8> {
     let mut hasher = Sha256::new();
     hasher.update(prev_hash);
+    hasher.update((index as u64).to_le_bytes());
     hasher.update(timestamp.to_le_bytes());
-    hasher.update(actor.as_bytes());
-    hasher.update(action.as_bytes());
-    hasher.update(detail.as_bytes());
+    hasher.update([severity_level(severity)]);
+    for s in [actor.as_bytes(), action.as_bytes(), detail.as_bytes()] {
+        hasher.update((s.len() as u64).to_le_bytes());
+        hasher.update(s);
+    }
     hasher.finalize().to_vec()
 }
 
@@ -216,8 +228,14 @@ mod tests {
     fn fill_log(log: &mut AuditLog) {
         log.append(1000, "alice", "key.generate", None, Severity::Info)
             .unwrap();
-        log.append(1001, "alice", "vault.open", Some("vault-id=v1".into()), Severity::Info)
-            .unwrap();
+        log.append(
+            1001,
+            "alice",
+            "vault.open",
+            Some("vault-id=v1".into()),
+            Severity::Info,
+        )
+        .unwrap();
         log.append(1002, "bob", "key.revoke", None, Severity::Warning)
             .unwrap();
     }
@@ -313,5 +331,24 @@ mod tests {
         for (i, entry) in log.entries().iter().enumerate() {
             assert_eq!(entry.index, i);
         }
+    }
+
+    #[test]
+    fn test_chain_detects_tampered_severity_or_index() {
+        let mut log = AuditLog::new();
+        fill_log(&mut log);
+        log.entries[2].severity = Severity::Critical;
+        assert!(matches!(
+            log.verify_chain(),
+            Err(AuditError::ChainBroken(2))
+        ));
+
+        let mut log2 = AuditLog::new();
+        fill_log(&mut log2);
+        log2.entries[1].index = 99;
+        assert!(matches!(
+            log2.verify_chain(),
+            Err(AuditError::ChainBroken(1))
+        ));
     }
 }

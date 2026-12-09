@@ -3,18 +3,18 @@
 //! Provides secure enclave operations with remote attestation support.
 //! Supports both Data Center Attestation Primitives (DCAP) and Intel Attestation Service (IAS).
 
-pub mod enclave_interface;
 pub mod attestation;
-pub mod sealed_storage;
+pub mod enclave_interface;
 pub mod quote_verifier;
+pub mod sealed_storage;
 
 pub use quote_verifier::{
     verify_quote_standard, verify_quote_strict, QuoteValidationPolicy, QuoteVerificationResult,
     QuoteVerifier,
 };
 
-use thiserror::Error;
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 /// SGX-specific errors
 #[derive(Error, Debug)]
@@ -228,7 +228,7 @@ impl Enclave {
     pub fn initialize(config: AttestationConfig) -> Result<Self, EnclaveError> {
         // In production, this would call sgx_enclave_create() via FFI
         // For now, we provide a placeholder that works in non-SGX environments
-        
+
         if cfg!(any(feature = "sgx-simulator", debug_assertions)) {
             // Simulator mode or development
             Ok(Enclave {
@@ -273,15 +273,14 @@ impl Enclave {
     /// The secret key never leaves the enclave. Only the public key is returned.
     pub fn generate_keypair(&self, key_id: &str) -> Result<(String, String), EnclaveError> {
         if !self.is_initialized {
-            return Err(EnclaveError::InvalidState("Enclave not initialized".to_string()));
+            return Err(EnclaveError::InvalidState(
+                "Enclave not initialized".to_string(),
+            ));
         }
 
         // In production, this would call enclave function via ecall
         // For now, placeholder implementation
-        Ok((
-            format!("pub_{}", key_id),
-            format!("sec_{}", key_id),
-        ))
+        Ok((format!("pub_{}", key_id), format!("sec_{}", key_id)))
     }
 
     /// Get attestation quote
@@ -299,7 +298,9 @@ impl Enclave {
     /// Quote generation should complete in <200ms (detects side-channel attacks)
     pub fn get_quote(&self) -> Result<Quote, EnclaveError> {
         if !self.is_initialized {
-            return Err(EnclaveError::InvalidState("Enclave not initialized".to_string()));
+            return Err(EnclaveError::InvalidState(
+                "Enclave not initialized".to_string(),
+            ));
         }
 
         // In production, this would call sgx_get_quote() via ecall
@@ -327,9 +328,15 @@ impl Enclave {
     ///
     /// Encrypted data that can only be decrypted by this enclave
     /// (or another enclave with matching PCR values)
-    pub fn seal_data(&self, plaintext: &[u8], _pcr_policy: &PcrPolicy) -> Result<Vec<u8>, EnclaveError> {
+    pub fn seal_data(
+        &self,
+        plaintext: &[u8],
+        _pcr_policy: &PcrPolicy,
+    ) -> Result<Vec<u8>, EnclaveError> {
         if !self.is_initialized {
-            return Err(EnclaveError::InvalidState("Enclave not initialized".to_string()));
+            return Err(EnclaveError::InvalidState(
+                "Enclave not initialized".to_string(),
+            ));
         }
 
         // In production, this would call sgx_seal_data() via ecall
@@ -356,7 +363,9 @@ impl Enclave {
     /// - Blob format is invalid
     pub fn unseal_data(&self, sealed_blob: &[u8]) -> Result<Vec<u8>, EnclaveError> {
         if !self.is_initialized {
-            return Err(EnclaveError::InvalidState("Enclave not initialized".to_string()));
+            return Err(EnclaveError::InvalidState(
+                "Enclave not initialized".to_string(),
+            ));
         }
 
         if sealed_blob.len() < 72 {
@@ -381,7 +390,9 @@ impl Enclave {
     /// ML-DSA-65 signature
     pub fn sign(&self, _key_id: &str, _data: &[u8]) -> Result<Vec<u8>, EnclaveError> {
         if !self.is_initialized {
-            return Err(EnclaveError::InvalidState("Enclave not initialized".to_string()));
+            return Err(EnclaveError::InvalidState(
+                "Enclave not initialized".to_string(),
+            ));
         }
 
         // In production, this would call sign function via ecall

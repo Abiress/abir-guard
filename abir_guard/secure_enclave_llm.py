@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import time
 from dataclasses import dataclass
-from typing import Callable, Dict
+from typing import Callable, Dict, Set
 
 
 @dataclass
@@ -19,12 +20,13 @@ class AttestationEvidence:
 class SecureEnclaveLLM:
     """Simulated attested inference gate usable in local and CI pipelines."""
 
-    def __init__(self, max_age_seconds: int = 300):
+    def __init__(self, max_age_seconds: int = 300) -> None:
         self.max_age_seconds = max_age_seconds
         self._providers: Dict[str, str] = {
             "intel-tdx": "intel-tdx-root",
             "amd-sev-snp": "amd-sev-snp-root",
         }
+        self._seen_nonces: Set[str] = set()
 
     def create_evidence(self, provider: str, model_hash: str, nonce: str) -> AttestationEvidence:
         if provider not in self._providers:
@@ -42,10 +44,15 @@ class SecureEnclaveLLM:
 
     def verify_evidence(self, evidence: AttestationEvidence, model_hash: str) -> bool:
         age = time.time() - evidence.issued_at
-        if age > self.max_age_seconds:
+        if age < 0 or age > self.max_age_seconds:
+            return False
+        if not evidence.nonce or evidence.nonce in self._seen_nonces:
             return False
         expected = self.create_evidence(evidence.provider, model_hash, evidence.nonce)
-        return expected.measurement == evidence.measurement
+        valid = hmac.compare_digest(expected.measurement, evidence.measurement)
+        if valid:
+            self._seen_nonces.add(evidence.nonce)
+        return valid
 
     def run_attested_inference(
         self,

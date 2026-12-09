@@ -121,7 +121,13 @@ fn main() {
                 eprintln!("Invalid key_id: {}", e);
                 std::process::exit(1);
             }
-            let vault = persistent_vault::get_vault(&passphrase);
+            let vault = match persistent_vault::load_vault(&passphrase) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("Failed to unlock vault: {}", e);
+                    std::process::exit(1);
+                }
+            };
             let (pub_key, sec_key) = vault.generate_keypair(&key_id);
             persistent_vault::persist(&vault, &passphrase);
             println!("Generated keypair: {}", key_id);
@@ -138,7 +144,13 @@ fn main() {
                 eprintln!("Data too large (max 1MB)");
                 std::process::exit(1);
             }
-            let vault = persistent_vault::get_vault(&passphrase);
+            let vault = match persistent_vault::load_vault(&passphrase) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("Failed to unlock vault: {}", e);
+                    std::process::exit(1);
+                }
+            };
             let ct =
                 persistent_vault::store_encrypted(&vault, &key_id, data.as_bytes(), &passphrase)
                     .expect("Encryption failed (key may not exist - run 'init' first)");
@@ -155,7 +167,13 @@ fn main() {
                 eprintln!("Invalid key_id: {}", e);
                 std::process::exit(1);
             }
-            let vault = persistent_vault::get_vault(&passphrase);
+            let vault = match persistent_vault::load_vault(&passphrase) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("Failed to unlock vault: {}", e);
+                    std::process::exit(1);
+                }
+            };
             let ct = Ciphertext {
                 ciphertext,
                 nonce,
@@ -173,7 +191,13 @@ fn main() {
         }
 
         Some(Commands::ListKeys) => {
-            let vault = persistent_vault::get_vault(&passphrase);
+            let vault = match persistent_vault::load_vault(&passphrase) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("Failed to unlock vault: {}", e);
+                    std::process::exit(1);
+                }
+            };
             let keys = vault.list_keypairs();
             let user_keys: Vec<_> = keys.iter().filter(|k| !k.starts_with("__")).collect();
             if user_keys.is_empty() {
@@ -191,7 +215,13 @@ fn main() {
                 eprintln!("Invalid key_id: {}", e);
                 std::process::exit(1);
             }
-            let vault = persistent_vault::get_vault(&passphrase);
+            let vault = match persistent_vault::load_vault(&passphrase) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("Failed to unlock vault: {}", e);
+                    std::process::exit(1);
+                }
+            };
             vault.remove_keypair(&key_id);
             persistent_vault::persist(&vault, &passphrase);
             println!("Deleted key: {}", key_id);
@@ -227,8 +257,8 @@ fn main() {
                 eprintln!("Shares ({}) must be >= threshold ({})", shares, threshold);
                 std::process::exit(1);
             }
-            if shares > 255 {
-                eprintln!("Shares must be <= 255");
+            if shares > 250 {
+                eprintln!("Shares must be <= 250 in GF(251)");
                 std::process::exit(1);
             }
 
@@ -303,10 +333,11 @@ fn main() {
                 }
 
                 let passphrase = get_passphrase(&cli);
-                match persistent_vault::persist_mldsa_keys(
-                    &[(id.clone(), keypair.clone())],
-                    &passphrase,
-                ) {
+                let mut all_keys =
+                    persistent_vault::load_mldsa_keys(&passphrase).unwrap_or_default();
+                all_keys.retain(|(existing_id, _)| existing_id != id);
+                all_keys.push((id.clone(), keypair.clone()));
+                match persistent_vault::persist_mldsa_keys(&all_keys, &passphrase) {
                     Ok(()) => {
                         println!("Stored in vault with key_id: {}", id);
                         println!("Verify Key: {}", BASE64.encode(&keypair.verifying_key));

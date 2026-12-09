@@ -41,14 +41,16 @@ impl TaRequest {
 
     /// Serialize request for transport.
     pub fn to_bytes(&self) -> Result<Vec<u8>, TrustZoneError> {
-        serde_json::to_vec(self)
-            .map_err(|e| TrustZoneError::OperationFailed(format!("request serialization failed: {e}")))
+        serde_json::to_vec(self).map_err(|e| {
+            TrustZoneError::OperationFailed(format!("request serialization failed: {e}"))
+        })
     }
 
     /// Deserialize request from transport bytes.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, TrustZoneError> {
-        serde_json::from_slice(bytes)
-            .map_err(|e| TrustZoneError::OperationFailed(format!("request deserialization failed: {e}")))
+        serde_json::from_slice(bytes).map_err(|e| {
+            TrustZoneError::OperationFailed(format!("request deserialization failed: {e}"))
+        })
     }
 }
 
@@ -84,19 +86,24 @@ impl TaResponse {
 
     /// Serialize response bytes.
     pub fn to_bytes(&self) -> Result<Vec<u8>, TrustZoneError> {
-        serde_json::to_vec(self)
-            .map_err(|e| TrustZoneError::OperationFailed(format!("response serialization failed: {e}")))
+        serde_json::to_vec(self).map_err(|e| {
+            TrustZoneError::OperationFailed(format!("response serialization failed: {e}"))
+        })
     }
 
     /// Deserialize response bytes.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, TrustZoneError> {
-        serde_json::from_slice(bytes)
-            .map_err(|e| TrustZoneError::OperationFailed(format!("response deserialization failed: {e}")))
+        serde_json::from_slice(bytes).map_err(|e| {
+            TrustZoneError::OperationFailed(format!("response deserialization failed: {e}"))
+        })
     }
 }
 
 /// Dispatch a command through the current TrustZone enclave context.
-pub fn dispatch_command(enclave: &TrustZoneEnclave, request: &TaRequest) -> Result<TaResponse, TrustZoneError> {
+pub fn dispatch_command(
+    enclave: &TrustZoneEnclave,
+    request: &TaRequest,
+) -> Result<TaResponse, TrustZoneError> {
     if !enclave.is_initialized() {
         return Err(TrustZoneError::InvalidState(
             "cannot dispatch command on uninitialized TrustZone session".to_string(),
@@ -110,19 +117,22 @@ pub fn dispatch_command(enclave: &TrustZoneEnclave, request: &TaRequest) -> Resu
     match request.command {
         TaCommand::GetAttestation => {
             let report = enclave.get_attestation()?;
-            let payload = serde_json::to_vec(&report)
-                .map_err(|e| TrustZoneError::OperationFailed(format!("attestation encoding failed: {e}")))?;
+            let payload = serde_json::to_vec(&report).map_err(|e| {
+                TrustZoneError::OperationFailed(format!("attestation encoding failed: {e}"))
+            })?;
             Ok(TaResponse::ok(payload))
         }
         TaCommand::SealData => {
             let sealed = enclave.seal_data(&request.payload)?;
-            let payload = serde_json::to_vec(&sealed)
-                .map_err(|e| TrustZoneError::OperationFailed(format!("sealed payload encoding failed: {e}")))?;
+            let payload = serde_json::to_vec(&sealed).map_err(|e| {
+                TrustZoneError::OperationFailed(format!("sealed payload encoding failed: {e}"))
+            })?;
             Ok(TaResponse::ok(payload))
         }
         TaCommand::UnsealData => {
-            let sealed = serde_json::from_slice(&request.payload)
-                .map_err(|e| TrustZoneError::OperationFailed(format!("sealed payload decoding failed: {e}")))?;
+            let sealed = serde_json::from_slice(&request.payload).map_err(|e| {
+                TrustZoneError::OperationFailed(format!("sealed payload decoding failed: {e}"))
+            })?;
             let plain = enclave.unseal_data(&sealed)?;
             Ok(TaResponse::ok(plain))
         }

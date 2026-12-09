@@ -31,19 +31,19 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+pub mod attestation_service;
+pub mod mpc;
 pub mod sgx;
 pub mod tee_common;
 pub mod trustzone;
-pub mod mpc;
-pub mod attestation_service;
 
-pub use sgx::{Enclave, AttestationConfig, Quote, EnclaveError};
-pub use tee_common::{TeeConfig, TeeType, SealedData};
-pub use trustzone::{TrustZoneConfig, TrustZoneEnclave, TrustZoneError};
-pub use mpc::{
-	AggregateMessage, CommitSubmission, MpcError, MpcPolicy, MpcSession, RevealSubmission,
-	ShareSubmission,
-};
 pub use attestation_service::{
-	AttestationService, AttestationServiceError, UnifiedAttestationResult,
+    AttestationService, AttestationServiceError, UnifiedAttestationResult,
 };
+pub use mpc::{
+    AggregateMessage, CommitSubmission, MpcError, MpcPolicy, MpcSession, RevealSubmission,
+    ShareSubmission,
+};
+pub use sgx::{AttestationConfig, Enclave, EnclaveError, Quote};
+pub use tee_common::{SealedData, TeeConfig, TeeType};
+pub use trustzone::{TrustZoneConfig, TrustZoneEnclave, TrustZoneError};

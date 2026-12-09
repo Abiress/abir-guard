@@ -1,14 +1,14 @@
-// Package abirguard provides a Go SDK for the Abir-Guard quantum-resilient vault.
+// Package abirguard provides a Go SDK for the Abir-Guard vault.
 //
-// Abir-Guard is a quantum-resistant encryption vault designed for AI agent memory.
 // This Go SDK provides:
-// - AES-256-GCM envelope encryption
+// - AES-256-GCM envelope encryption (HKDF-SHA256 key derivation, cross-compatible with Python SDK)
+// - Asymmetric X25519 keypair metadata with isolated envelope shared secrets
 // - Key management (generate, store, retrieve, rotate)
 // - Key revocation (CRL-style blacklist)
-// - Automatic key rotation (time-based and usage-based)
-// - FIPS 140-3 compliance mode
-// - Differential privacy entropy collection
-// - Remote attestation verification
+// - Automatic key rotation tracking (time-based and usage-based)
+// - Audit logging
+//
+// Note: This Go SDK implements classical AES-256-GCM + X25519 only (no PQC layer).
 //
 // Example:
 //
@@ -21,6 +21,8 @@ package abirguard
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ecdh"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -30,7 +32,7 @@ import (
 )
 
 // Version of the Abir-Guard Go SDK.
-const Version = "3.3.0"
+const Version = "3.4.0"
 
 // Ciphertext represents encrypted data with its nonce and authentication tag.
 type Ciphertext struct {
@@ -109,8 +111,17 @@ func (v *Vault) GenerateKeypair(keyID string) (*KeyPair, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 
+	return v.generateKeypairLocked(keyID)
+}
+
+func (v *Vault) generateKeypairLocked(keyID string) (*KeyPair, error) {
 	if v.isRevoked(keyID) {
 		return nil, fmt.Errorf("key %s is revoked", keyID)
+	}
+
+	ecdhPriv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate X25519 keypair: %w", err)
 	}
 
 	sharedSecret := make([]byte, 32)
@@ -119,8 +130,8 @@ func (v *Vault) GenerateKeypair(keyID string) (*KeyPair, error) {
 	}
 
 	kp := &KeyPair{
-		PublicKey: base64.StdEncoding.EncodeToString(sharedSecret),
-		SecretKey: base64.StdEncoding.EncodeToString(sharedSecret),
+		PublicKey: base64.StdEncoding.EncodeToString(ecdhPriv.PublicKey().Bytes()),
+		SecretKey: base64.StdEncoding.EncodeToString(ecdhPriv.Bytes()),
 		SharedKey: sharedSecret,
 	}
 
@@ -149,12 +160,9 @@ func (v *Vault) Encrypt(keyID string, plaintext []byte) (*Ciphertext, error) {
 	}
 
 	if _, ok := v.keypairs[keyID]; !ok {
-		v.mu.Unlock()
-		if _, err := v.GenerateKeypair(keyID); err != nil {
-			v.mu.Lock()
+		if _, err := v.generateKeypairLocked(keyID); err != nil {
 			return nil, err
 		}
-		v.mu.Lock()
 	}
 
 	aesKey := deriveKey(v.keypairs[keyID].SharedKey, v.domain)
@@ -198,9 +206,12 @@ func (v *Vault) Decrypt(keyID string, ct *Ciphertext) ([]byte, error) {
 	if err := validateKeyID(keyID); err != nil {
 		return nil, err
 	}
+	if ct == nil {
+		return nil, fmt.Errorf("ciphertext cannot be nil")
+	}
 
-	v.mu.RLock()
-	defer v.mu.RUnlock()
+	v.mu.Lock()
+	defer v.mu.Unlock()
 
 	secretKey, ok := v.secretKeys[keyID]
 	if !ok {
@@ -215,6 +226,9 @@ func (v *Vault) Decrypt(keyID string, ct *Ciphertext) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid nonce: %w", err)
 	}
+	if len(nonce) != 12 {
+		return nil, fmt.Errorf("invalid nonce length: got %d, want 12", len(nonce))
+	}
 
 	ciphertext, err := base64.StdEncoding.DecodeString(ct.Ciphertext)
 	if err != nil {
@@ -224,6 +238,9 @@ func (v *Vault) Decrypt(keyID string, ct *Ciphertext) ([]byte, error) {
 	authTag, err := base64.StdEncoding.DecodeString(ct.AuthTag)
 	if err != nil {
 		return nil, fmt.Errorf("invalid auth tag: %w", err)
+	}
+	if len(authTag) != 16 {
+		return nil, fmt.Errorf("invalid auth tag length: got %d, want 16", len(authTag))
 	}
 
 	aesKey := deriveKey(secretKey, v.domain)
@@ -238,8 +255,10 @@ func (v *Vault) Decrypt(keyID string, ct *Ciphertext) ([]byte, error) {
 		return nil, fmt.Errorf("failed to create GCM: %w", err)
 	}
 
-	// Reconstruct full ciphertext (ct + tag)
-	sealed := append(ciphertext, authTag...)
+	// Reconstruct full ciphertext (ct + tag) without mutating decoded ciphertext backing array
+	sealed := make([]byte, 0, len(ciphertext)+len(authTag))
+	sealed = append(sealed, ciphertext...)
+	sealed = append(sealed, authTag...)
 
 	plaintext, err := aesGCM.Open(nil, nonce, sealed, nil)
 	if err != nil {
@@ -312,30 +331,27 @@ func (v *Vault) NeedsRotation(keyID string) bool {
 // RotateKey generates a new keypair and marks the old one as expired.
 func (v *Vault) RotateKey(keyID string) error {
 	v.mu.Lock()
+	defer v.mu.Unlock()
 
 	if _, ok := v.keypairs[keyID]; !ok {
-		v.mu.Unlock()
 		return fmt.Errorf("key %s not found", keyID)
 	}
 
-	newID := keyID + "_rotated_" + time.Now().Format("20060102150405")
+	newID := fmt.Sprintf("%s_rotated_%d", keyID, time.Now().UnixNano())
+	if len(newID) > 64 {
+		newID = fmt.Sprintf("rot_%d", time.Now().UnixNano())
+	}
 
 	if v.metadata[keyID] != nil {
 		v.metadata[keyID].IsExpired = true
 		v.metadata[keyID].RotatedTo = newID
 	}
 
-	v.mu.Unlock()
-
-	_, err := v.GenerateKeypair(newID)
-	if err != nil {
+	if _, err := v.generateKeypairLocked(newID); err != nil {
 		return err
 	}
 
-	v.mu.Lock()
 	v.log("rotate", keyID, true, "rotated to "+newID)
-	v.mu.Unlock()
-
 	return nil
 }
 
@@ -378,7 +394,7 @@ func (v *Vault) GetAuditLog() []AuditEntry {
 	return result
 }
 
-// GetMetadata returns metadata for a key.
+// GetMetadata returns a defensive copy of metadata for a key.
 func (v *Vault) GetMetadata(keyID string) (*KeyMetadata, error) {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
@@ -387,7 +403,8 @@ func (v *Vault) GetMetadata(keyID string) (*KeyMetadata, error) {
 	if !ok {
 		return nil, fmt.Errorf("no metadata for %s", keyID)
 	}
-	return meta, nil
+	copyMeta := *meta
+	return &copyMeta, nil
 }
 
 func (v *Vault) log(action, keyID string, success bool, details string) {
@@ -400,13 +417,18 @@ func (v *Vault) log(action, keyID string, success bool, details string) {
 	})
 }
 
-// deriveKey derives an AES-256 key from a shared secret using HKDF-like construction.
+// deriveKey derives an AES-256 key using RFC 5869 HKDF-SHA256 (compatible with Python SDK).
 func deriveKey(sharedSecret, domain []byte) []byte {
-	h := sha256.New()
-	h.Write(domain)
-	h.Write(sharedSecret)
-	h.Write([]byte("aes-key"))
-	return h.Sum(nil)
+	// Extract: PRK = HMAC-SHA256(salt=domain, IKM=sharedSecret)
+	extractMac := hmac.New(sha256.New, domain)
+	extractMac.Write(sharedSecret)
+	prk := extractMac.Sum(nil)
+
+	// Expand (single 32-byte block): T(1) = HMAC-SHA256(PRK, info || 0x01)
+	expandMac := hmac.New(sha256.New, prk)
+	expandMac.Write([]byte("aes-key"))
+	expandMac.Write([]byte{0x01})
+	return expandMac.Sum(nil)
 }
 
 // validateKeyID validates a key ID.

@@ -157,7 +157,11 @@ pub struct AggregateMessage {
 impl AggregateMessage {
     /// Build an aggregate message.
     pub fn new(round: u32, nonce: u64, digest: Vec<u8>) -> Self {
-        Self { round, nonce, digest }
+        Self {
+            round,
+            nonce,
+            digest,
+        }
     }
 }
 
@@ -301,11 +305,7 @@ impl MpcSession {
         }
 
         // Hash shares in lexicographic party order for deterministic output.
-        let mut parties: Vec<&str> = self
-            .shares
-            .keys()
-            .map(String::as_str)
-            .collect();
+        let mut parties: Vec<&str> = self.shares.keys().map(String::as_str).collect();
         parties.sort_unstable();
 
         let mut hasher = Sha256::new();
@@ -361,8 +361,12 @@ mod tests {
         let policy = MpcPolicy::new(3, 2, 3).expect("policy should pass");
         let mut session = MpcSession::new(policy);
 
-        session.register_party("p1").expect("register p1 should pass");
-        session.register_party("p2").expect("register p2 should pass");
+        session
+            .register_party("p1")
+            .expect("register p1 should pass");
+        session
+            .register_party("p2")
+            .expect("register p2 should pass");
 
         session
             .submit_share(ShareSubmission::new("p1", b"share1".to_vec()))
@@ -381,10 +385,18 @@ mod tests {
         let mut session_a = MpcSession::new(policy.clone());
         let mut session_b = MpcSession::new(policy);
 
-        session_a.register_party("p1").expect("register p1 should pass");
-        session_a.register_party("p2").expect("register p2 should pass");
-        session_b.register_party("p1").expect("register p1 should pass");
-        session_b.register_party("p2").expect("register p2 should pass");
+        session_a
+            .register_party("p1")
+            .expect("register p1 should pass");
+        session_a
+            .register_party("p2")
+            .expect("register p2 should pass");
+        session_b
+            .register_party("p1")
+            .expect("register p1 should pass");
+        session_b
+            .register_party("p2")
+            .expect("register p2 should pass");
 
         session_a
             .submit_share(ShareSubmission::new("p1", b"A".to_vec()))
@@ -409,7 +421,9 @@ mod tests {
     fn test_finalize_rejects_insufficient_shares() {
         let policy = MpcPolicy::new(3, 2, 3).expect("policy should pass");
         let mut session = MpcSession::new(policy);
-        session.register_party("p1").expect("register p1 should pass");
+        session
+            .register_party("p1")
+            .expect("register p1 should pass");
         session
             .submit_share(ShareSubmission::new("p1", b"share1".to_vec()))
             .expect("share p1 should pass");
@@ -425,8 +439,12 @@ mod tests {
     fn test_commit_reveal_and_aggregate_flow() {
         let policy = MpcPolicy::new(3, 2, 3).expect("policy should pass");
         let mut session = MpcSession::new(policy);
-        session.register_party("p1").expect("register p1 should pass");
-        session.register_party("p2").expect("register p2 should pass");
+        session
+            .register_party("p1")
+            .expect("register p1 should pass");
+        session
+            .register_party("p2")
+            .expect("register p2 should pass");
 
         let c1 = commitment_for(b"share-a");
         let c2 = commitment_for(b"share-b");
@@ -456,7 +474,9 @@ mod tests {
     fn test_replay_nonce_rejected() {
         let policy = MpcPolicy::new(3, 2, 3).expect("policy should pass");
         let mut session = MpcSession::new(policy);
-        session.register_party("p1").expect("register p1 should pass");
+        session
+            .register_party("p1")
+            .expect("register p1 should pass");
 
         let c1 = commitment_for(b"share-a");
         session

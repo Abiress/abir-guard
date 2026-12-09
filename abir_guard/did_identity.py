@@ -52,7 +52,7 @@ class VerifiableCredential:
 class DidIdentityManager:
     """Manage DID documents and HMAC-signed verifiable credentials."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._docs: Dict[str, DidDocument] = {}
 
     def create_document(self, did: str, method: VerificationMethod) -> DidDocument:

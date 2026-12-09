@@ -51,10 +51,13 @@ pub mod shamir;
 pub mod zero_copy;
 
 pub use advanced_secret_sharing::{
-    authenticate_share, verify_authenticated_share,
-    create_commitments, verify_share, AdvancedSharingError, AuthenticatedShare,
-    ParticipantShare, ProactiveRefresher, RefreshProof, ResharePlan, VerifiedShare,
-    VssCommitment, verify_reshare_plan,
+    authenticate_share, create_commitments, verify_authenticated_share, verify_reshare_plan,
+    verify_share, AdvancedSharingError, AuthenticatedShare, ParticipantShare, ProactiveRefresher,
+    RefreshProof, ResharePlan, VerifiedShare, VssCommitment,
+};
+pub use audit::{
+    AuditEntry, AuditError, AuditLog, ComplianceError, ComplianceReport, ComplianceRule,
+    ComplianceViolation, Severity,
 };
 pub use blockchain::{
     AnchorRegistry, ContractError, DecentralizedPki, DpkiEntry, DpkiError, KeyAnchor,
@@ -62,10 +65,6 @@ pub use blockchain::{
 };
 pub use differential_privacy::{DifferentialEntropyCollector, SpectreMeltdownDefender};
 pub use entropy_inject::EntropyCollector;
-pub use audit::{
-    AuditEntry, AuditError, AuditLog, ComplianceError, ComplianceReport, ComplianceRule,
-    ComplianceViolation, Severity,
-};
 pub use interop::{
     DidDocument, DidError, JwkError, PqcAlgorithm, PqcJwk, VerificationMethod,
     VerificationRelationship,

@@ -100,10 +100,21 @@ class FederatedVaultNode:
         if not hmac.compare_digest(expected_mac, payload["mac"]):
             raise FederationError("delta MAC verification failed")
 
+        if signed["tombstone"] not in {"0", "1"}:
+            raise FederationError("invalid tombstone value")
+        if not signed["key_id"] or not signed["node_id"]:
+            raise FederationError("key_id and node_id must be non-empty")
+        try:
+            logical_ts = int(signed["logical_ts"])
+        except ValueError as exc:
+            raise FederationError("invalid logical_ts") from exc
+        if logical_ts < 0:
+            raise FederationError("logical_ts cannot be negative")
+
         incoming = CrdtRecord(
             key_id=signed["key_id"],
             value_b64=signed["value_b64"],
-            logical_ts=int(signed["logical_ts"]),
+            logical_ts=logical_ts,
             node_id=signed["node_id"],
             tombstone=signed["tombstone"] == "1",
         )

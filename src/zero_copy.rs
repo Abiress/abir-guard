@@ -15,17 +15,20 @@
 //! - `cache_read`: Returns cloned cached data (safe — already encrypted)
 //! - `clear_cache`: Wipes entire cache from memory
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
+use zeroize::Zeroize;
 
 use crate::quantum_kernel::{Ciphertext, HybridEncryptor};
 
 const MAX_CACHE_ENTRIES: usize = 100;
 
+type CacheStore = (HashMap<String, Vec<u8>>, VecDeque<String>);
+
 pub struct ZeroCopyVault {
     encryptor: HybridEncryptor,
     keys: Mutex<HashMap<String, (String, Vec<u8>)>>,
-    cache: Mutex<HashMap<String, Vec<u8>>>,
+    cache: Mutex<CacheStore>,
 }
 
 impl ZeroCopyVault {
@@ -33,7 +36,7 @@ impl ZeroCopyVault {
         Self {
             encryptor: HybridEncryptor::new(),
             keys: Mutex::new(HashMap::new()),
-            cache: Mutex::new(HashMap::new()),
+            cache: Mutex::new((HashMap::new(), VecDeque::new())),
         }
     }
 
@@ -59,25 +62,42 @@ impl ZeroCopyVault {
     }
 
     pub fn cache_write(&self, key_id: &str, data: &[u8]) {
-        let mut cache = self.cache.lock().unwrap();
+        let mut guard = self.cache.lock().unwrap();
+        let (cache, order) = &mut *guard;
 
-        if cache.len() >= MAX_CACHE_ENTRIES {
-            if let Some(first_key) = cache.keys().next().cloned() {
-                cache.remove(&first_key);
+        if cache.contains_key(key_id) {
+            order.retain(|k| k != key_id);
+        } else if cache.len() >= MAX_CACHE_ENTRIES {
+            if let Some(oldest_key) = order.pop_front() {
+                if let Some(mut old_val) = cache.remove(&oldest_key) {
+                    old_val.zeroize();
+                }
             }
         }
 
         cache.insert(key_id.to_string(), data.to_vec());
+        order.push_back(key_id.to_string());
     }
 
     pub fn cache_read(&self, key_id: &str) -> Option<Vec<u8>> {
-        let cache = self.cache.lock().unwrap();
-        cache.get(key_id).cloned()
+        let mut guard = self.cache.lock().unwrap();
+        let (cache, order) = &mut *guard;
+        let out = cache.get(key_id).cloned();
+        if out.is_some() {
+            order.retain(|k| k != key_id);
+            order.push_back(key_id.to_string());
+        }
+        out
     }
 
     pub fn clear_cache(&self) {
-        let mut cache = self.cache.lock().unwrap();
+        let mut guard = self.cache.lock().unwrap();
+        let (cache, order) = &mut *guard;
+        for val in cache.values_mut() {
+            val.zeroize();
+        }
         cache.clear();
+        order.clear();
     }
 }
 

@@ -138,7 +138,10 @@ impl AnchorRegistry {
     /// - [`KeyAnchorError::NotFound`] if no anchor matches `anchor_id`.
     /// - [`KeyAnchorError::Revoked`] if the anchor was revoked.
     pub fn verify_anchor_by_id(&self, anchor_id: &str) -> Result<&KeyAnchor, KeyAnchorError> {
-        let anchor = self.anchors.get(anchor_id).ok_or(KeyAnchorError::NotFound)?;
+        let anchor = self
+            .anchors
+            .get(anchor_id)
+            .ok_or(KeyAnchorError::NotFound)?;
         if anchor.revoked {
             return Err(KeyAnchorError::Revoked);
         }
@@ -189,40 +192,58 @@ mod tests {
     #[test]
     fn test_register_and_verify() {
         let mut registry = AnchorRegistry::new();
-        let anchor = registry.register(&pk("alice"), "alice", 1000).expect("register should pass");
+        let anchor = registry
+            .register(&pk("alice"), "alice", 1000)
+            .expect("register should pass");
         assert!(!anchor.revoked);
-        let found = registry.verify_anchor(&pk("alice")).expect("verify should pass");
+        let found = registry
+            .verify_anchor(&pk("alice"))
+            .expect("verify should pass");
         assert_eq!(found.owner_id, "alice");
     }
 
     #[test]
     fn test_register_duplicate_rejected() {
         let mut registry = AnchorRegistry::new();
-        registry.register(&pk("bob"), "bob", 1000).expect("first register");
-        let err = registry.register(&pk("bob"), "bob", 1001).expect_err("duplicate should fail");
+        registry
+            .register(&pk("bob"), "bob", 1000)
+            .expect("first register");
+        let err = registry
+            .register(&pk("bob"), "bob", 1001)
+            .expect_err("duplicate should fail");
         assert_eq!(err, KeyAnchorError::AlreadyAnchored);
     }
 
     #[test]
     fn test_register_empty_key_rejected() {
         let mut registry = AnchorRegistry::new();
-        let err = registry.register(b"", "alice", 0).expect_err("empty key should fail");
+        let err = registry
+            .register(b"", "alice", 0)
+            .expect_err("empty key should fail");
         assert_eq!(err, KeyAnchorError::EmptyPublicKey);
     }
 
     #[test]
     fn test_revoke_allows_owner() {
         let mut registry = AnchorRegistry::new();
-        let anchor = registry.register(&pk("carol"), "carol", 2000).expect("register");
-        registry.revoke(&anchor.anchor_id, "carol").expect("revoke should pass");
-        let err = registry.verify_anchor(&pk("carol")).expect_err("revoked key");
+        let anchor = registry
+            .register(&pk("carol"), "carol", 2000)
+            .expect("register");
+        registry
+            .revoke(&anchor.anchor_id, "carol")
+            .expect("revoke should pass");
+        let err = registry
+            .verify_anchor(&pk("carol"))
+            .expect_err("revoked key");
         assert_eq!(err, KeyAnchorError::Revoked);
     }
 
     #[test]
     fn test_revoke_rejects_wrong_owner() {
         let mut registry = AnchorRegistry::new();
-        let anchor = registry.register(&pk("dan"), "dan", 3000).expect("register");
+        let anchor = registry
+            .register(&pk("dan"), "dan", 3000)
+            .expect("register");
         let err = registry
             .revoke(&anchor.anchor_id, "eve")
             .expect_err("wrong owner should fail");
@@ -238,7 +259,9 @@ mod tests {
     #[test]
     fn test_verify_unknown_key_returns_not_found() {
         let registry = AnchorRegistry::new();
-        let err = registry.verify_anchor(&pk("ghost")).expect_err("unknown key");
+        let err = registry
+            .verify_anchor(&pk("ghost"))
+            .expect_err("unknown key");
         assert_eq!(err, KeyAnchorError::NotFound);
     }
 

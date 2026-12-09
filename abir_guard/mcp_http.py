@@ -17,9 +17,10 @@ import json
 import logging
 import threading
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from typing import Dict, Optional, Set, Tuple
+from threading import Thread
+from typing import Any, Deque, Dict, Optional, Set, Tuple, Type
 
 from . import VERSION, McpServer
 
@@ -52,7 +53,7 @@ class RateLimiter:
             self._requests[ip].append(now)
             return True, self.max_requests - count - 1
 
-    def reset(self, ip: str):
+    def reset(self, ip: str) -> None:
         with self._lock:
             self._requests.pop(ip, None)
 
@@ -60,9 +61,9 @@ class RateLimiter:
 class AuthValidator:
     """HMAC-based API key authentication"""
 
-    def __init__(self, api_key: Optional[str] = None):
+    def __init__(self, api_key: Optional[str] = None) -> None:
         self.api_key = api_key
-        self._valid_keys = set()
+        self._valid_keys: Set[str] = set()
         if api_key:
             self._valid_keys.add(api_key)
         if not self._valid_keys:
@@ -71,7 +72,7 @@ class AuthValidator:
                 "server will accept ALL requests. Set an API key in production."
             )
 
-    def add_key(self, key: str):
+    def add_key(self, key: str) -> None:
         self._valid_keys.add(key)
 
     def validate(self, provided_key: Optional[str]) -> bool:
@@ -91,8 +92,8 @@ class McpHttpHandler(BaseHTTPRequestHandler):
     max_body_size: int = MAX_BODY_SIZE
     server_start_time: float = time.time()
 
-    # Class-level audit log
-    audit_log: list = []
+    # Bounded audit log (per-handler class via McpHttpServer)
+    audit_log: Deque[Dict[str, Any]] = deque(maxlen=1000)
 
     def _get_client_ip(self) -> str:
         """Get client IP for rate limiting.
@@ -116,9 +117,17 @@ class McpHttpHandler(BaseHTTPRequestHandler):
                     pass  # malformed header — fall back to real_ip
         return real_ip
 
-    def _log_audit(self, action: str, ip: str, success: bool, details: str = ""):
+    def _extract_api_key(self) -> Optional[str]:
+        auth_header = self.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            return auth_header[7:]
+        if auth_header.startswith("X-Api-Key: "):
+            return auth_header[11:]
+        return self.headers.get("X-Api-Key")
+
+    def _log_audit(self, action: str, ip: str, success: bool, details: str = "") -> None:
         """Tamper-evident audit log entry"""
-        entry = {
+        entry: Dict[str, Any] = {
             "timestamp": time.time(),
             "action": action,
             "ip": ip,
@@ -132,9 +141,10 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         entry["hash"] = hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()
         self.audit_log.append(entry)
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         """Handle POST requests with auth, rate limit, body size checks"""
         client_ip = self._get_client_ip()
+        remaining = 0
 
         # Rate limiting
         if self.rate_limiter:
@@ -152,15 +162,7 @@ class McpHttpHandler(BaseHTTPRequestHandler):
 
         # Authentication
         if self.auth:
-            auth_header = self.headers.get("Authorization", "")
-            api_key = None
-            if auth_header.startswith("Bearer "):
-                api_key = auth_header[7:]
-            elif auth_header.startswith("X-Api-Key: "):
-                api_key = auth_header[11:]
-            else:
-                api_key = self.headers.get("X-Api-Key")
-
+            api_key = self._extract_api_key()
             if not self.auth.validate(api_key):
                 self._log_audit("auth_failure", client_ip, False)
                 self.send_response(401)
@@ -171,8 +173,32 @@ class McpHttpHandler(BaseHTTPRequestHandler):
                 )
                 return
 
-        # Body size check
-        content_length = int(self.headers.get("Content-Length", 0))
+        # Body size check (reject invalid or negative Content-Length)
+        raw_len = self.headers.get("Content-Length", "0")
+        try:
+            content_length = int(raw_len)
+        except ValueError:
+            self._log_audit("invalid_content_length", client_ip, False, str(raw_len))
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps({"error": {"code": 400, "message": "Invalid Content-Length"}}).encode()
+            )
+            return
+
+        if content_length < 0:
+            self._log_audit("invalid_content_length", client_ip, False, str(content_length))
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps(
+                    {"error": {"code": 400, "message": "Negative Content-Length not allowed"}}
+                ).encode()
+            )
+            return
+
         if content_length > self.max_body_size:
             self._log_audit("body_too_large", client_ip, False, f"size={content_length}")
             self.send_response(413)
@@ -220,7 +246,7 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         else:
             self._send_json(response)
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         """Handle GET requests"""
         if self.path == "/health":
             uptime = time.time() - self.server_start_time
@@ -233,13 +259,9 @@ class McpHttpHandler(BaseHTTPRequestHandler):
                 }
             )
         elif self.path == "/audit":
-            # Check auth for audit endpoint
-            auth_header = self.headers.get("Authorization", "")
-            api_key = None
-            if auth_header.startswith("Bearer "):
-                api_key = auth_header[7:]
+            api_key = self._extract_api_key()
             if self.auth and self.auth.validate(api_key):
-                self._send_json({"log": self.audit_log[-100:]})
+                self._send_json({"log": list(self.audit_log)[-100:]})
             else:
                 self.send_response(401)
                 self.send_header("Content-Type", "application/json")
@@ -248,7 +270,7 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         else:
             self._send_json_error(-32601, "Method not found")
 
-    def _send_json(self, data: dict):
+    def _send_json(self, data: dict) -> None:
         """Send JSON response with security headers"""
         response = json.dumps(data).encode("utf-8")
         self.send_response(200)
@@ -260,11 +282,11 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(response)
 
-    def _send_json_error(self, code: int, message: str):
+    def _send_json_error(self, code: int, message: str) -> None:
         """Send JSON-RPC error response"""
         self._send_json({"jsonrpc": "2.0", "id": None, "error": {"code": code, "message": message}})
 
-    def log_message(self, format, *args):
+    def log_message(self, format: str, *args: Any) -> None:
         """Log to stderr only (not stdout to avoid info leaks)"""
         import sys
 
@@ -299,7 +321,13 @@ class McpHttpServer:
         max_body: int = MAX_BODY_SIZE,
         ssl_cert: Optional[str] = None,
         ssl_key: Optional[str] = None,
-    ):
+        allow_insecure_public: bool = False,
+    ) -> None:
+        if (public or host == "0.0.0.0") and not api_key and not allow_insecure_public:
+            raise ValueError(
+                "Refusing to bind publicly (0.0.0.0) without an api_key. "
+                "Provide api_key or pass allow_insecure_public=True."
+            )
         self.port = port
         self.host = "0.0.0.0" if public else host
         self.api_key = api_key
@@ -307,20 +335,35 @@ class McpHttpServer:
         self.max_body = max_body
         self.ssl_cert = ssl_cert
         self.ssl_key = ssl_key
-        self.server = None
-        self.thread = None
+        self.server: Optional[HTTPServer] = None
+        self.thread: Optional[Thread] = None
         self.mcp = McpServer()
         self.rate_limiter = RateLimiter(rate_limit)
         self.auth = AuthValidator(api_key)
 
-    def start(self, blocking: bool = False):
-        """Start the HTTP server"""
-        McpHttpHandler.server_instance = self.mcp
-        McpHttpHandler.rate_limiter = self.rate_limiter
-        McpHttpHandler.auth = self.auth
-        McpHttpHandler.max_body_size = self.max_body
+    def _make_handler(self) -> Type[McpHttpHandler]:
+        mcp = self.mcp
+        rate_limiter = self.rate_limiter
+        auth = self.auth
+        max_body = self.max_body
+        start_time = time.time()
+        audit_log: Deque[Dict[str, Any]] = deque(maxlen=1000)
 
-        self.server = HTTPServer((self.host, self.port), McpHttpHandler)
+        class _BoundHandler(McpHttpHandler):
+            pass
+
+        _BoundHandler.server_instance = mcp
+        _BoundHandler.rate_limiter = rate_limiter
+        _BoundHandler.auth = auth
+        _BoundHandler.max_body_size = max_body
+        _BoundHandler.server_start_time = start_time
+        _BoundHandler.audit_log = audit_log
+        return _BoundHandler
+
+    def start(self, blocking: bool = False) -> None:
+        """Start the HTTP server"""
+        handler_cls = self._make_handler()
+        server = HTTPServer((self.host, self.port), handler_cls)
 
         if self.ssl_cert and self.ssl_key:
             import ssl
@@ -328,36 +371,37 @@ class McpHttpServer:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(self.ssl_cert, self.ssl_key)
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-            self.server.socket = ctx.wrap_socket(self.server.socket, server_side=True)
+            server.socket = ctx.wrap_socket(server.socket, server_side=True)
             scheme = "https"
         else:
             scheme = "http"
 
-        self.thread = threading.Thread(target=self.server.serve_forever)
-        self.thread.daemon = True
-        self.thread.start()
+        self.server = server
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.thread = thread
 
         print(f"MCP HTTP server running on {scheme}://{self.host}:{self.port}")
         print(f"Health check: {scheme}://{self.host}:{self.port}/health")
         if self.api_key:
             print("Authentication: enabled (Bearer token required)")
         else:
-            print("WARNING: Authentication disabled (not for production)")
+            print("WARNING: Authentication disabled (localhost only; not for production)")
 
         if blocking:
             try:
-                self.server.serve_forever()
+                server.serve_forever()
             except KeyboardInterrupt:
                 self.stop()
 
-    def stop(self):
+    def stop(self) -> None:
         """Stop the HTTP server"""
         if self.server:
             self.server.shutdown()
             print("MCP HTTP server stopped")
 
 
-def demo():
+def demo() -> None:
     """Demo MCP HTTP server"""
     print("=" * 50)
     print("Abir-Guard: MCP HTTP Server Demo")

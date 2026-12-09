@@ -42,6 +42,49 @@ pub fn derive_key(passphrase: &str, salt: Option<&[u8]>) -> ([u8; ARGON2_KEY_LEN
     (key, salt_bytes)
 }
 
+/// Derive a variable-length key (1..=64 bytes) from arbitrary passphrase bytes.
+/// Returns `Err` instead of panicking on invalid salt (<8 bytes) or output_len.
+pub fn derive_key_bytes(
+    passphrase: &[u8],
+    salt: Option<&[u8]>,
+    output_len: usize,
+) -> Result<(Vec<u8>, Vec<u8>), String> {
+    if output_len == 0 || output_len > 64 {
+        return Err(format!("output_len must be 1..=64, got {}", output_len));
+    }
+
+    let salt_bytes: Vec<u8> = match salt {
+        Some(s) => {
+            if s.len() < 8 {
+                return Err(format!("salt must be at least 8 bytes, got {}", s.len()));
+            }
+            s.to_vec()
+        }
+        None => {
+            let mut s = vec![0u8; SALT_LENGTH];
+            getrandom::fill(&mut s).map_err(|e| format!("Failed to get random salt: {}", e))?;
+            s
+        }
+    };
+
+    let params = Params::new(
+        ARGON2_MEMORY_KIB,
+        ARGON2_TIME_COST,
+        ARGON2_PARALLELISM,
+        Some(output_len),
+    )
+    .map_err(|e| format!("Invalid Argon2 params: {}", e))?;
+
+    let argon2 = Argon2::new(argon2::Algorithm::Argon2id, Version::V0x13, params);
+
+    let mut key = vec![0u8; output_len];
+    argon2
+        .hash_password_into(passphrase, &salt_bytes, &mut key)
+        .map_err(|e| format!("Argon2id derivation failed: {}", e))?;
+
+    Ok((key, salt_bytes))
+}
+
 /// Derive key with a known salt (for decrypting existing data)
 pub fn derive_key_with_salt(passphrase: &str, salt: &[u8]) -> [u8; ARGON2_KEY_LENGTH] {
     let (key, _) = derive_key(passphrase, Some(salt));

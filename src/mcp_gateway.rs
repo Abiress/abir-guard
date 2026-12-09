@@ -86,6 +86,15 @@ impl McpServer {
     pub fn handle(&self, request: McpRequest) -> McpResponse {
         *self.request_count.lock().unwrap() += 1;
 
+        if request.jsonrpc != "2.0" {
+            return McpResponse {
+                jsonrpc: "2.0".to_string(),
+                id: request.id,
+                result: None,
+                error: Some(McpError::invalid_request("jsonrpc must be '2.0'")),
+            };
+        }
+
         let result = match request.method.as_str() {
             "generate_key" => self.handle_generate_key(&request),
             "encrypt" => self.handle_encrypt(&request),
@@ -119,8 +128,9 @@ impl McpServer {
             .get("key_id")
             .and_then(|v| v.as_str())
             .ok_or(McpError::invalid_params("key_id required"))?;
+        validate_mcp_key_id(key_id)?;
 
-        let pub_key = self.vault.generate_keypair(key_id);
+        let (pub_key, _sec_key) = self.vault.generate_keypair(key_id);
 
         Ok(serde_json::json!({
             "key_id": key_id,
@@ -135,12 +145,16 @@ impl McpServer {
             .get("key_id")
             .and_then(|v| v.as_str())
             .ok_or(McpError::invalid_params("key_id required"))?;
+        validate_mcp_key_id(key_id)?;
 
         let data = req
             .params
             .get("data")
             .and_then(|v| v.as_str())
             .ok_or(McpError::invalid_params("data required"))?;
+        if data.len() > 1024 * 1024 {
+            return Err(McpError::invalid_params("data too large (max 1MB)"));
+        }
 
         let ct = self
             .vault
@@ -150,7 +164,7 @@ impl McpServer {
         Ok(serde_json::json!({
             "nonce": ct.nonce,
             "ciphertext": ct.ciphertext,
-            "key_id": ct.key_id
+            "key_id": key_id
         }))
     }
 
@@ -160,18 +174,21 @@ impl McpServer {
             .get("key_id")
             .and_then(|v| v.as_str())
             .ok_or(McpError::invalid_params("key_id required"))?;
+        validate_mcp_key_id(key_id)?;
+
+        let nonce = req
+            .params
+            .get("nonce")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .ok_or(McpError::invalid_params("nonce required"))?;
 
         let ciphertext = req
             .params
             .get("ciphertext")
             .and_then(|v| v.as_str())
             .map(|s| crate::quantum_kernel::Ciphertext {
-                nonce: req
-                    .params
-                    .get("nonce")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string(),
+                nonce: nonce.to_string(),
                 ciphertext: s.to_string(),
                 key_id: key_id.to_string(),
             })
@@ -182,8 +199,11 @@ impl McpServer {
             .retrieve(key_id.as_bytes(), &ciphertext)
             .map_err(|e| McpError::internal_error(&e))?;
 
+        let text = String::from_utf8(plain)
+            .map_err(|e| McpError::internal_error(&format!("Invalid UTF-8 plaintext: {}", e)))?;
+
         Ok(serde_json::json!({
-            "plaintext": String::from_utf8_lossy(&plain)
+            "plaintext": text
         }))
     }
 
@@ -231,6 +251,20 @@ pub fn parse_request(line: &str) -> Result<McpRequest, McpError> {
     serde_json::from_str(line).map_err(|e| McpError::invalid_request(&e.to_string()))
 }
 
+fn validate_mcp_key_id(key_id: &str) -> Result<(), McpError> {
+    if key_id.is_empty() || key_id.len() > 64 {
+        return Err(McpError::invalid_params("key_id must be 1..=64 chars"));
+    }
+    if key_id.starts_with("__")
+        || key_id.contains(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+    {
+        return Err(McpError::invalid_params(
+            "key_id must be ASCII alphanumeric, hyphens, or underscores and cannot start with __",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,5 +282,39 @@ mod tests {
 
         let resp = server.handle(req);
         assert!(resp.error.is_none());
+        let res = resp.result.unwrap();
+        // Regression check: public_key must be a string, never an array leaking secret_key
+        assert!(res["public_key"].is_string());
+    }
+
+    #[test]
+    fn test_mcp_decrypt_missing_nonce_does_not_panic() {
+        let server = McpServer::new();
+        server.handle(McpRequest {
+            jsonrpc: "2.0".to_string(),
+            id: Some(serde_json::json!(1)),
+            method: "generate_key".to_string(),
+            params: serde_json::json!({"key_id": "k1"}),
+        });
+
+        let resp = server.handle(McpRequest {
+            jsonrpc: "2.0".to_string(),
+            id: Some(serde_json::json!(2)),
+            method: "decrypt".to_string(),
+            params: serde_json::json!({"key_id": "k1", "ciphertext": "AAAA"}),
+        });
+        assert!(resp.error.is_some());
+    }
+
+    #[test]
+    fn test_mcp_rejects_invalid_key_id() {
+        let server = McpServer::new();
+        let resp = server.handle(McpRequest {
+            jsonrpc: "2.0".to_string(),
+            id: Some(serde_json::json!(1)),
+            method: "generate_key".to_string(),
+            params: serde_json::json!({"key_id": "../etc/passwd"}),
+        });
+        assert!(resp.error.is_some());
     }
 }

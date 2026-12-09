@@ -128,10 +128,7 @@ fn check_consecutive_auth_failures(
     }
 }
 
-fn check_revocation_criticality(
-    entries: &[AuditEntry],
-    violations: &mut Vec<ComplianceViolation>,
-) {
+fn check_revocation_criticality(entries: &[AuditEntry], violations: &mut Vec<ComplianceViolation>) {
     for entry in entries {
         if entry.action == "key.revoke" && entry.severity != Severity::Critical {
             violations.push(ComplianceViolation {
@@ -151,7 +148,10 @@ fn check_revocation_rotation_ratio(
     violations: &mut Vec<ComplianceViolation>,
 ) {
     let revocations = entries.iter().filter(|e| e.action == "key.revoke").count();
-    let rotations = entries.iter().filter(|e| e.action == "key.rotation").count();
+    let rotations = entries
+        .iter()
+        .filter(|e| e.action == "key.rotation")
+        .count();
     if rotations == 0 && revocations > 0 {
         violations.push(ComplianceViolation {
             description: format!(

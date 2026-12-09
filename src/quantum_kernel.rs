@@ -215,9 +215,20 @@ impl HybridEncryptor {
         hkdf.expand(b"aes-key", &mut key).expect("HKDF expand");
 
         let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| e.to_string())?;
-        let nonce = BASE64.decode(&ct.nonce).map_err(|e| e.to_string())?;
-        let nonce = Nonce::from_slice(&nonce);
+        let nonce_bytes = BASE64.decode(&ct.nonce).map_err(|e| e.to_string())?;
+        if nonce_bytes.len() != 12 {
+            key.zeroize();
+            return Err(format!(
+                "Invalid nonce length: expected 12 bytes, got {}",
+                nonce_bytes.len()
+            ));
+        }
+        let nonce = Nonce::from_slice(&nonce_bytes);
         let ciphertext = BASE64.decode(&ct.ciphertext).map_err(|e| e.to_string())?;
+        if ciphertext.len() < 16 {
+            key.zeroize();
+            return Err("Invalid ciphertext: too short for GCM authentication tag".to_string());
+        }
 
         let plaintext = cipher
             .decrypt(nonce, ciphertext.as_ref())
@@ -306,6 +317,13 @@ impl Vault {
 
     pub fn remove_keypair(&self, key_id: &str) {
         let mut keys = self.keys.lock().unwrap();
+        for (id, kp, sk) in keys.iter_mut() {
+            if id == key_id {
+                kp.public_key.zeroize();
+                kp.secret_key.zeroize();
+                sk.zeroize();
+            }
+        }
         keys.retain(|(id, _, _)| id != key_id);
     }
 
@@ -428,5 +446,17 @@ mod tests {
     fn test_vault_ml_kem_roundtrip() {
         let vault = Vault::new();
         assert!(vault.ml_kem_roundtrip().unwrap());
+    }
+
+    #[test]
+    fn test_decrypt_rejects_bad_nonce_length_without_panic() {
+        let encryptor = HybridEncryptor::new();
+        let (_, secret) = encryptor.generate_keypair();
+        let bad_ct = Ciphertext {
+            nonce: BASE64.encode(b"short"),
+            ciphertext: BASE64.encode(b"0123456789abcdef0123"),
+            key_id: String::new(),
+        };
+        assert!(encryptor.decrypt(&bad_ct, &secret).is_err());
     }
 }

@@ -113,8 +113,7 @@ fn compute_mac(
     context: &[u8],
     key: &[u8],
 ) -> Vec<u8> {
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(key)
-        .expect("HMAC accepts any key length");
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
     mac.update(participant_id.as_bytes());
     mac.update(share_bytes);
     mac.update(&epoch.to_le_bytes());
@@ -236,7 +235,11 @@ impl ProactiveRefresher {
     }
 
     /// Refresh a share using deterministic mask material for this epoch.
-    pub fn refresh_share(&self, share: &[u8], seed: &[u8]) -> Result<Vec<u8>, AdvancedSharingError> {
+    pub fn refresh_share(
+        &self,
+        share: &[u8],
+        seed: &[u8],
+    ) -> Result<Vec<u8>, AdvancedSharingError> {
         if share.is_empty() {
             return Err(AdvancedSharingError::InvalidShareLength);
         }
@@ -276,7 +279,12 @@ impl ProactiveRefresher {
         new_threshold: usize,
         seed: &[u8],
     ) -> Result<ResharePlan, AdvancedSharingError> {
-        validate_thresholds(current.len(), next_participants.len(), old_threshold, new_threshold)?;
+        validate_thresholds(
+            current.len(),
+            next_participants.len(),
+            old_threshold,
+            new_threshold,
+        )?;
         if current.is_empty() || next_participants.is_empty() {
             return Err(AdvancedSharingError::ParticipantMismatch);
         }
@@ -425,9 +433,13 @@ mod tests {
         let share = b"share-material";
         let seed = b"seed-01";
 
-        let r1 = refresher.refresh_share(share, seed).expect("refresh should pass");
+        let r1 = refresher
+            .refresh_share(share, seed)
+            .expect("refresh should pass");
         refresher.advance_epoch();
-        let r2 = refresher.refresh_share(share, seed).expect("refresh should pass");
+        let r2 = refresher
+            .refresh_share(share, seed)
+            .expect("refresh should pass");
 
         assert_ne!(r1, r2);
     }
@@ -543,8 +555,8 @@ mod tests {
 
     #[test]
     fn test_authenticated_share_rejects_empty_key() {
-        let err = authenticate_share("p1", b"share", 1, b"ctx", b"")
-            .expect_err("empty key should fail");
+        let err =
+            authenticate_share("p1", b"share", 1, b"ctx", b"").expect_err("empty key should fail");
         assert!(matches!(err, AdvancedSharingError::EmptyMacKey));
     }
 
