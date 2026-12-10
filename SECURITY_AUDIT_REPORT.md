@@ -1,0 +1,58 @@
+# Abir Guard Internal Security Audit Report
+
+**Organization:** Artificial Quantum Dyson Intelligence Private Limited ([AQDI](https://aqdi.world)), India  
+**Creator & Project Lead:** Abir Maheshwari (Founder & Managing Director, AQDI)  
+**Assessment Type:** **(A) Automated Security Testing & (B) Internal Adversarial Security Assessment**  
+**Independent External Audit Status:** **Not conducted.** This report documents internal engineering tests only and is not an independent third-party penetration test, CMVP FIPS 140-3 laboratory validation, or NSA CNSA 2.0 certification.  
+**Assessment Date (UTC):** 2026-12-10T01:23:47Z (retest completed 2026-12-10T01:25:27Z)  
+**Target Version:** `v3.6.0` (`master`)
+
+---
+
+## 1. Scope & Methodology
+
+Evaluated the local Abir Guard repository across Python (`abir_guard/`), Rust (`src/`), Go (`sdk/go/`), and JavaScript (`sdk/js/`):
+- Static analysis & type safety (`cargo clippy -- -D warnings`, `ruff`, `mypy --no-site-packages`, `bandit -r abir_guard/ -ll`)
+- Dependency vulnerability auditing (`cargo audit`, `pip-audit --skip-editable`)
+- Automated unit, regression, KAT vector, Hypothesis property-based, concurrency, and Go race/fuzz suites (`pytest`, `cargo test --lib --release`, `go test -v -race ./...`, `go test -fuzz=FuzzDecryptDoesNotPanic -fuzztime=3s`, `node sdk/js/abir_guard_test.js`)
+
+For threat boundaries, see [THREAT_MODEL.md](THREAT_MODEL.md). Raw sanitized logs are published in [SECURITY_TEST_LOGS/](SECURITY_TEST_LOGS/) and summarized in [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md).
+
+---
+
+## 2. Executed Checks Summary
+
+| Tool / Suite | Scope | Result | Sanitized Log |
+|---|---|---|---|
+| `pytest tests/ -v` | 204 Python tests (core, pentest, hardening, domain, KAT, Hypothesis, 20 adversarial scenarios) | **203 passed, 1 skipped** (`test_fips_blocks_x25519_fallback` skipped when `pqcrypto` active) | [pytest_full.log](SECURITY_TEST_LOGS/pytest_full.log) |
+| `cargo test --lib --release` | 199 Rust library unit & KAT tests | **199 passed, 0 failed** | [cargo_test_release.log](SECURITY_TEST_LOGS/cargo_test_release.log) |
+| `cargo clippy -- -D warnings` | Rust static lint gate | **0 warnings / exit 0** | [cargo_clippy.log](SECURITY_TEST_LOGS/cargo_clippy.log) |
+| `cargo audit` | 136 Rust dependencies in `Cargo.lock` | **0 vulnerabilities / exit 0** | [cargo_audit.log](SECURITY_TEST_LOGS/cargo_audit.log) |
+| `pip-audit --skip-editable` | Python `.venv` packages | **0 vulnerabilities after upgrading dependencies** | [pip_audit.log](SECURITY_TEST_LOGS/pip_audit.log) |
+| `bandit -r abir_guard/ -ll` | Medium/High Python static security scan | **0 High, 0 Medium after remediation (5 justified `# nosec`)** | [bandit.log](SECURITY_TEST_LOGS/bandit.log) |
+| `go test -v -race ./...` + fuzz | 14 Go SDK tests + `FuzzDecryptDoesNotPanic` | **14 passed, 656,401 fuzz runs / 0 panics** | [go_race_fuzz.log](SECURITY_TEST_LOGS/go_race_fuzz.log) |
+| `node sdk/js/abir_guard_test.js` | JavaScript SDK + cross-SDK envelope vector | **Passed (`js_phase5_ok`)** | [js_sdk_test.log](SECURITY_TEST_LOGS/js_sdk_test.log) |
+| `ruff` + `mypy --no-site-packages` | Python formatting, lint, strict typing across 41 files | **0 errors / exit 0** | [mypy_ruff.log](SECURITY_TEST_LOGS/mypy_ruff.log) |
+
+---
+
+## 3. Findings Discovered & Remediated During `v3.4.0`–`v3.6.0` Internal Assessments
+
+Details, reproduction context, and verification status are tracked in [SECURITY_REMEDIATION_LOG.md](SECURITY_REMEDIATION_LOG.md). Key findings fixed and retested:
+
+| ID | Severity | Component | Summary | Status |
+|---|---|---|---|---|
+| `AG-INT-01` | Medium | `abir_guard/prompt_injection_shield.py` | Default pattern failed to match injected adverbs/modifiers (`ignore all previous instructions`, `dump SECRET_KEY`) allowing a malicious extraction prompt (`risk_score=0.0`). Tightened regexes and added adversarial regression test. | **Fixed & Retested** |
+| `AG-INT-02` | Medium | `abir_guard/hashicorp_vault.py` | Bandit `B310` flagged `urllib.request.urlopen` without local URL scheme enforcement inside `_request_json()`/`health()`. Added explicit `urllib.parse.urlparse` scheme allow-list (`https`/`http` gated on `allow_http`) before opening connections. | **Fixed & Retested** |
+| `AG-INT-03` | Medium (Dep) | Python environment (`cryptography`, `urllib3`, `pip`, `black`) | `pip-audit` identified CVEs in `cryptography 48.0.0`, `urllib3 2.7.0`, `pip 26.1.1`, `certifi 2026.4.22`, `idna 3.14`, and `black 26.3.1`. Upgraded venv to `cryptography 51.0.1` and raised `pyproject.toml` minimum to `cryptography>=50.0.0`. | **Fixed & Retested** |
+| `AG-INT-04` | Low | `abir_guard/critical_domains.py`, `abir_guard/crypto_store.py` | Runtime `assert` statements (`B101`) can be stripped under `python -O`. Replaced with explicit `ValueError` guards. | **Fixed & Retested** |
+| `AG-INT-05` | Prior `v3.4`–`v3.5` | `Vault`, `MLKEM1024`, `mcp_gateway.rs`, `revocation.rs`, Go/JS SDKs | Prior internal audit items (key rotation retention, fail-closed attestation, cross-SDK HKDF/CRLF fixes, FIPS decapsulation/keygen guards, 200 ms watchdog on `decapsulate`) fixed and regression-tested. | **Fixed & Retested** |
+
+---
+
+## 4. Remaining Limitations & Unresolved Gaps
+
+1. **No Independent External Penetration Test:** External third-party assessment has not yet been performed.
+2. **Hardware/TEE Simulations:** Intel SGX, ARM TrustZone, Apple Secure Enclave native attestation (`src/confidential_computing/`), smart-contract anchoring (`src/blockchain/smart_contract.rs`), `zk_compliance.py` commitments, and BB84 QKD simulators are software abstractions/simulations unless integrated with vendor hardware drivers.
+3. **Stateful Signature Persistence:** `MerkleOtsSigner` enforces exhaustion in-memory; persistent cross-restart monotonic state serialization is not yet implemented for production LMS/XMSS hardware tokens.
+4. **Static Scanners Pending Dedicated CI Install:** `gitleaks`, `semgrep`, `trivy`, and `syft` binaries were not preinstalled on this workstation (`which` check returned absent); `syft` SBOM generation is scheduled for CI workflow integration.

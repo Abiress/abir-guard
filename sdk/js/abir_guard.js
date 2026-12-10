@@ -11,7 +11,7 @@
 
 const crypto = require('crypto');
 
-const VERSION = '3.5.0';
+const VERSION = '3.6.0';
 const ALGORITHM = 'aes-256-gcm';
 const KEY_LENGTH = 32;
 const NONCE_LENGTH = 12;

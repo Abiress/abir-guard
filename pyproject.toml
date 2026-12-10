@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "abir-guard"
-version = "3.5.0"
+version = "3.6.0"
 description = "PQC Agent Memory Vault - Quantum-resistant vault for AI Agent memory"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -40,7 +40,7 @@ keywords = [
     "ml-kem", "ml-dsa", "nist", "fips-140-3",
 ]
 dependencies = [
-    "cryptography>=42.0",
+    "cryptography>=50.0.0",
     "argon2-cffi>=23.0",
 ]
 
@@ -49,6 +49,8 @@ dev = [
     "pytest>=7.0",
     "pytest-cov",
     "pytest-benchmark",
+    "hypothesis>=6.0",
+    "bandit>=1.7",
     "black",
     "ruff",
     "mypy",

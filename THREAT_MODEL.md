@@ -1,8 +1,9 @@
 # Abir-Guard Threat Model
 
-**Version:** 3.0.0  
-**Date:** 2026-05-04  
-**Author:** Abir Maheshwari (abhirsxn@gmail.com)  
+**Version:** 3.6.0  
+**Date:** 2026-12-10  
+**Organization:** Artificial Quantum Dyson Intelligence Private Limited (AQDI) — https://aqdi.world  
+**Author:** Abir Maheshwari (Founder & Managing Director, AQDI · abhirsxn@gmail.com)  
 **Classification:** Public
 
 ---
@@ -323,15 +324,16 @@ Agent Request → [Plaintext data] → Abir-Guard → [Encrypt locally] → [Cip
 
 ---
 
-## 10. Known Limitations
+## 10. Current Capabilities & Known Limitations (`v3.6.0`)
 
-| Limitation | Impact | Status |
-|-----------|--------|--------|
-| ML-KEM-1024 uses X25519 fallback (liboqs not installed) | Classical KEM until liboqs deployed | Code ready, needs `liboqs` |
-| HSM file backend uses XOR (not real encryption) | Weak protection for stored keys on Linux without desktop | Mitigated by Argon2id vault encryption |
-| Attestation requires pre-registered binary hash | First-run attestation is permissive | Documented in deployment guide |
-| Differential privacy degrades with very low epsilon | Entropy quality affected if misconfigured | Recommended range: 0.1–1.0 |
-| Rotation does not re-encrypt historical data | Pre-rotation ciphertext readable if old key compromised | Documented limitation |
+| Area | Current State | Limitation / Mitigation |
+|------|---------------|-------------------------|
+| PQC Key Exchange & Signatures | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `Merkle-OTS` active in Rust & Python (`pqcrypto`) | Go SDK provides classical X25519 + AES-256-GCM only; JS uses adapter fallback unless a provider is supplied |
+| File HSM (`abir_hsm.py`) & `Vault` Rotation | Encrypted via AES-256-GCM + HKDF-SHA256; `Vault` retains prior private key versions so historical ciphertexts stay decryptable until explicit `remove_keypair()` / `revoke_key()` | Compromised old versions remain valid until explicit revocation; revoke via CRL upon compromise |
+| Prompt Injection & MCP Boundaries | URL schemes validated (`hashicorp_vault.py`), unauthenticated public HTTP binds blocked (`mcp_http.py`), strict prompt patterns enforced (`prompt_injection_shield.py`) | Regex-based prompt detection is defense-in-depth, not a semantic firewall |
+| TEE / QKD / Blockchain Abstractions | SGX/TrustZone quotes, BB84 QKD channel, and smart-contract anchors run as software simulations | Labelled `SIMULATED` in [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md); pair with vendor SDKs for hardware assurance |
+| Space & Energy Domain Protocols | CCSDS SDLS anti-replay windows, GF(256) FEC, IEC 62351 freshness gates, DER zero-sum blinding, TESLA broadcast chains | Merkle-OTS leaf counter is in-memory only; persist monotonic index before orbital deployment |
+| External Validation | Internal automated, SAST (`bandit`), audit (`cargo audit`, `pip-audit`), Go fuzz/race, and KAT tests pass | No independent external pentest, CMVP FIPS 140-3 certificate, or NSA CNSA 2.0 approval yet |
 
 ---
 
@@ -340,8 +342,8 @@ Agent Request → [Plaintext data] → Abir-Guard → [Encrypt locally] → [Cip
 | Date | Change | Author |
 |------|--------|--------|
 | 2026-05-03 | Initial threat model (v1.0.0) | Abir Maheshwari |
-| 2026-05-04 | v2.0.0: ML-DSA-65, SHAMIR, Argon2id added | Abir Maheshwari |
-| 2026-05-04 | v3.0.0: CRL, rotation, FIPS mode, differential privacy, remote attestation, Go SDK | Abir Maheshwari |
+| 2026-05-04 | v2.0.0–v3.0.0: ML-DSA-65, Shamir, Argon2id, CRL, rotation, FIPS mode, Go SDK | Abir Maheshwari |
+| 2026-12-10 | v3.4.0–v3.6.0: Cryptographic profiles, FIPS 203/204/205, AES-256-GCM-SIV, Space/Energy/Telecom/V2X suites, AQDI security hardening | Abir Maheshwari (AQDI) |
 
 ---
 

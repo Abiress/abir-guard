@@ -214,7 +214,7 @@ class AttestationVerifier:
 
         # Check for PYTHONPATH pointing to suspicious locations
         pythonpath = os.environ.get("PYTHONPATH", "")
-        if pythonpath and "/tmp" in pythonpath:
+        if pythonpath and "/tmp" in pythonpath:  # nosec B108
             warnings.append("PYTHONPATH includes /tmp — potential module injection")
 
         # Check for PYTHONINSPECT (debugging backdoor)

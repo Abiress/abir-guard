@@ -1,0 +1,6 @@
+# UTC: 2026-12-10T01:25:27Z | Command: .venv/bin/pip-audit --skip-editable
+No known vulnerabilities found
+Name       Skip Reason
+---------- -------------------------------
+abir-guard distribution marked as editable
+# Exit: 0

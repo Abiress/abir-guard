@@ -4,6 +4,26 @@ All notable changes to Abir-Guard are documented in this file. The format is bas
 
 ---
 
+## [3.6.0] - 2026-12-10
+
+### Added
+
+- **Centralized Cryptographic Profile System (`abir_guard/profiles.py`, `src/profiles.rs`):** Added immutable `STANDARD`, `HYBRID`, `POST-QUANTUM`, `HIGH-ASSURANCE`, and `CNSA-2.0-INTEROP` profiles with strict anti-downgrade negotiation validation (`validate_negotiation`), explicit uncertified status metadata, and `Vault(profile=...)` enforcement.
+- **Dedicated Hashing, XOF & KDF Subsystem (`abir_guard/hashing.py`, `src/hashing.rs`):** Standardized `SHA-256`, `SHA-384`, `SHA-512` (retaining `SHA-384/SHA-512` for CNSA 2.0 alignment), `SHA3-256/384/512`, `SHAKE-128/256`, optional non-NIST `BLAKE3`, `HKDF-SHA256/384/512`, and FIPS-aligned `PBKDF2-HMAC` separated from non-FIPS `Argon2id`.
+- **Multi-Parameter PQC & Signatures (`abir_guard/ml_kem.py`, `abir_guard/pqc_signatures.py`, `src/pqc_signatures.rs`, `src/quantum_kernel.rs`):** Added `ML-KEM-512` and `ML-KEM-768` alongside `ML-KEM-1024` (FIPS 203), transcript-bound `HKDF-SHA384` hybrid key combiner, `ML-DSA-44/65/87` (FIPS 204), and `SLH-DSA` (FIPS 205) across Python and Rust with fail-closed behavior.
+- **AES-256-GCM-SIV Cipher Agility:** Added nonce-misuse-resistant `AES-256-GCM-SIV` to `CipherAgilityEngine` (`abir_guard/critical_domains.py`, `src/critical_domains.rs`).
+- **Cross-SDK Vectors, KATs, Adversarial Suite & Evidence:** Added [tests/vectors/crypto_vectors.json](tests/vectors/crypto_vectors.json), [tests/test_adversarial_v36.py](tests/test_adversarial_v36.py) (20 adversarial scenarios + Hypothesis property tests), [sdk/go/abirguard_interop_test.go](sdk/go/abirguard_interop_test.go) (`TestCrossLanguageVectorCompatibility` + `FuzzDecryptDoesNotPanic`), JS interop vector check, `SECURITY_AUDIT_REPORT.md`, `SECURITY_TEST_RESULTS.md`, `SECURITY_REMEDIATION_LOG.md`, `SECURITY_CAPABILITIES.md`, `CRYPTOGRAPHIC_PROFILES.md`, `SECURITY_ARCHITECTURE.md`, `INTEROPERABILITY.md`, `BENCHMARKS.md`, `GOVERNANCE.md`, `ROADMAP.md`, `SECURITY_TEST_LOGS/`, `BENCHMARK_RESULTS/`, and `docs/research/`.
+
+### Security
+
+- Tightened `PromptInjectionShield` default patterns against modified secret-dumping prompts (`AG-INT-01`).
+- Enforced URL scheme allow-listing immediately before `urllib.request.urlopen` in `HashiCorp Vault Transit` (`AG-INT-02`).
+- Upgraded minimum `cryptography>=50.0.0` in `pyproject.toml` and verified zero vulnerabilities across `cargo audit` and `pip-audit` (`AG-INT-03`).
+- Replaced runtime `assert` statements with explicit `ValueError` checks in `critical_domains.py` and `crypto_store.py` (`AG-INT-04`).
+- Updated `CITATION.cff`, `PUBLISHING.md`, `SECURITY.md`, `CONTRIBUTING.md`, `THREAT_MODEL.md`, and `README.md` with AQDI (`https://aqdi.world`) organizational attribution and honest assurance status.
+
+---
+
 ## [3.5.0] - 2026-12-10
 
 ### Added

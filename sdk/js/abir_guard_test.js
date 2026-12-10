@@ -38,6 +38,26 @@ const { AbirGuard } = require('./abir_guard');
   const invalid = await sdk.mlDsaVerify('tampered', signature.signature, dsa.publicKey);
   assert.strictEqual(invalid, false);
 
+  // Cross-language interop vector verification (shared HKDF-SHA256 + AES-256-GCM format)
+  const fs = require('fs');
+  const path = require('path');
+  const vectors = JSON.parse(
+    fs.readFileSync(path.join(__dirname, '..', '..', 'tests', 'vectors', 'crypto_vectors.json'), 'utf8')
+  );
+  const envVec = vectors.cross_sdk_envelope;
+  const shared = Buffer.from(envVec.shared_secret_hex, 'hex');
+  sdk.keys.set('interop-js', {
+    publicKey: Buffer.alloc(32),
+    secret: shared,
+    privateKey: Buffer.alloc(32),
+  });
+  const decryptedInterop = await sdk.decrypt('interop-js', {
+    nonce: envVec.nonce_b64,
+    ciphertext: envVec.ciphertext_b64,
+    authTag: envVec.auth_tag_b64,
+  });
+  assert.strictEqual(decryptedInterop, envVec.plaintext_ascii);
+
   console.log('js_phase5_ok');
 })().catch((err) => {
   console.error(err);

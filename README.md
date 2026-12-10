@@ -1,4 +1,4 @@
-# Abir-Guard v3.5.0 — Open-Source Post-Quantum Cryptography & Infrastructure Security SDK
+# Abir-Guard v3.6.0 — Open-Source Post-Quantum Cryptography & Infrastructure Security SDK
 
 <p align="center">
   <strong>Abir Guard — Open-source post-quantum cryptographic security for AI agents, encrypted memory, application secrets and secure infrastructure.</strong>
@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/version-3.5.0-blue?style=for-the-badge&logo=github" alt="Version 3.5.0"></a>
+  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/version-3.6.0-blue?style=for-the-badge&logo=github" alt="Version 3.6.0"></a>
   <a href="https://pypi.org/project/abir-guard/"><img src="https://img.shields.io/pypi/v/abir-guard?style=for-the-badge&logo=pypi&logoColor=white&label=PyPI" alt="PyPI"></a>
   <a href="https://crates.io/crates/abir_guard"><img src="https://img.shields.io/crates/v/abir_guard?style=for-the-badge&logo=rust&logoColor=white&label=crates.io" alt="crates.io"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Python-3.10%2B-green?style=for-the-badge&logo=python" alt="Python 3.10+"></a>
@@ -19,19 +19,19 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Abiress/abir-guard/blob/master/abir_guard/ml_kem.py"><img src="https://img.shields.io/badge/ML--KEM--1024-NIST%20FIPS%20203-orange?style=flat-square" alt="ML-KEM-1024"></a>
-  <a href="https://github.com/Abiress/abir-guard/blob/master/src/ml_dsa.rs"><img src="https://img.shields.io/badge/ML--DSA--65-NIST%20FIPS%20204-green?style=flat-square" alt="ML-DSA-65"></a>
-  <a href="https://github.com/Abiress/abir-guard/blob/master/abir_guard/fips_mode.py"><img src="https://img.shields.io/badge/FIPS%20140--3-Strict%20Mode-success?style=flat-square" alt="FIPS 140-3"></a>
+  <a href="https://github.com/Abiress/abir-guard/blob/master/abir_guard/ml_kem.py"><img src="https://img.shields.io/badge/ML--KEM-FIPS%20203%20(512%2F768%2F1024)-orange?style=flat-square" alt="ML-KEM FIPS 203"></a>
+  <a href="https://github.com/Abiress/abir-guard/blob/master/abir_guard/pqc_signatures.py"><img src="https://img.shields.io/badge/ML--DSA%20%26%20SLH--DSA-FIPS%20204%2F205-green?style=flat-square" alt="ML-DSA and SLH-DSA"></a>
+  <a href="https://github.com/Abiress/abir-guard/blob/master/abir_guard/profiles.py"><img src="https://img.shields.io/badge/Profiles-Hybrid%20%2B%20CNSA%202.0%20Interop-success?style=flat-square" alt="Cryptographic Profiles"></a>
   <a href="https://github.com/Abiress/abir-guard/blob/master/abir_guard/space_satcom.py"><img src="https://img.shields.io/badge/Space%20%26%20NatSatCom-SDLS%20%2B%20GF(256)-blue?style=flat-square" alt="Space and NatSatCom"></a>
   <a href="https://github.com/Abiress/abir-guard/blob/master/abir_guard/energy_grid.py"><img src="https://img.shields.io/badge/Energy%20Grid-IEC%2062351%20%2B%20DER-teal?style=flat-square" alt="Energy and Smart Grid"></a>
   <a href="https://github.com/Abiress/abir-guard/blob/master/LICENSE"><img src="https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square" alt="MIT License"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Rust-194%20lib%20%2B%202%20CLI%20passing-orange?style=flat-square&logo=rust" alt="Rust tests"></a>
-  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Python-198%20tests%20passing-yellow?style=flat-square&logo=python" alt="Python tests"></a>
-  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Go-13%20SDK%20tests%20passing-cyan?style=flat-square&logo=go" alt="Go SDK"></a>
-  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Throughput-68%2C961%20ops%2Fs-brightgreen?style=flat-square" alt="68961 ops/s"></a>
+  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Rust-199%20lib%20%2B%202%20CLI%20passing-orange?style=flat-square&logo=rust" alt="Rust tests"></a>
+  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Python-204%20tests%20verified-yellow?style=flat-square&logo=python" alt="Python tests"></a>
+  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Go-15%20tests%20%2B%20Fuzz%20passing-cyan?style=flat-square&logo=go" alt="Go SDK"></a>
+  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Benchmarks-Reproducible%20v3.6.0-brightgreen?style=flat-square" alt="Benchmarks"></a>
 </p>
 
 ---
@@ -71,7 +71,7 @@
 
 | Capability | Implementation |
 |---|---|
-| **Post-Quantum Core** | ML-KEM-1024 (`pqcrypto` 0.4.0 in Python, `ml-kem` in Rust, provider injection in JS); ML-DSA-65 (NIST FIPS 204); Winternitz-SHA256 Merkle OTS firmware signatures; per-message ephemeral X25519 / Hybrid ML-KEM-1024 envelopes; AES-256-GCM and ChaCha20-Poly1305 AEAD agility. |
+| **Post-Quantum Core** | ML-KEM-512 / 768 / 1024 (FIPS 203 via `pqcrypto` 0.4.0 / `ml-kem`), ML-DSA-44 / 65 / 87 (FIPS 204 via `fips204`), SLH-DSA (FIPS 205 via `fips205` / `pqcrypto`), Winternitz-SHA256 Merkle-OTS; transcript-bound Hybrid X25519 + ML-KEM (`HKDF-SHA384`); AES-256-GCM, AES-256-GCM-SIV, ChaCha20-Poly1305 AEAD; dedicated `SHA-2`, `SHA-3`, `SHAKE` & optional non-NIST `BLAKE3` hashing; explicit `profiles` (`STANDARD`..`CNSA-2.0-INTEROP`). |
 | **Multi-Language Stack** | Python 3.10+, Rust 1.85+, Go 1.21+ (classical AES-256-GCM + X25519), JavaScript (Node.js 18+ / Browser WebCrypto), Docker, WASM edge targets. |
 | **Space & NatSatCom** | CCSDS 355.0-B SDLS-PQC framing with 64-bit sliding anti-replay window, LEO/MEO/GEO spot-beam handover key ratchet, Cauchy `GF(256)` (`0x11d`) burst-fading erasure coding, Merkle-OTS firmware signing. |
 | **Energy & Smart Grid** | IEC 62351 / DNP3-SA ChaCha20-Poly1305 substation guard with latency freshness gates, zero-sum `Z_{2^64}` smart-meter / DER privacy aggregation, `t`-of-`n` black-start microgrid quorum dispatch. |
@@ -519,22 +519,22 @@ docker run -d --name abir-guard -p 9090:9090 \
 
 | Indicator | Current Verified State |
 |---|---|
-| **Latest Version** | `v3.5.0` (source synchronized across Python, Rust, Go, JavaScript) |
-| **Latest Verified CI Commit** | `2dcc28a` (`master`, GitHub Actions run `48445243690` — 9/9 jobs passed) |
+| **Latest Version** | `v3.6.0` (synchronized across Python, Rust, Go, JavaScript, `Cargo.toml`, `pyproject.toml`, `CITATION.cff`) |
+| **Latest Verified CI** | GitHub Actions workflow runs Python (`3.10`, `3.12`), Rust (`fmt`, `clippy`, `199` lib tests), Go (`-race` + fuzz), JS, Doc Drift, Docker, `cargo audit`, `pip-audit`, CycloneDX SBOM, and `bandit` |
 | **Supported Languages** | Python `3.10+`, Rust `1.85+`, Go `1.21+` (classical AES-256-GCM + X25519), JavaScript (Node.js `18+` / WebCrypto) |
-| **NIST Standardized PQC Active** | `ML-KEM-1024` (FIPS 203 via `pqcrypto` / `ml-kem`), `ML-DSA-65` (FIPS 204 via `fips204`) |
-| **Local Test Suite** | Rust: `194 lib + 2 CLI` passing · Python: `197 passed, 1 skipped` (`198` total collected with `pqcrypto` active) · Go: `13 passed` (`-race`) · JS: `passing` |
-| **Internal Security Assessment** | Internal code & adversarial test pass conducted on `v3.4.0`–`v3.5.0`; dependency audits (`cargo audit`, `pip-audit`) pass in CI |
+| **Cryptographic Profiles** | `ABIR-GUARD-STANDARD`, `ABIR-GUARD-HYBRID`, `ABIR-GUARD-POST-QUANTUM`, `ABIR-GUARD-HIGH-ASSURANCE`, `ABIR-GUARD-CNSA-2.0-INTEROP` (`profiles.py`, `profiles.rs`) |
+| **NIST Standardized PQC Active** | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `SHA-2`, `SHA-3`, `SHAKE` (`hashing.py`, `hashing.rs`, `pqc_signatures.py`, `pqc_signatures.rs`) |
+| **Local Assessment Suite (`2026-12-10`)** | Rust: `199 passed` (`cargo test --lib --release`) · Python: `203 passed, 1 skipped` (`204` total) · Go: `14 unit + 656,401 fuzz runs` (`-race`) · JS: passing · `cargo audit`: `0` CVEs · `pip-audit`: `0` CVEs · `bandit -ll`: `0` Med/High |
+| **Evidence & Reports** | [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) · [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md) · [SECURITY_REMEDIATION_LOG.md](SECURITY_REMEDIATION_LOG.md) · [SECURITY_TEST_LOGS/](SECURITY_TEST_LOGS/) · [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md) |
 | **Independent External Audit** | **Not yet conducted** — no independent third-party penetration test or formal external cryptographic audit has taken place |
-| **Certification & Endorsement Status** | **Uncertified** — implementing FIPS-standardized algorithms (`FIPS 140-3` strict mode) does not constitute NIST CMVP validation or NSA CNSA 2.0 approval |
+| **Certification & Endorsement Status** | **Uncertified** — implementing FIPS-standardized algorithms (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `AES-GCM`, `SHA-384/512`) does not constitute NIST CMVP validation or NSA CNSA 2.0 approval |
 | **Organization & Stewardship** | [Artificial Quantum Dyson Intelligence Private Limited (AQDI)](https://aqdi.world), India · Created by Abir Maheshwari |
 
 ---
 
 ## Benchmarks
 
-- Async roundtrip benchmark (`abir_guard/performance_benchmark.py`, `Phase4Benchmark`): **68,961 ops/s** across 12,000 in-memory roundtrips (`> 10,000 ops/s` target).
-- Rust release binary footprint: ~766 KB (`target/release/abir-guard`, LTO + strip enabled).
+Detailed reproducible benchmarks across `X25519`, `ML-KEM-768/1024`, `Hybrid`, `ML-DSA-44/65/87`, `SLH-DSA-SHA2-128f`, `AES-256-GCM`, `AES-256-GCM-SIV`, `ChaCha20-Poly1305`, `SHA-384/512`, and `SHA3-384/512` (sizes, latency, throughput, environment, methodology) are published in [BENCHMARKS.md](BENCHMARKS.md) and [BENCHMARK_RESULTS/benchmark_v360.json](BENCHMARK_RESULTS/benchmark_v360.json).
 
 ---
 
@@ -544,7 +544,10 @@ docker run -d --name abir-guard -p 9090:9090 \
 abir-guard/
 ├── abir_guard/                        # Python SDK & domain modules
 │   ├── __init__.py                    # Vault, HybridEncryptor, Ciphertext, McpServer, AuditLogger
-│   ├── ml_kem.py                      # ML-KEM-1024 + X25519 HybridKem & 200 ms watchdog
+│   ├── profiles.py                    # Centralized profiles (STANDARD..CNSA-2.0-INTEROP) & anti-downgrade
+│   ├── hashing.py                     # SHA-2, SHA-3, SHAKE, optional non-NIST BLAKE3, HKDF & PBKDF2
+│   ├── pqc_signatures.py              # Fail-closed ML-DSA-44/65/87 (FIPS 204) & SLH-DSA (FIPS 205)
+│   ├── ml_kem.py                      # ML-KEM-512/768/1024, HybridKem combiner & 200 ms watchdog
 │   ├── crypto_store.py                # Encrypted local persistence (Argon2id + AES-256-GCM)
 │   ├── revocation.py                  # HMAC-SHA256 CRL key revocation
 │   ├── rotation.py                    # Automatic key rotation manager
@@ -584,8 +587,11 @@ abir-guard/
 ├── src/                               # Rust library & CLI binary
 │   ├── lib.rs                         # Crate exports
 │   ├── main.rs                        # CLI entry point
-│   ├── quantum_kernel.rs              # ML-KEM-1024 + AES-256-GCM vault
+│   ├── quantum_kernel.rs              # ML-KEM-512/768/1024 + HKDF-SHA384 hybrid + AES-256-GCM vault
 │   ├── ml_dsa.rs                      # NIST FIPS 204 ML-DSA-65 signatures
+│   ├── pqc_signatures.rs              # FIPS 204 ML-DSA-44/65/87 & FIPS 205 SLH-DSA signers
+│   ├── profiles.rs                    # Cryptographic profile policies & anti-downgrade negotiation
+│   ├── hashing.rs                     # SHA-2/3/SHAKE/BLAKE3, HKDF-SHA256/384/512 & PBKDF2-HMAC
 │   ├── kdf.rs                         # Argon2id derivation
 │   ├── shamir.rs                      # GF(251) Shamir secret sharing
 │   ├── advanced_secret_sharing.rs     # VSS commitments & polynomial proactive refresh
@@ -610,7 +616,10 @@ abir-guard/
 │   └── js/                            # JavaScript SDK (WebCrypto + PQC adapters + MCP client)
 ├── tests/                             # Multi-suite Python verification
 ├── examples/                          # Usage examples
-├── .github/workflows/                 # CI/CD & release automation
+├── .github/workflows/                 # CI/CD, Bandit SAST, CycloneDX SBOM & release automation
+├── docs/research/                     # Technical research articles (12 topics)
+├── SECURITY_TEST_LOGS/                # Sanitized internal security test & audit logs
+├── BENCHMARK_RESULTS/                 # Reproducible JSON benchmark outputs
 ├── Cargo.toml                         # Rust manifest
 ├── pyproject.toml                     # Python PEP 621 manifest
 └── Dockerfile                         # Hardened container build
@@ -618,18 +627,32 @@ abir-guard/
 
 ---
 
+## Technical Research
+
+Original technical documentation grounded in implemented modules and NIST/CNSA 2.0 specifications under `docs/research/`:
+- [01 — Why AI Agents Need Cryptographic Memory Protection](docs/research/01_ai_agent_memory_protection.md) · [02 — PQC for AI Agent Infrastructure](docs/research/02_post_quantum_agent_infrastructure.md) · [03 — ML-KEM-1024](docs/research/03_ml_kem_1024_implementation.md) · [04 — ML-DSA-87](docs/research/04_ml_dsa_87_signatures.md)
+- [05 — Hybrid X25519 + ML-KEM](docs/research/05_hybrid_x25519_ml_kem.md) · [06 — SHA-384/512 & Quantum Computing](docs/research/06_sha384_sha512_quantum.md) · [07 — Securing MCP Servers](docs/research/07_securing_mcp_servers.md) · [08 — PQC in Python & Rust](docs/research/08_pqc_python_and_rust.md)
+- [09 — Key Rotation & Revocation](docs/research/09_key_rotation_and_revocation.md) · [10 — Satellite Communications PQC](docs/research/10_satellite_communications_pqc.md) · [11 — Smart Grid Protection](docs/research/11_smart_grid_protection.md) · [12 — Threat Modelling Autonomous AI Agents](docs/research/12_threat_modelling_ai_agents.md)
+
+---
+
 ## Release Milestones
 
-- **v3.5.0 (Current)**: Per-message ephemeral X25519 / Hybrid ML-KEM-1024 envelopes in `Vault`, zero-constant polynomial VSS refresh in Rust, and full-stack Space/NatSatCom, Energy/Smart Grid, Telecom/5G SUCI, Avionics/V2X TESLA, Continuous Double Ratchet, and AEAD agility suites across Python and Rust.
-- **v3.6.0–v4.0.0 (Planned — AQDI Global PQC Roadmap)**: Centralized Cryptographic Profile engine (`STANDARD`, `HYBRID`, `POST-QUANTUM`, `HIGH ASSURANCE`, `CNSA 2.0 INTEROP`), multi-parameter `ML-KEM-512/768/1024`, `ML-DSA-44/65/87`, `SLH-DSA` (FIPS 205), dedicated SHA-2/SHA-3/SHAKE/BLAKE3 hash subsystem, `AES-256-GCM-SIV` & `PBKDF2` FIPS KDF separation, NIST KAT & cross-language test vectors, Hypothesis/Bandit/Semgrep/Gitleaks/Syft/Trivy CI gates, native TEE/TPM2/HSM drivers, and formal security audit artifacts.
+See [ROADMAP.md](ROADMAP.md) for current `v3.6.0` deliverables and upcoming `v3.7.0`–`v4.0.0` engineering milestones.
 
 ---
 
 ## Contributing & Governance
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) — coding standards and PR checklist
+- [GOVERNANCE.md](GOVERNANCE.md) — open-source stewardship and engineering standards
 - [THREAT_MODEL.md](THREAT_MODEL.md) — trust boundaries and threat mitigations
 - [SECURITY.md](SECURITY.md) — vulnerability disclosure policy
+- [SECURITY_ARCHITECTURE.md](SECURITY_ARCHITECTURE.md) — defense-in-depth architecture
+- [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md) — cross-language maturity classification
+- [CRYPTOGRAPHIC_PROFILES.md](CRYPTOGRAPHIC_PROFILES.md) — normative algorithm suites and non-endorsement notice
+- [INTEROPERABILITY.md](INTEROPERABILITY.md) — shared KAT & cross-SDK vector verification
+- [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) · [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md) · [SECURITY_REMEDIATION_LOG.md](SECURITY_REMEDIATION_LOG.md) — internal assessment evidence
 - [PUBLISHING.md](PUBLISHING.md) — PyPI and crates.io release process
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — contributor expectations
 - [CITATION.cff](CITATION.cff) — software citation metadata

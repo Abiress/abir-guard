@@ -27,10 +27,14 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use hkdf::Hkdf;
 use ml_kem::{
     kem::{Decapsulate, Encapsulate, KeyExport},
-    Kem, MlKem1024, Seed, SharedKey,
+    Kem, MlKem1024, MlKem512, MlKem768, Seed, SharedKey,
 };
-use ml_kem::{DecapsulationKey1024, EncapsulationKey1024};
+use ml_kem::{
+    DecapsulationKey1024, DecapsulationKey512, DecapsulationKey768, EncapsulationKey1024,
+    EncapsulationKey512, EncapsulationKey768,
+};
 use serde::{Deserialize, Serialize};
+use sha2::Sha384;
 use sha3::Sha3_256;
 use std::sync::Mutex;
 use zeroize::Zeroize;
@@ -154,6 +158,149 @@ impl Default for MlKem1024Kem {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// NIST FIPS 203 ML-KEM-512 and ML-KEM-768 parameter sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MlKemParameterSet {
+    MlKem512,
+    MlKem768,
+    MlKem1024,
+}
+
+pub fn ml_kem_keygen_param(param: MlKemParameterSet) -> (Vec<u8>, Vec<u8>) {
+    match param {
+        MlKemParameterSet::MlKem512 => {
+            let (dk, ek) = MlKem512::generate_keypair();
+            let seed: Seed = dk.to_seed().expect("seed");
+            (ek.to_bytes().to_vec(), seed.to_vec())
+        }
+        MlKemParameterSet::MlKem768 => {
+            let (dk, ek) = MlKem768::generate_keypair();
+            let seed: Seed = dk.to_seed().expect("seed");
+            (ek.to_bytes().to_vec(), seed.to_vec())
+        }
+        MlKemParameterSet::MlKem1024 => {
+            let (dk, ek) = MlKem1024::generate_keypair();
+            let seed: Seed = dk.to_seed().expect("seed");
+            (ek.to_bytes().to_vec(), seed.to_vec())
+        }
+    }
+}
+
+pub fn ml_kem_encapsulate_param(
+    param: MlKemParameterSet,
+    pk_bytes: &[u8],
+) -> Result<(Vec<u8>, Vec<u8>), String> {
+    match param {
+        MlKemParameterSet::MlKem512 => {
+            let ek = EncapsulationKey512::new(
+                pk_bytes
+                    .try_into()
+                    .map_err(|_| "Invalid ML-KEM-512 pk len")?,
+            )
+            .map_err(|_| "Invalid ML-KEM-512 pk")?;
+            let (ct, ss) = ek.encapsulate();
+            let ct_ref: &[u8] = ct.as_ref();
+            let ss_ref: &[u8] = ss.as_ref();
+            Ok((ct_ref.to_vec(), ss_ref.to_vec()))
+        }
+        MlKemParameterSet::MlKem768 => {
+            let ek = EncapsulationKey768::new(
+                pk_bytes
+                    .try_into()
+                    .map_err(|_| "Invalid ML-KEM-768 pk len")?,
+            )
+            .map_err(|_| "Invalid ML-KEM-768 pk")?;
+            let (ct, ss) = ek.encapsulate();
+            let ct_ref: &[u8] = ct.as_ref();
+            let ss_ref: &[u8] = ss.as_ref();
+            Ok((ct_ref.to_vec(), ss_ref.to_vec()))
+        }
+        MlKemParameterSet::MlKem1024 => {
+            let ek = EncapsulationKey1024::new(
+                pk_bytes
+                    .try_into()
+                    .map_err(|_| "Invalid ML-KEM-1024 pk len")?,
+            )
+            .map_err(|_| "Invalid ML-KEM-1024 pk")?;
+            let (ct, ss) = ek.encapsulate();
+            let ct_ref: &[u8] = ct.as_ref();
+            let ss_ref: &[u8] = ss.as_ref();
+            Ok((ct_ref.to_vec(), ss_ref.to_vec()))
+        }
+    }
+}
+
+pub fn ml_kem_decapsulate_param(
+    param: MlKemParameterSet,
+    ct_bytes: &[u8],
+    sk_seed: &[u8],
+) -> Result<Vec<u8>, String> {
+    let seed: Seed = sk_seed
+        .try_into()
+        .map_err(|_| "Invalid ML-KEM seed length")?;
+    match param {
+        MlKemParameterSet::MlKem512 => {
+            let dk = DecapsulationKey512::from_seed(seed);
+            let ct: ml_kem::ml_kem_512::Ciphertext = ct_bytes
+                .try_into()
+                .map_err(|_| "Invalid ML-KEM-512 ct len")?;
+            let ss: SharedKey = dk.decapsulate(&ct);
+            let s: &[u8] = ss.as_ref();
+            Ok(s.to_vec())
+        }
+        MlKemParameterSet::MlKem768 => {
+            let dk = DecapsulationKey768::from_seed(seed);
+            let ct: ml_kem::ml_kem_768::Ciphertext = ct_bytes
+                .try_into()
+                .map_err(|_| "Invalid ML-KEM-768 ct len")?;
+            let ss: SharedKey = dk.decapsulate(&ct);
+            let s: &[u8] = ss.as_ref();
+            Ok(s.to_vec())
+        }
+        MlKemParameterSet::MlKem1024 => {
+            let dk = DecapsulationKey1024::from_seed(seed);
+            let ct: ml_kem::ml_kem_1024::Ciphertext = ct_bytes
+                .try_into()
+                .map_err(|_| "Invalid ML-KEM-1024 ct len")?;
+            let ss: SharedKey = dk.decapsulate(&ct);
+            let s: &[u8] = ss.as_ref();
+            Ok(s.to_vec())
+        }
+    }
+}
+
+/// Domain-separated, transcript-bound HKDF-SHA384 hybrid KEM key combiner.
+pub fn hybrid_transcript_combine(
+    ml_ss: &[u8],
+    x_ss: &[u8],
+    ml_pk: &[u8],
+    x_pk: &[u8],
+    ml_ct: &[u8],
+    x_ct: &[u8],
+    context: &[u8],
+) -> Result<[u8; 32], String> {
+    if ml_ss.len() < 16 || x_ss.len() < 16 {
+        return Err("Mandatory hybrid KEM secret missing or too short".to_string());
+    }
+    let mut ikm = Vec::with_capacity(ml_ss.len() + x_ss.len());
+    ikm.extend_from_slice(ml_ss);
+    ikm.extend_from_slice(x_ss);
+
+    let mut transcript = Vec::new();
+    transcript.extend_from_slice(b"Abir-Guard-Hybrid-Transcript-v1|");
+    for part in [context, ml_pk, x_pk, ml_ct, x_ct] {
+        transcript.extend_from_slice(&(part.len() as u32).to_be_bytes());
+        transcript.extend_from_slice(part);
+    }
+
+    let hk = Hkdf::<Sha384>::new(Some(b"Abir-Guard-Hybrid-KEM-v1"), &ikm);
+    let mut out = [0u8; 32];
+    hk.expand(&transcript, &mut out)
+        .map_err(|_| "HKDF-SHA384 hybrid combine failed".to_string())?;
+    ikm.zeroize();
+    Ok(out)
 }
 
 pub struct HybridEncryptor {
@@ -458,5 +605,41 @@ mod tests {
             key_id: String::new(),
         };
         assert!(encryptor.decrypt(&bad_ct, &secret).is_err());
+    }
+
+    #[test]
+    fn test_all_ml_kem_params_and_hybrid_transcript() {
+        for param in [
+            MlKemParameterSet::MlKem512,
+            MlKemParameterSet::MlKem768,
+            MlKemParameterSet::MlKem1024,
+        ] {
+            let (pk, sk) = ml_kem_keygen_param(param);
+            let (ct, ss1) = ml_kem_encapsulate_param(param, &pk).unwrap();
+            let ss2 = ml_kem_decapsulate_param(param, &ct, &sk).unwrap();
+            assert_eq!(ss1, ss2);
+        }
+
+        let combined = hybrid_transcript_combine(
+            &[0x11u8; 32],
+            &[0x22u8; 32],
+            b"mlpk",
+            b"xpk",
+            b"mlct",
+            b"xct",
+            b"ctx",
+        )
+        .unwrap();
+        let altered = hybrid_transcript_combine(
+            &[0x11u8; 32],
+            &[0x22u8; 32],
+            b"mlpk",
+            b"xpk-tampered",
+            b"mlct",
+            b"xct",
+            b"ctx",
+        )
+        .unwrap();
+        assert_ne!(combined, altered);
     }
 }

@@ -43,12 +43,15 @@ pub mod critical_domains;
 pub mod differential_privacy;
 pub mod energy_grid;
 pub mod entropy_inject;
+pub mod hashing;
 pub mod interop;
 pub mod kdf;
 pub mod mcp_gateway;
 pub mod ml_dsa;
 pub mod performance;
 pub mod persistent_vault;
+pub mod pqc_signatures;
+pub mod profiles;
 pub mod qkd;
 pub mod quantum_kernel;
 pub mod revocation;
@@ -80,6 +83,10 @@ pub use energy_grid::{
     Iec62351SubstationGuard, MicrogridQuorumGuard, SubstationFrame,
 };
 pub use entropy_inject::EntropyCollector;
+pub use hashing::{
+    digest, domain_separated_digest, hkdf_derive, hmac_auth, pbkdf2_derive, HashAlgorithm,
+    HashMetadata, HashingError,
+};
 pub use interop::{
     DidDocument, DidError, JwkError, PqcAlgorithm, PqcJwk, VerificationMethod,
     VerificationRelationship,
@@ -94,11 +101,16 @@ pub use performance::{
     batch_sign, batch_verify, BatchOpsError, BatchSignResult, BatchVerifyResult, CacheError,
     CacheStats, DerivedKeyCache, SignRequest, VerifyRequest,
 };
+pub use pqc_signatures::{PqcSignatureAlg, PqcSignatureError, PqcSignatureKeypair};
+pub use profiles::{validate_negotiation, CryptoProfile, ProfileError, ProfileId};
 pub use qkd::{
     Bb84Simulator, EntropySource, QkdError, QkdParameters, QkdSessionReport, QuantumChannel,
     XorShift64,
 };
-pub use quantum_kernel::{Ciphertext, HybridEncryptor, KeyPair, Vault};
+pub use quantum_kernel::{
+    hybrid_transcript_combine, ml_kem_decapsulate_param, ml_kem_encapsulate_param,
+    ml_kem_keygen_param, Ciphertext, HybridEncryptor, KeyPair, MlKemParameterSet, Vault,
+};
 pub use revocation::{RevocationList, RevocationReason};
 pub use rotation::{KeyMetadata, KeyRotationManager};
 pub use shamir::{reconstruct as shamir_reconstruct, split as shamir_split, Share};

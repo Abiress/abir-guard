@@ -35,7 +35,7 @@ from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-VERSION = "3.5.0"
+VERSION = "3.6.0"
 DOMAIN = b"Abir-Guard-Hybrid-2026"
 
 # Input validation constants
@@ -230,6 +230,24 @@ __all__ = [
     "TeslaPacket",
     "CipherAgilityEngine",
     "AgileCiphertext",
+    "CryptoProfile",
+    "ProfileDowngradeError",
+    "PROFILES",
+    "get_profile",
+    "validate_negotiation",
+    "PqcSigner",
+    "PqcSignatureError",
+    "SignatureSpec",
+    "MLKEM512",
+    "MLKEM768",
+    "MLKEM1024",
+    "HASH_SPECS",
+    "HashSpec",
+    "digest",
+    "domain_separated_digest",
+    "hmac_auth",
+    "hkdf_derive",
+    "pbkdf2_derive",
 ]
 
 
@@ -395,8 +413,29 @@ class Vault:
     """Zero-Copy Memory Vault with audit logging, revocation, attestation, and key rotation."""
 
     def __init__(
-        self, fips_mode: bool = False, use_pq: bool = False, require_pq: bool = False
+        self,
+        fips_mode: bool = False,
+        use_pq: bool = False,
+        require_pq: bool = False,
+        profile: Optional[str] = None,
     ) -> None:
+        self.profile = None
+        if profile is not None:
+            from .profiles import ProfileDowngradeError, get_profile
+
+            prof = get_profile(profile)
+            self.profile = prof
+            if prof.require_pq:
+                if profile.upper() != "ABIR-GUARD-STANDARD" and (
+                    use_pq is False and require_pq is False
+                ):
+                    use_pq = True
+                    require_pq = True
+                if not require_pq:
+                    raise ProfileDowngradeError(
+                        f"Profile {prof.profile_id} forbids classical fallback (require_pq=False)"
+                    )
+
         self.encryptor = HybridEncryptor(use_pq=use_pq, require_pq=require_pq)
         self.keypairs: Dict[str, KeyPair] = {}
         self.secret_keys: Dict[str, bytes] = {}
@@ -1150,5 +1189,67 @@ def __getattr__(name: str) -> Any:
             "TeslaPacket": TeslaPacket,
             "CipherAgilityEngine": CipherAgilityEngine,
             "AgileCiphertext": AgileCiphertext,
+        }[name]
+    elif name in {
+        "CryptoProfile",
+        "ProfileDowngradeError",
+        "PROFILES",
+        "get_profile",
+        "validate_negotiation",
+    }:
+        from .profiles import (
+            PROFILES,
+            CryptoProfile,
+            ProfileDowngradeError,
+            get_profile,
+            validate_negotiation,
+        )
+
+        return {
+            "CryptoProfile": CryptoProfile,
+            "ProfileDowngradeError": ProfileDowngradeError,
+            "PROFILES": PROFILES,
+            "get_profile": get_profile,
+            "validate_negotiation": validate_negotiation,
+        }[name]
+    elif name in {"PqcSigner", "PqcSignatureError", "SignatureSpec"}:
+        from .pqc_signatures import PqcSignatureError, PqcSigner, SignatureSpec
+
+        return {
+            "PqcSigner": PqcSigner,
+            "PqcSignatureError": PqcSignatureError,
+            "SignatureSpec": SignatureSpec,
+        }[name]
+    elif name in {"MLKEM512", "MLKEM768", "MLKEM1024"}:
+        from .ml_kem import MLKEM512, MLKEM768, MLKEM1024
+
+        return {"MLKEM512": MLKEM512, "MLKEM768": MLKEM768, "MLKEM1024": MLKEM1024}[name]
+    elif name in {
+        "HASH_SPECS",
+        "HashSpec",
+        "digest",
+        "domain_separated_digest",
+        "hmac_auth",
+        "hkdf_derive",
+        "pbkdf2_derive",
+    }:
+        from .hashing import (
+            HASH_SPECS,
+            HashSpec,
+            digest,
+            domain_separated_digest,
+            hkdf_derive,
+            hmac_auth,
+            pbkdf2_derive,
+        )
+
+        return {
+            "HASH_SPECS": HASH_SPECS,
+            "HashSpec": HashSpec,
+            "digest": digest,
+            "domain_separated_digest": domain_separated_digest,
+            "hmac_auth": hmac_auth,
+            "hkdf_derive": hkdf_derive,
+            "pbkdf2_derive": pbkdf2_derive,
         }[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

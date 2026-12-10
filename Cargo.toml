@@ -1,6 +1,6 @@
 [package]
 name = "abir_guard"
-version = "3.5.0"
+version = "3.6.0"
 edition = "2021"
 rust-version = "1.85"
 description = "Abir-Guard: Quantum-Resilient Agentic Vault for AI Agent Memory with NIST-standard Post-Quantum Cryptography"
@@ -31,6 +31,8 @@ include = [
 
 [dependencies]
 aes-gcm = "0.10"
+aes-gcm-siv = "0.11"
+blake3 = "1.8"
 hkdf = "0.12"
 sha3 = "0.10"
 sha2 = "0.10"
@@ -47,6 +49,7 @@ dirs = "5"
 argon2 = { version = "0.5", features = ["alloc"] }
 lazy_static = "1"
 fips204 = "0.4"
+fips205 = "0.5"
 ml-kem = { version = "0.3", features = ["getrandom", "zeroize"] }
 ring = "0.17"
 hex = "0.4"

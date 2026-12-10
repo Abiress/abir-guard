@@ -11,7 +11,11 @@ jobs:
   # ─── Python Tests ───
   test-python:
     runs-on: ubuntu-latest
-    name: "Python Tests (3.10)"
+    name: "Python Tests (${{ matrix.python-version }})"
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.12']
 
     steps:
     - uses: actions/checkout@v4
@@ -19,11 +23,12 @@ jobs:
     - name: Set up Python
       uses: actions/setup-python@v5
       with:
-        python-version: '3.10'
+        python-version: ${{ matrix.python-version }}
         cache: 'pip'
 
     - name: Install dependencies
       run: |
+        pip install --upgrade pip
         pip install -e ".[dev]"
         pip install pytest pytest-cov
 
@@ -34,7 +39,7 @@ jobs:
     - name: Assert test count
       run: |
         COUNT=$(pytest tests/ -q 2>&1 | grep -oP '\b\d+(?= passed)' | tail -1)
-        EXPECTED=198
+        EXPECTED=204
         echo "Python: $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
           echo "FAIL: Python test count mismatch"
@@ -42,6 +47,7 @@ jobs:
         fi
 
     - name: Upload coverage
+      if: matrix.python-version == '3.10'
       uses: codecov/codecov-action@v4
       with:
         files: ./coverage.xml
@@ -75,7 +81,7 @@ jobs:
     - name: Assert test count
       run: |
         COUNT=$(cargo test --lib --release 2>&1 | grep -oP 'test result: ok\. \K\d+')
-        EXPECTED=194
+        EXPECTED=199
         echo "Rust: $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
           echo "FAIL: Rust test count mismatch"
@@ -98,14 +104,16 @@ jobs:
       with:
         go-version: '1.21'
 
-    - name: Run tests
-      run: go test -v -race ./...
+    - name: Run tests and fuzz smoke
+      run: |
+        go test -v -race ./...
+        go test -fuzz=FuzzDecryptDoesNotPanic -fuzztime=2s ./...
       working-directory: sdk/go
 
     - name: Assert test count
       run: |
         COUNT=$(go test -v ./... 2>&1 | grep -c "^--- PASS")
-        EXPECTED=13
+        EXPECTED=15
         echo "Go: $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
           echo "FAIL: Go test count mismatch"
@@ -237,13 +245,21 @@ jobs:
 
     - name: Install dependencies
       run: |
-        pip install --upgrade pip setuptools filelock
+        pip install --upgrade pip setuptools filelock urllib3 certifi idna cryptography
         pip install -e .
 
-    - name: Run pip-audit
+    - name: Run pip-audit & Bandit SAST
       run: |
-        pip install --upgrade pip-audit filelock setuptools
+        pip install --upgrade pip-audit bandit filelock setuptools urllib3 certifi idna
         pip-audit --skip-editable
+        pip-audit --skip-editable --format cyclonedx-json --output sbom-python.json
+        bandit -r abir_guard/ -ll
+
+    - name: Upload SBOM artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: python-cyclonedx-sbom
+        path: sbom-python.json
 
   # ─── Docker Build ───
   build-docker:

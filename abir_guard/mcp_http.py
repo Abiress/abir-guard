@@ -323,13 +323,13 @@ class McpHttpServer:
         ssl_key: Optional[str] = None,
         allow_insecure_public: bool = False,
     ) -> None:
-        if (public or host == "0.0.0.0") and not api_key and not allow_insecure_public:
+        if (public or host == "0.0.0.0") and not api_key and not allow_insecure_public:  # nosec B104
             raise ValueError(
                 "Refusing to bind publicly (0.0.0.0) without an api_key. "
                 "Provide api_key or pass allow_insecure_public=True."
             )
         self.port = port
-        self.host = "0.0.0.0" if public else host
+        self.host = "0.0.0.0" if public else host  # nosec B104
         self.api_key = api_key
         self.rate_limit = rate_limit
         self.max_body = max_body

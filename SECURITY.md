@@ -8,9 +8,9 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 3.5.x | Yes |
-| 3.4.x | Security patches only |
-| < 3.4 | No |
+| 3.6.x | Yes |
+| 3.5.x | Security patches only |
+| < 3.5 | No |
 
 Note: Implementing FIPS-standardized algorithms (ML-KEM, ML-DSA, AES-GCM, SHA-2/3) does not constitute external NIST CMVP FIPS 140-3 laboratory validation, NSA CNSA 2.0 approval, or an independent third-party penetration test.
 

@@ -10,6 +10,7 @@ use aes_gcm::{
     aead::{Aead, KeyInit, Payload},
     Aes256Gcm, Nonce as AesNonce,
 };
+use aes_gcm_siv::{aead::Payload as SivPayload, Aes256GcmSiv, Nonce as SivNonce};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
@@ -433,6 +434,7 @@ impl TeslaBroadcastAuth {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AeadAlgorithm {
     Aes256Gcm,
+    Aes256GcmSiv,
     ChaCha20Poly1305,
 }
 
@@ -470,6 +472,19 @@ impl CipherAgilityEngine {
                     .encrypt(
                         AesNonce::from_slice(&nonce),
                         Payload {
+                            msg: plaintext,
+                            aad,
+                        },
+                    )
+                    .map_err(|e| CriticalDomainError::CryptoError(e.to_string()))?
+            }
+            AeadAlgorithm::Aes256GcmSiv => {
+                let cipher = Aes256GcmSiv::new_from_slice(key)
+                    .map_err(|e| CriticalDomainError::CryptoError(e.to_string()))?;
+                cipher
+                    .encrypt(
+                        SivNonce::from_slice(&nonce),
+                        SivPayload {
                             msg: plaintext,
                             aad,
                         },
@@ -526,6 +541,13 @@ impl CipherAgilityEngine {
                     .map_err(|e| CriticalDomainError::CryptoError(e.to_string()))?;
                 cipher
                     .decrypt(AesNonce::from_slice(&nonce), Payload { msg: &ct, aad })
+                    .map_err(|e| CriticalDomainError::CryptoError(e.to_string()))
+            }
+            AeadAlgorithm::Aes256GcmSiv => {
+                let cipher = Aes256GcmSiv::new_from_slice(key)
+                    .map_err(|e| CriticalDomainError::CryptoError(e.to_string()))?;
+                cipher
+                    .decrypt(SivNonce::from_slice(&nonce), SivPayload { msg: &ct, aad })
                     .map_err(|e| CriticalDomainError::CryptoError(e.to_string()))
             }
             AeadAlgorithm::ChaCha20Poly1305 => {
@@ -603,7 +625,11 @@ mod tests {
     #[test]
     fn test_cipher_agility_both_algorithms() {
         let key = [0x77u8; 32];
-        for alg in [AeadAlgorithm::Aes256Gcm, AeadAlgorithm::ChaCha20Poly1305] {
+        for alg in [
+            AeadAlgorithm::Aes256Gcm,
+            AeadAlgorithm::Aes256GcmSiv,
+            AeadAlgorithm::ChaCha20Poly1305,
+        ] {
             let engine = CipherAgilityEngine::new(alg);
             let env = engine.seal(&key, b"rtu-telemetry", b"aad-v35").unwrap();
             assert_eq!(

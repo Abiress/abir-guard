@@ -346,6 +346,109 @@ class HybridKem:
 
         return hashlib.sha256(ml_ss + x_ss).digest()
 
+    @staticmethod
+    def derive_transcript_key(
+        ml_ss: bytes,
+        x_ss: bytes,
+        ml_pk: bytes,
+        x_pk: bytes,
+        ml_ct: bytes,
+        x_ct: bytes,
+        context: bytes = b"",
+    ) -> bytes:
+        """Domain-separated, transcript-bound HKDF-SHA384 hybrid key combiner."""
+        if len(ml_ss) < 16 or len(x_ss) < 16:
+            raise SecurityException("Mandatory hybrid KEM secret missing or too short")
+        transcript = (
+            b"Abir-Guard-Hybrid-Transcript-v1|"
+            + len(context).to_bytes(4, "big")
+            + context
+            + len(ml_pk).to_bytes(4, "big")
+            + ml_pk
+            + len(x_pk).to_bytes(4, "big")
+            + x_pk
+            + len(ml_ct).to_bytes(4, "big")
+            + ml_ct
+            + len(x_ct).to_bytes(4, "big")
+            + x_ct
+        )
+        return cast(
+            bytes,
+            HKDF(
+                algorithm=hashes.SHA384(),
+                length=32,
+                salt=b"Abir-Guard-Hybrid-KEM-v1",
+                info=transcript,
+                backend=default_backend(),
+            ).derive(ml_ss + x_ss),
+        )
+
+
+class MlKemParameterized(MLKEM1024):
+    """Parameterized NIST FIPS 203 ML-KEM supporting ML-KEM-512, ML-KEM-768, and ML-KEM-1024."""
+
+    _MOD_MAP = {
+        512: ("pqcrypto.kem.ml_kem_512", "ML-KEM-512"),
+        768: ("pqcrypto.kem.ml_kem_768", "ML-KEM-768"),
+        1024: ("pqcrypto.kem.ml_kem_1024", "ML-KEM-1024"),
+    }
+
+    def __init__(
+        self, level: int = 1024, require_pq: bool = True, warn_on_fallback: bool = True
+    ) -> None:
+        if level not in self._MOD_MAP:
+            raise ValueError(f"Unsupported ML-KEM security parameter: {level} (use 512, 768, 1024)")
+        self.level = level
+        super().__init__(require_pq=require_pq, warn_on_fallback=warn_on_fallback)
+
+    def _init_backend(self) -> bool:
+        import importlib
+
+        pq_mod_name, oqs_name = self._MOD_MAP[self.level]
+        try:
+            mod = importlib.import_module(pq_mod_name)
+            self._kem = {
+                "keygen": mod.generate_keypair,
+                "encrypt": mod.encrypt,
+                "decrypt": mod.decrypt,
+            }
+            self._backend = "pqcrypto"
+            return True
+        except ImportError:
+            pass
+
+        try:
+            from liboqs import Kem
+
+            self._kem = Kem(oqs_name)
+            self._backend = "liboqs"
+            return True
+        except ImportError:
+            self._kem = None
+            self._backend = "x25519"
+            if self._warn_on_fallback:
+                warnings.warn(
+                    f"{oqs_name}: neither pqcrypto nor liboqs available — "
+                    "falling back to classical X25519 (NOT quantum-safe).",
+                    UserWarning,
+                    stacklevel=3,
+                )
+            return False
+
+
+class MLKEM512(MlKemParameterized):
+    """NIST FIPS 203 ML-KEM-512 (Category 1)."""
+
+    def __init__(self, require_pq: bool = True, warn_on_fallback: bool = True) -> None:
+        super().__init__(level=512, require_pq=require_pq, warn_on_fallback=warn_on_fallback)
+
+
+class MLKEM768(MlKemParameterized):
+    """NIST FIPS 203 ML-KEM-768 (Category 3)."""
+
+    def __init__(self, require_pq: bool = True, warn_on_fallback: bool = True) -> None:
+        super().__init__(level=768, require_pq=require_pq, warn_on_fallback=warn_on_fallback)
+
 
 def _is_truthy(value: str) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}

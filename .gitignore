@@ -35,6 +35,8 @@ Thumbs.db
 
 # Logs
 *.log
+!SECURITY_TEST_LOGS/
+!SECURITY_TEST_LOGS/*.log
 
 # Test artifacts
 .coverage

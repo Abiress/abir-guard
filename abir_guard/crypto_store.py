@@ -191,7 +191,8 @@ class EncryptedVault:
 
         # Derive key and encrypt; ensure self._salt is populated and persisted
         master_key = self._get_key()
-        assert self._salt is not None
+        if self._salt is None:
+            raise ValueError("Vault salt is not initialized")
         data = json.dumps(self._keys, indent=2).encode("utf-8")
         encrypted = encrypt_blob(data, master_key)
 

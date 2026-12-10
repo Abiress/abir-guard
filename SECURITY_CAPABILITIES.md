@@ -1,0 +1,36 @@
+# Security Capabilities Classification Matrix
+
+**Organization:** Artificial Quantum Dyson Intelligence Private Limited ([AQDI](https://aqdi.world))  
+**Repository:** https://github.com/Abiress/abir-guard · **Version:** `v3.6.0`
+
+Classification levels follow strict engineering transparency:
+- `IMPLEMENTED AND TESTED` — Real cryptographic or protocol logic backed by automated tests in CI/local verification.
+- `IMPLEMENTED WITH LIMITATIONS` — Real implementation with explicit operational caveats (documented below).
+- `PROVIDER-DEPENDENT` — Depends on external native package or cloud/HSM service (`pqcrypto`, AWS/GCP KMS, Vault, TPM2 TSS, WebCrypto provider).
+- `SIMULATED` — Software abstraction/simulation model; **never** guarantees real hardware/quantum/on-chain security by itself.
+- `EXPERIMENTAL` — Early interface or parameter research without full production hardening.
+- `NOT IMPLEMENTED` — Not currently shipped.
+
+| Capability | Python | Rust | Go | JavaScript | Classification | Limitations / Notes |
+|---|---|---|---|---|---|---|
+| AES-256-GCM AEAD + 96-bit nonce | `cryptography` | `aes-gcm` | `crypto/aes` | Node `crypto` / WebCrypto | **IMPLEMENTED AND TESTED** | Core envelope AEAD |
+| AES-256-GCM-SIV / ChaCha20-Poly1305 | `cryptography` | `aes-gcm-siv` / `ring` | — | — | **IMPLEMENTED AND TESTED** | Python & Rust only |
+| X25519 ECDH Key Agreement | `cryptography` | via `ring` / domain | `crypto/ecdh` | `crypto.generateKeyPairSync` | **IMPLEMENTED AND TESTED** | Classical security only |
+| ML-KEM-512 / 768 / 1024 (FIPS 203) | `pqcrypto` (opt. extra) | `ml-kem` 0.3 | — | Provider-injected / fallback | **IMPLEMENTED AND TESTED** (Rust) / **PROVIDER-DEPENDENT** (Python/JS) | Fails closed when `require_pq=True` without provider |
+| Hybrid ML-KEM-1024 + X25519 (HKDF-SHA384) | `ml_kem.py` | `quantum_kernel.rs` | — | — | **IMPLEMENTED AND TESTED** | Python requires `pqcrypto` for real PQ leg |
+| ML-DSA-44 / 65 / 87 (FIPS 204) | `pqcrypto` (opt. extra) | `fips204` | — | Provider-injected / Ed25519 fallback | **IMPLEMENTED AND TESTED** (Rust) / **PROVIDER-DEPENDENT** (Python/JS) | Fail-closed `PqcSigner` in Python |
+| SLH-DSA (FIPS 205) | `pqcrypto` (`sphincs_*`) | `fips205` | — | — | **IMPLEMENTED AND TESTED** | Large signatures (~17 KB fast variants) |
+| Hash Subsystem (`SHA-2`, `SHA-3`, `SHAKE`) | `hashing.py` | `hashing.rs` | stdlib `crypto/sha*` | Node `crypto` | **IMPLEMENTED AND TESTED** | `BLAKE3` optional and marked non-NIST / non-CNSA |
+| FN-DSA (FIPS 206) | — | — | — | — | **NOT IMPLEMENTED** | Deferred until NIST finalizes FIPS 206 |
+| Cryptographic Profile System (`STANDARD`..`CNSA 2.0 INTEROP`) | `profiles.py` | `profiles.rs` | — | — | **IMPLEMENTED AND TESTED** | Alignment only; uncertified (`cmvp_validated=False`, `nsa_approved=False`) |
+| Key Rotation, Version Retention & HMAC CRL | `__init__.py`, `rotation.py`, `revocation.py` | `rotation.rs`, `revocation.rs` | `abirguard.go` | Partial (vault) | **IMPLEMENTED AND TESTED** | Concurrent Python rotation verified |
+| Shamir `(t, n)` `GF(251)` + VSS + Polynomial Refresh | `multi_agent_key_sharing.py` | `shamir.rs`, `advanced_secret_sharing.rs` | — | — | **IMPLEMENTED AND TESTED** | Python & Rust |
+| Space & NatSatCom (`SDLS`, Beam Handover, `GF(256)` FEC, Merkle-OTS) | `space_satcom.py` | `space_satcom.rs` | — | — | **IMPLEMENTED WITH LIMITATIONS** | Merkle-OTS state is in-memory; persistence required before orbital flight |
+| Energy (`IEC 62351`, DER Blinding, Microgrid Quorum) | `energy_grid.py` | `energy_grid.rs` | — | — | **IMPLEMENTED AND TESTED** | Application/protocol layer; requires real RTU transport framing |
+| Telecom `SUCI-PQC`, `TESLA`, `PqDoubleRatchet` | `critical_domains.py` | `critical_domains.rs` | — | — | **IMPLEMENTED AND TESTED** | TESLA assumes bounded clock synchronization |
+| MCP JSON-RPC & HTTP Gateway | `__init__.py`, `mcp_http.py` | `mcp_gateway.rs` | — | `AbirGuardMCP` | **IMPLEMENTED AND TESTED** | Token auth required for non-local binds |
+| TPM 2.0 / YubiKey / Cloud KMS / Vault | `tpm2_seal.py`, `yubikey_integration.py`, `cloud_kms.py`, `hashicorp_vault.py` | — | — | — | **PROVIDER-DEPENDENT** / **IMPLEMENTED WITH LIMITATIONS** | Local software fallback used when hardware/CLI unavailable |
+| SGX / TrustZone / Apple SE TEEs | `hardware_enclave.py`, `native_enclave.py`, `secure_enclave_llm.py` | `confidential_computing/` | — | — | **SIMULATED** | Software quote/attestation abstractions; requires real SDK/FFI drivers |
+| BB84 Quantum Key Distribution | `qkd_network.py` | `qkd/` | — | — | **SIMULATED** | Software channel simulation; no optical hardware |
+| Blockchain Anchoring & ZK Compliance Proofs | `zk_compliance.py` | `blockchain/` | — | — | **SIMULATED** | Hash-commitment / in-memory ledger mock; not Groth16/Halo2 or live EVM |
+| WASM Edge Targets | `wasm_edge.py` | — | — | — | **EXPERIMENTAL** | Deployment target spec manifests; not full `wasm-pack` browser PQC bundle |

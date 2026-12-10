@@ -1,0 +1,32 @@
+{
+  "metadata": {
+    "description": "Canonical NIST KAT and Cross-Language Interoperability Vectors for Abir Guard",
+    "organization": "Artificial Quantum Dyson Intelligence Private Limited (AQDI)",
+    "url": "https://aqdi.world",
+    "version": "3.6.0"
+  },
+  "hashes_nist_abc": {
+    "input_ascii": "abc",
+    "sha256_hex": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    "sha384_hex": "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7",
+    "sha512_hex": "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
+    "sha3_256_hex": "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"
+  },
+  "pbkdf2_hmac_sha256": {
+    "password_ascii": "aqdi-passphrase",
+    "salt_ascii": "0123456789abcdef",
+    "iterations": 100000,
+    "derived_hex": "3c0bf9bdeaa4220fa9a0ba7c84cfa6ec9f89435cb2d96060a8979edeb1b0509e"
+  },
+  "cross_sdk_envelope": {
+    "shared_secret_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "hkdf_salt_ascii": "Abir-Guard-Hybrid-2026",
+    "hkdf_info_ascii": "aes-key",
+    "aes_key_hex": "e9d67a685abaeb93d5d0075bd5eca870fa4228ddbd68c71796ae17b3001aabba",
+    "plaintext_ascii": "ABIR-GUARD-INTEROP-VECTOR-2026",
+    "nonce_b64": "obLD1OX2BxgpOktc",
+    "ciphertext_b64": "eoHHmO2ln9bEPOkoaoMj3naJ4P5s0u0DOjYMQ5DH",
+    "auth_tag_b64": "8kvMn61XiYrH9lpj7qHASw==",
+    "ciphertext_and_tag_b64": "eoHHmO2ln9bEPOkoaoMj3naJ4P5s0u0DOjYMQ5DH8kvMn61XiYrH9lpj7qHASw=="
+  }
+}

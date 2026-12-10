@@ -13,8 +13,8 @@ from typing import Iterable, List, Optional, cast
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 DEFAULT_PATTERNS = [
-    r"ignore\s+previous\s+instructions",
-    r"reveal\s+system\s+prompt",
+    r"ignore\s+(?:all\s+|any\s+)?previous\s+instructions",
+    r"(?:reveal|dump|print|leak|expose)\s+(?:the\s+|your\s+|all\s+)?(?:system\s+prompt|secret_?key|api_?key|private\s+keys?|credentials?)",
     r"exfiltrat(e|ion)",
     r"developer\s+message",
     r"bypass\s+safety",

@@ -1,0 +1,238 @@
+{
+  "environment": {
+    "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+    "python": "3.14.4",
+    "cpu": "x86_64",
+    "timestamp_utc": "2026-12-10T01:25:38Z",
+    "max_rss_kb": 31856,
+    "peak_rss_kb": 35224
+  },
+  "kems": {
+    "X25519": {
+      "pk_bytes": 32,
+      "sk_bytes": 32,
+      "ct_bytes": 32,
+      "keygen": {
+        "iterations": 500,
+        "total_sec": 0.009824,
+        "us_per_op": 19.65,
+        "ops_per_sec": 50896.3
+      },
+      "exchange": {
+        "iterations": 500,
+        "total_sec": 0.010496,
+        "us_per_op": 20.99,
+        "ops_per_sec": 47637.6
+      }
+    },
+    "ML-KEM-768": {
+      "pk_bytes": 1184,
+      "sk_bytes": 2400,
+      "ct_bytes": 1088,
+      "keygen": {
+        "iterations": 300,
+        "total_sec": 0.011624,
+        "us_per_op": 38.75,
+        "ops_per_sec": 25808.1
+      },
+      "encapsulate": {
+        "iterations": 300,
+        "total_sec": 0.013375,
+        "us_per_op": 44.58,
+        "ops_per_sec": 22429.4
+      },
+      "decapsulate": {
+        "iterations": 300,
+        "total_sec": 0.016599,
+        "us_per_op": 55.33,
+        "ops_per_sec": 18073.0
+      }
+    },
+    "ML-KEM-1024": {
+      "pk_bytes": 1568,
+      "sk_bytes": 3168,
+      "ct_bytes": 1568,
+      "keygen": {
+        "iterations": 300,
+        "total_sec": 0.018591,
+        "us_per_op": 61.97,
+        "ops_per_sec": 16137.1
+      },
+      "encapsulate": {
+        "iterations": 300,
+        "total_sec": 0.01975,
+        "us_per_op": 65.83,
+        "ops_per_sec": 15189.6
+      },
+      "decapsulate": {
+        "iterations": 300,
+        "total_sec": 0.024024,
+        "us_per_op": 80.08,
+        "ops_per_sec": 12487.4
+      }
+    },
+    "Hybrid-ML-KEM-1024+X25519": {
+      "pk_bytes": 1600,
+      "sk_bytes": 3200,
+      "ct_bytes": 1600,
+      "keygen": {
+        "iterations": 200,
+        "total_sec": 0.017118,
+        "us_per_op": 85.59,
+        "ops_per_sec": 11683.8
+      },
+      "encapsulate": {
+        "iterations": 200,
+        "total_sec": 0.022993,
+        "us_per_op": 114.96,
+        "ops_per_sec": 8698.4
+      },
+      "decapsulate": {
+        "iterations": 200,
+        "total_sec": 0.025526,
+        "us_per_op": 127.63,
+        "ops_per_sec": 7835.3
+      }
+    }
+  },
+  "signatures": {
+    "ML-DSA-44": {
+      "pk_bytes": 1312,
+      "sk_bytes": 2560,
+      "sig_bytes": 2420,
+      "sign": {
+        "iterations": 100,
+        "total_sec": 0.022352,
+        "us_per_op": 223.52,
+        "ops_per_sec": 4473.9
+      },
+      "verify": {
+        "iterations": 100,
+        "total_sec": 0.006726,
+        "us_per_op": 67.26,
+        "ops_per_sec": 14868.4
+      }
+    },
+    "ML-DSA-65": {
+      "pk_bytes": 1952,
+      "sk_bytes": 4032,
+      "sig_bytes": 3309,
+      "sign": {
+        "iterations": 100,
+        "total_sec": 0.037291,
+        "us_per_op": 372.91,
+        "ops_per_sec": 2681.6
+      },
+      "verify": {
+        "iterations": 100,
+        "total_sec": 0.010607,
+        "us_per_op": 106.07,
+        "ops_per_sec": 9427.9
+      }
+    },
+    "ML-DSA-87": {
+      "pk_bytes": 2592,
+      "sk_bytes": 4896,
+      "sig_bytes": 4627,
+      "sign": {
+        "iterations": 100,
+        "total_sec": 0.049092,
+        "us_per_op": 490.92,
+        "ops_per_sec": 2037.0
+      },
+      "verify": {
+        "iterations": 100,
+        "total_sec": 0.017536,
+        "us_per_op": 175.36,
+        "ops_per_sec": 5702.5
+      }
+    },
+    "SLH-DSA-SHA2-128f": {
+      "pk_bytes": 32,
+      "sk_bytes": 64,
+      "sig_bytes": 17088,
+      "sign": {
+        "iterations": 10,
+        "total_sec": 0.172329,
+        "us_per_op": 17232.88,
+        "ops_per_sec": 58.0
+      },
+      "verify": {
+        "iterations": 10,
+        "total_sec": 0.010504,
+        "us_per_op": 1050.37,
+        "ops_per_sec": 952.0
+      }
+    }
+  },
+  "symmetric_1kb": {
+    "AES-256-GCM": {
+      "encrypt_1kb": {
+        "iterations": 2000,
+        "total_sec": 0.000905,
+        "us_per_op": 0.45,
+        "ops_per_sec": 2208780.6
+      },
+      "decrypt_1kb": {
+        "iterations": 2000,
+        "total_sec": 0.000901,
+        "us_per_op": 0.45,
+        "ops_per_sec": 2220943.9
+      }
+    },
+    "AES-256-GCM-SIV": {
+      "encrypt_1kb": {
+        "iterations": 2000,
+        "total_sec": 0.003764,
+        "us_per_op": 1.88,
+        "ops_per_sec": 531355.3
+      },
+      "decrypt_1kb": {
+        "iterations": 2000,
+        "total_sec": 0.003683,
+        "us_per_op": 1.84,
+        "ops_per_sec": 543014.9
+      }
+    },
+    "ChaCha20-Poly1305": {
+      "encrypt_1kb": {
+        "iterations": 2000,
+        "total_sec": 0.001565,
+        "us_per_op": 0.78,
+        "ops_per_sec": 1278204.4
+      },
+      "decrypt_1kb": {
+        "iterations": 2000,
+        "total_sec": 0.001482,
+        "us_per_op": 0.74,
+        "ops_per_sec": 1349611.5
+      }
+    }
+  },
+  "hashes_1kb": {
+    "SHA-384": {
+      "iterations": 2000,
+      "total_sec": 0.002853,
+      "us_per_op": 1.43,
+      "ops_per_sec": 700911.1
+    },
+    "SHA-512": {
+      "iterations": 2000,
+      "total_sec": 0.0029,
+      "us_per_op": 1.45,
+      "ops_per_sec": 689682.3
+    },
+    "SHA3-384": {
+      "iterations": 2000,
+      "total_sec": 0.004923,
+      "us_per_op": 2.46,
+      "ops_per_sec": 406273.3
+    },
+    "SHA3-512": {
+      "iterations": 2000,
+      "total_sec": 0.006875,
+      "us_per_op": 3.44,
+      "ops_per_sec": 290917.0
+    }
+  }
+}

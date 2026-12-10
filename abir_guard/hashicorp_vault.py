@@ -12,7 +12,7 @@ import os
 import re
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, cast
-from urllib import error, request
+from urllib import error, parse, request
 
 _SAFE_SEGMENT_RE = re.compile(r"^[a-zA-Z0-9_.-]+$")
 
@@ -61,6 +61,11 @@ class VaultTransitClient:
         self, method: str, path: str, body: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         url = f"{self.config.address.rstrip('/')}{path}"
+        parsed = parse.urlparse(url)
+        if parsed.scheme not in {"https", "http"} or (
+            parsed.scheme == "http" and not self.config.allow_http
+        ):
+            raise VaultTransitError(f"Disallowed Vault URL scheme: {parsed.scheme!r}")
         data = json.dumps(body).encode("utf-8") if body is not None else None
 
         req = request.Request(url=url, method=method, data=data)
@@ -68,7 +73,7 @@ class VaultTransitClient:
         req.add_header("X-Vault-Token", self.config.token)
 
         try:
-            with request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
+            with request.urlopen(req, timeout=self.config.timeout_seconds) as resp:  # nosec B310
                 raw = resp.read().decode("utf-8")
                 return cast(Dict[str, Any], json.loads(raw))
         except Exception as exc:
@@ -108,10 +113,15 @@ class VaultTransitClient:
 
     def health(self) -> bool:
         url = f"{self.config.address.rstrip('/')}/v1/sys/health"
+        parsed = parse.urlparse(url)
+        if parsed.scheme not in {"https", "http"} or (
+            parsed.scheme == "http" and not self.config.allow_http
+        ):
+            raise VaultTransitError(f"Disallowed Vault URL scheme: {parsed.scheme!r}")
         req = request.Request(url=url, method="GET")
         req.add_header("X-Vault-Token", self.config.token)
         try:
-            with request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
+            with request.urlopen(req, timeout=self.config.timeout_seconds) as resp:  # nosec B310
                 return cast(int, resp.status) in (200, 429, 472, 473)
         except error.HTTPError as exc:
             return exc.code in (429, 472, 473)

@@ -29,11 +29,11 @@ from typing import Dict, List, Optional, Tuple, cast
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import x25519
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESGCMSIV, ChaCha20Poly1305
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 _VALID_SLICES = {"eMBB", "URLLC", "mMTC", "NTN", "V2X"}
-_VALID_CIPHERS = {"AES-256-GCM", "CHACHA20-POLY1305"}
+_VALID_CIPHERS = {"AES-256-GCM", "AES-256-GCM-SIV", "CHACHA20-POLY1305"}
 _MAX_RATCHET_SKIP = 64
 
 
@@ -162,7 +162,8 @@ class PqDoubleRatchet:
             self._dh_ratchet_step(peer_pub)
 
         self._skip_message_keys(msg.msg_number)
-        assert self._recv_chain is not None
+        if self._recv_chain is None:
+            raise ValueError("Ratchet receive chain uninitialized")
         self._recv_chain, msg_key = self._kdf_chain(self._recv_chain)
         self._recv_n += 1
         return bytes(ChaCha20Poly1305(msg_key).decrypt(nonce, ct, aad))
@@ -375,6 +376,8 @@ class CipherAgilityEngine:
         nonce = secrets.token_bytes(12)
         if self.algorithm == "AES-256-GCM":
             ct = AESGCM(key).encrypt(nonce, plaintext, aad or None)
+        elif self.algorithm == "AES-256-GCM-SIV":
+            ct = AESGCMSIV(key).encrypt(nonce, plaintext, aad or None)
         else:
             ct = ChaCha20Poly1305(key).encrypt(nonce, plaintext, aad or None)
         return AgileCiphertext(
@@ -392,4 +395,6 @@ class CipherAgilityEngine:
         ct = base64.b64decode(envelope.ciphertext)
         if self.algorithm == "AES-256-GCM":
             return bytes(AESGCM(key).decrypt(nonce, ct, aad or None))
+        if self.algorithm == "AES-256-GCM-SIV":
+            return bytes(AESGCMSIV(key).decrypt(nonce, ct, aad or None))
         return bytes(ChaCha20Poly1305(key).decrypt(nonce, ct, aad or None))
