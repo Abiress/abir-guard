@@ -82,6 +82,7 @@ abir-guard = "abir_guard:main"
 Homepage = "https://github.com/Abiress/abir-guard"
 Documentation = "https://github.com/Abiress/abir-guard#readme"
 Repository = "https://github.com/Abiress/abir-guard"
+Organization = "https://aqdi.world"
 "Issue Tracker" = "https://github.com/Abiress/abir-guard/issues"
 "Changelog" = "https://github.com/Abiress/abir-guard/releases"
 

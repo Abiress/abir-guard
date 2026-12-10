@@ -1,5 +1,8 @@
 # Abir-Guard Publishing Guide
 
+**Organization:** Artificial Quantum Dyson Intelligence Private Limited (AQDI) — https://aqdi.world  
+**Repository:** https://github.com/Abiress/abir-guard
+
 ## Prerequisites
 
 ### PyPI Publishing
@@ -29,26 +32,36 @@ Update version in both files:
 **pyproject.toml:**
 ```toml
 [project]
-version = "3.1.0"  # Update this
+version = "3.5.0"  # Update this
 ```
 
 **Cargo.toml:**
 ```toml
 [package]
-version = "3.1.0"  # Update this
+version = "3.5.0"  # Update this
 ```
 
-### 2. Run Full Test Suite
+### 2. Run Full Test & Audit Suite
 
 ```bash
-# Python tests
+# Python lint, type check & tests
+ruff check abir_guard/
+ruff format --check abir_guard/
+mypy abir_guard/ --ignore-missing-imports
 python3 -m pytest tests/ -v
+pip-audit --skip-editable
 
-# Rust tests
-cargo test
+# Rust lint, tests & advisory audit
+cargo fmt -- --check
+cargo clippy -- -D warnings
+cargo test --lib --release
+cargo audit
 
-# Go tests
-cd sdk/go && go test -v
+# Go SDK race tests
+cd sdk/go && go test -v -race ./...
+
+# JavaScript SDK tests
+node sdk/js/abir_guard_test.js
 ```
 
 ### 3. Build Packages
@@ -99,36 +112,36 @@ cargo publish
 ### 6. Create GitHub Release
 
 ```bash
-# Tag the release
-git tag -a v3.1.0 -m "Release v3.1.0"
-git push origin v3.1.0
+# Tag the release (triggers tag-gated publish steps in CI/CD)
+git tag -a v3.5.0 -m "Release v3.5.0"
+git push origin v3.5.0
 ```
 
 ## Automated Publishing (GitHub Actions)
 
-The repository includes a GitHub Actions workflow that automatically publishes:
+The repository includes `.github/workflows/ci-cd.yml` and `.github/workflows/publish.yml`:
 
-1. **On Release:** When you create a GitHub Release, it publishes to both PyPI and crates.io
-2. **Manual Trigger:** You can manually trigger the workflow from the Actions tab
+1. **On GitHub Release / Tag (`v*`):** Runs full build, tests, audits, and publishes to PyPI and crates.io
+2. **Manual Trigger:** `.github/workflows/publish.yml` supports `workflow_dispatch`
 
 ### Setup Required
 
-1. **PyPI:** Configure trusted publishing in your PyPI project settings
-2. **crates.io:** Add `CRATES_IO_TOKEN` secret to your GitHub repository
+1. **PyPI:** Configure OIDC Trusted Publishing for `Abiress/abir-guard` in your PyPI project settings (`pypi` environment)
+2. **crates.io:** Add `CRATES_IO_TOKEN` secret to the GitHub repository (`crates-io` environment)
 
 ## Version Bumping Checklist
 
 - [ ] Update `pyproject.toml` version
-- [ ] Update `Cargo.toml` version
-- [ ] Update `README.md` version badge
-- [ ] Update `TASKS.md` roadmap
-- [ ] Run full test suite (all must pass)
-- [ ] Build and verify packages
-- [ ] Create git tag
-- [ ] Push to GitHub
-- [ ] Create GitHub Release
-- [ ] Verify PyPI listing
-- [ ] Verify crates.io listing
+- [ ] Update `Cargo.toml` and `Cargo.lock` version
+- [ ] Update `abir_guard/__init__.py` (`VERSION`), `sdk/go/abirguard.go` (`Version`), and `sdk/js/abir_guard.js` (`VERSION`)
+- [ ] Update `CITATION.cff` (`version`, `date-released`), `CHANGELOG.md`, `SECURITY.md`, and `README.md`
+- [ ] Update expected test counts in `.github/workflows/ci-cd.yml` if test counts changed
+- [ ] Verify all CI/CD checks, security audits (`cargo audit`, `pip-audit`), and Doc Drift Check pass
+- [ ] Build and verify packages (`python3 -m build && twine check dist/*`, `cargo publish --dry-run`)
+- [ ] Create annotated git tag (`vX.Y.Z`) and push to GitHub
+- [ ] Create GitHub Release and verify PyPI / crates.io listings
+
+Note: Never claim external FIPS 140-3 laboratory validation, NSA approval, or third-party certification in release notes without verified laboratory certificates.
 
 ## Troubleshooting
 
@@ -171,14 +184,15 @@ cargo tree  # Check dependency tree
 # PyPI
 pip install abir-guard
 python -c "import abir_guard; print(abir_guard.VERSION)"
+python examples/quick_start.py
 
 # crates.io
 cargo add abir_guard
-cargo run --example basic  # If examples exist
+cargo test --lib
 
 # Go
 go get github.com/Abiress/abir-guard/sdk/go
-go test github.com/Abiress/abir-guard/sdk/go
+go test github.com/Abiress/abir-guard/sdk/go/...
 ```
 
 ## Support

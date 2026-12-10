@@ -1,7 +1,11 @@
-# Abir-Guard v3.5.0 — Post-Quantum Cryptographic Vault & Full-Stack Security SDK
+# Abir-Guard v3.5.0 — Open-Source Post-Quantum Cryptography & Infrastructure Security SDK
 
 <p align="center">
-  <strong>Full-stack post-quantum cryptography vault and critical-infrastructure security SDK across Python, Rust, Go, and JavaScript.</strong>
+  <strong>Abir Guard — Open-source post-quantum cryptographic security for AI agents, encrypted memory, application secrets and secure infrastructure.</strong>
+</p>
+
+<p align="center">
+  Developed by <a href="https://aqdi.world">Artificial Quantum Dyson Intelligence Private Limited (AQDI)</a>, India · Created by Abir Maheshwari (Founder &amp; Managing Director, AQDI)
 </p>
 
 <p align="center">
@@ -54,6 +58,7 @@
 - [MCP Server & Agent Integrations](#mcp-server--agent-integrations)
 - [Docker Deployment](#docker-deployment)
 - [Security Properties & Quantum Readiness](#security-properties--quantum-readiness)
+- [Assurance & Security Status](#assurance--security-status)
 - [Benchmarks](#benchmarks)
 - [Full-Stack Repository Layout](#full-stack-repository-layout)
 - [Release Milestones](#release-milestones)
@@ -503,6 +508,27 @@ docker run -d --name abir-guard -p 9090:9090 \
 | Side-Channel & Memory | `abir_guard/ml_kem.py`, `src/quantum_kernel.rs`, `src/zero_copy.rs` | 200 ms watchdog on encaps/decaps; Rust `zeroize` |
 | Simulated Subsystems | `src/confidential_computing/`, `src/qkd/`, `src/blockchain/smart_contract.rs` | Software simulations / abstractions; use hardware drivers in production |
 
+### Hash Functions & Quantum Threat Clarification
+
+- **Distinct Roles:** Cryptographic hash functions (`SHA-256`, `SHA-384`, `SHA-512`, `SHA3-256`, `SHA3-512`) provide collision/preimage resistance, commitments, and HMAC/HKDF building blocks; they are not replaced by public-key KEMs (`ML-KEM-1024`).
+- **Grover's Algorithm Impact:** Quadratic speedup from Grover's search reduces generic preimage strength by half in bit-length (e.g., `SHA-256` provides ~128-bit generic preimage security and `SHA-384`/`SHA-512` retain >=192/256-bit security margins), while generic collision resistance (`BHT`) stays above practical classical thresholds for 384/512-bit digests.
+
+---
+
+## Assurance & Security Status
+
+| Indicator | Current Verified State |
+|---|---|
+| **Latest Version** | `v3.5.0` (source synchronized across Python, Rust, Go, JavaScript) |
+| **Latest Verified CI Commit** | `2dcc28a` (`master`, GitHub Actions run `48445243690` — 9/9 jobs passed) |
+| **Supported Languages** | Python `3.10+`, Rust `1.85+`, Go `1.21+` (classical AES-256-GCM + X25519), JavaScript (Node.js `18+` / WebCrypto) |
+| **NIST Standardized PQC Active** | `ML-KEM-1024` (FIPS 203 via `pqcrypto` / `ml-kem`), `ML-DSA-65` (FIPS 204 via `fips204`) |
+| **Local Test Suite** | Rust: `194 lib + 2 CLI` passing · Python: `197 passed, 1 skipped` (`198` total collected with `pqcrypto` active) · Go: `13 passed` (`-race`) · JS: `passing` |
+| **Internal Security Assessment** | Internal code & adversarial test pass conducted on `v3.4.0`–`v3.5.0`; dependency audits (`cargo audit`, `pip-audit`) pass in CI |
+| **Independent External Audit** | **Not yet conducted** — no independent third-party penetration test or formal external cryptographic audit has taken place |
+| **Certification & Endorsement Status** | **Uncertified** — implementing FIPS-standardized algorithms (`FIPS 140-3` strict mode) does not constitute NIST CMVP validation or NSA CNSA 2.0 approval |
+| **Organization & Stewardship** | [Artificial Quantum Dyson Intelligence Private Limited (AQDI)](https://aqdi.world), India · Created by Abir Maheshwari |
+
 ---
 
 ## Benchmarks
@@ -595,7 +621,7 @@ abir-guard/
 ## Release Milestones
 
 - **v3.5.0 (Current)**: Per-message ephemeral X25519 / Hybrid ML-KEM-1024 envelopes in `Vault`, zero-constant polynomial VSS refresh in Rust, and full-stack Space/NatSatCom, Energy/Smart Grid, Telecom/5G SUCI, Avionics/V2X TESLA, Continuous Double Ratchet, and AEAD agility suites across Python and Rust.
-- **v4.0.0 (Planned)**: Native TEE FFI attestation drivers (SGX DCAP, TPM2 TSS, PKCS#11 HSM execution), Halo2/Groth16 zero-knowledge circuits, live EVM/Substrate anchoring backend, and Cascade + Toeplitz BB84 privacy amplification.
+- **v3.6.0–v4.0.0 (Planned — AQDI Global PQC Roadmap)**: Centralized Cryptographic Profile engine (`STANDARD`, `HYBRID`, `POST-QUANTUM`, `HIGH ASSURANCE`, `CNSA 2.0 INTEROP`), multi-parameter `ML-KEM-512/768/1024`, `ML-DSA-44/65/87`, `SLH-DSA` (FIPS 205), dedicated SHA-2/SHA-3/SHAKE/BLAKE3 hash subsystem, `AES-256-GCM-SIV` & `PBKDF2` FIPS KDF separation, NIST KAT & cross-language test vectors, Hypothesis/Bandit/Semgrep/Gitleaks/Syft/Trivy CI gates, native TEE/TPM2/HSM drivers, and formal security audit artifacts.
 
 ---
 
@@ -607,6 +633,8 @@ abir-guard/
 - [PUBLISHING.md](PUBLISHING.md) — PyPI and crates.io release process
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — contributor expectations
 - [CITATION.cff](CITATION.cff) — software citation metadata
+- **Organization:** [Artificial Quantum Dyson Intelligence Private Limited (AQDI)](https://aqdi.world) (India)
+- **Author & Maintainer:** Abir Maheshwari — Founder and Managing Director, AQDI (`abhirsxn@gmail.com`)
 
 ---
 
@@ -614,4 +642,4 @@ abir-guard/
 
 MIT License. See [LICENSE](LICENSE).
 
-Copyright (c) 2026 Abir Maheshwari
+Copyright (c) 2026 Abir Maheshwari · Artificial Quantum Dyson Intelligence Private Limited (AQDI)

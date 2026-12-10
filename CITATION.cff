@@ -1,31 +1,35 @@
 cff-version: 1.2.0
 message: "If you use this software in your research, please cite it as below."
-title: "Abir-Guard: Quantum-Resilient Agentic Vault for AI Agent Memory"
+title: "Abir Guard: Open-Source Post-Quantum Cryptographic Security Vault & Infrastructure SDK"
 type: software
 authors:
   - family-names: Maheshwari
     given-names: Abir
-    orcid: "https://orcid.org/0009-0000-0000-0000"
-    affiliation: "Aquilldriver"
+    affiliation: "Artificial Quantum Dyson Intelligence Private Limited (AQDI)"
 abstract: >
-  Abir-Guard is a quantum-resistant encryption vault designed for AI agent memory.
-  It implements NIST-standard Post-Quantum Cryptography (PQC) using ML-KEM-1024,
-  ML-DSA-65 digital signatures, SHAMIR secret sharing, and Argon2id key derivation
-  with AES-256-GCM envelope encryption to protect sensitive agent data from
-  Harvest Now, Decrypt Later (HNDL) attacks.
+  Abir Guard is an open-source post-quantum cryptographic security toolkit developed under
+  Artificial Quantum Dyson Intelligence Private Limited (AQDI) by Abir Maheshwari.
+  It provides NIST FIPS 203 ML-KEM-1024 and FIPS 204 ML-DSA-65 primitives, per-message
+  hybrid X25519/ML-KEM key establishment, AES-256-GCM and ChaCha20-Poly1305 AEAD
+  envelopes, Argon2id key derivation, Shamir/VSS threshold secret sharing, and protocol
+  suites for AI agent memory, MCP servers, satellite communications, and smart-grid telemetry
+  across Python, Rust, Go, and JavaScript.
 license: MIT
 version: 3.5.0
 date-released: 2026-12-10
-url: "https://github.com/abir-guard/abir-guard"
-repository-code: "https://github.com/abir-guard/abir-guard"
+url: "https://aqdi.world"
+repository-code: "https://github.com/Abiress/abir-guard"
 keywords:
   - "post-quantum cryptography"
-  - "ML-KEM-1024"
   - "AI agent security"
-  - "encryption"
-  - "zero-knowledge"
+  - "AI agent memory encryption"
+  - "ML-KEM-1024"
+  - "ML-DSA-65"
+  - "hybrid post-quantum cryptography"
+  - "quantum-resistant encryption"
+  - "quantum-safe key management"
+  - "secure MCP server"
   - "LangChain"
   - "CrewAI"
-  - "MCP"
-  - "quantum-resistant"
-  - "agent memory"
+  - "rust cryptography library"
+  - "AQDI"

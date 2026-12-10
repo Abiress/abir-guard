@@ -16,7 +16,7 @@ This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.
 
 ### 1. Reporting Bugs
 
-- Check [existing issues](https://github.com/abir-guard/abir-guard/issues) first
+- Check [existing issues](https://github.com/Abiress/abir-guard/issues) first
 - Use the bug report template
 - Include: Rust version, Python version, OS, and reproduction steps
 - **Security vulnerabilities:** Follow our [Security Policy](SECURITY.md) — do NOT open public issues
@@ -96,7 +96,7 @@ I especially welcome contributions in these areas:
 
 ```bash
 # Clone
-git clone https://github.com/abir-guard/abir-guard.git
+git clone https://github.com/Abiress/abir-guard.git
 cd abir-guard
 
 # Python
@@ -142,8 +142,9 @@ cargo test && pytest tests/test_abir_guard.py -v
 
 ## Questions?
 
-- Open a [discussion](https://github.com/abir-guard/abir-guard/discussions)
+- Open a [discussion](https://github.com/Abiress/abir-guard/discussions)
 - Email: abhirsxn@gmail.com
+- Organization: [Artificial Quantum Dyson Intelligence Private Limited (AQDI)](https://aqdi.world)
 
 ---
 

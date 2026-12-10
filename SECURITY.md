@@ -1,5 +1,9 @@
 # Security Policy
 
+**Maintained by:** Artificial Quantum Dyson Intelligence Private Limited (AQDI) — https://aqdi.world  
+**Project Creator:** Abir Maheshwari (`abhirsxn@gmail.com`)  
+**Repository:** https://github.com/Abiress/abir-guard
+
 ## Supported Versions
 
 | Version | Supported |
@@ -7,6 +11,8 @@
 | 3.5.x | Yes |
 | 3.4.x | Security patches only |
 | < 3.4 | No |
+
+Note: Implementing FIPS-standardized algorithms (ML-KEM, ML-DSA, AES-GCM, SHA-2/3) does not constitute external NIST CMVP FIPS 140-3 laboratory validation, NSA CNSA 2.0 approval, or an independent third-party penetration test.
 
 ## Reporting a Vulnerability
 
