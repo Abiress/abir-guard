@@ -19,7 +19,7 @@ This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.
 - Check [existing issues](https://github.com/abir-guard/abir-guard/issues) first
 - Use the bug report template
 - Include: Rust version, Python version, OS, and reproduction steps
-- **Security vulnerabilities:** Follow our [Security Policy](.github/SECURITY.md) — do NOT open public issues
+- **Security vulnerabilities:** Follow our [Security Policy](SECURITY.md) — do NOT open public issues
 
 ### 2. Suggesting Features
 

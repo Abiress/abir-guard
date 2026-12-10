@@ -14,7 +14,7 @@ abstract: >
   with AES-256-GCM envelope encryption to protect sensitive agent data from
   Harvest Now, Decrypt Later (HNDL) attacks.
 license: MIT
-version: 3.4.0
+version: 3.5.0
 date-released: 2026-12-10
 url: "https://github.com/abir-guard/abir-guard"
 repository-code: "https://github.com/abir-guard/abir-guard"

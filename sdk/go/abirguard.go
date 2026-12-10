@@ -32,7 +32,7 @@ import (
 )
 
 // Version of the Abir-Guard Go SDK.
-const Version = "3.4.0"
+const Version = "3.5.0"
 
 // Ciphertext represents encrypted data with its nonce and authentication tag.
 type Ciphertext struct {

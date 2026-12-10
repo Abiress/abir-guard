@@ -2,96 +2,65 @@
 
 ## Supported Versions
 
-| Version | Supported | PQC Level |
-|--------|----------|-----------|
-| 1.0.x | ✅ | Classical (AES-256 + X25519) |
-| 2.0.x | ✅ | Post-quantum (ML-DSA-65 + Argon2id + SHAMIR) |
+| Version | Supported |
+| ------- | --------- |
+| 3.5.x | Yes |
+| 3.4.x | Security patches only |
+| < 3.4 | No |
 
-## Reporting Vulnerabilities
+## Reporting a Vulnerability
 
-**DO NOT report security vulnerabilities in public issues.**
+We take the security of Abir-Guard seriously. If you believe you have found a security vulnerability, please report it as described below.
 
-Email: abhirsxn@gmail.com
+### Reporting Process
 
-Response time: 24-48 hours
+1. **DO NOT** open a public GitHub issue for security vulnerabilities.
+2. Email your findings to **abhirsxn@gmail.com** with:
+   - A description of the vulnerability
+   - Steps to reproduce
+   - Potential impact
+   - Suggested fix (if any)
+3. We will acknowledge receipt within **48 hours**.
+4. We will provide a detailed response within **7 days** with:
+   - Confirmation of the issue
+   - Our assessment of severity
+   - Timeline for a fix
+5. We will keep you informed of progress toward a fix and announcement.
 
-## Threat Model
+### Disclosure Policy
 
-### What I Protect Against
+- We will coordinate disclosure with the reporter.
+- We aim to provide a patch within **30 days** of confirmation.
+- Public disclosure will occur after the patch is released.
+- Credit will be given to the reporter (unless anonymity is requested).
 
-1. **Harvest Now, Decrypt Later**
-   - Attackers record encrypted data today
-   - Quantum computers break it tomorrow
-   - **Mitigation**: ML-KEM-1024 post-quantum KEM
+### Scope
 
-2. **Memory Exposure**
-   - Agent logs plaintext sensitive data
-   - **Mitigation**: Encrypt before storage
+**In-scope:**
+- Cryptographic implementation flaws
+- Key management and rotation vulnerabilities
+- Memory safety issues (Rust)
+- Side-channel and timing watchdog bypasses
+- Space / NatSatCom / Energy / Telecom domain protocol vulnerabilities
+- MCP protocol vulnerabilities
+- Dependency CVEs
+- FIPS 140-3 compliance bypasses
+- Remote attestation bypasses
+- CRL tampering or bypass
 
-3. **Token Leakage**
-   - LLM sees sensitive data in context
-   - **Mitigation**: Zero-copy, LLM never sees plaintext
+**Out-of-scope:**
+- Social engineering attacks
+- Physical access attacks against unsealed hosts
+- Compromised host OS / rootkits
+- Issues in third-party upstream libraries
 
-4. **Data Tampering**
-   - Attacker modifies encrypted data
-   - **Mitigation**: ML-DSA-65 post-quantum signatures
+### Security Properties (v3.5.0)
 
-### What I Don't Protect Against
+- **Post-Quantum Cryptography:** ML-KEM-1024 (NIST FIPS 203), ML-DSA-65 (NIST FIPS 204), Merkle-OTS/Winternitz hash-based firmware signatures, Hybrid X25519 + ML-KEM-1024 per-message envelopes
+- **Authenticated Encryption:** AES-256-GCM (NIST FIPS 197) and ChaCha20-Poly1305 cipher agility
+- **Key Derivation:** Argon2id (OWASP: 64 MB, 3 iterations) and HKDF-SHA256 / HKDF-SHA3-256
+- **Secret Sharing:** Shamir (t, n) over GF(251), Feldman/pedersen-style VSS, and zero-constant polynomial proactive refresh
+- **Runtime Security:** 200 ms latency watchdog, zero-copy memory and Rust `zeroize`, differential privacy entropy, fail-closed attestation, constant-time comparisons
+- **Key Lifecycle:** Length-prefixed HMAC-SHA256 CRL revocation, version-preserving automatic rotation, FIPS 140-3 mode, canary keys
 
-- Physical access (use HSM)
-- Compromised host (use TPM)
-- Side-channel attacks (use secure hardware)
-
-## Security Properties
-
-### Encryption
-
-| Property | Implementation |
-|----------|---------------|
-| Confidentiality | AES-256-GCM |
-| Integrity | AEAD authentication tag |
-| Key Encapsulation | ML-KEM-1024 (or X25519) |
-| Key Derivation | Argon2id (OWASP recommended) |
-| Digital Signatures | ML-DSA-65 (NIST FIPS 204) |
-| Entropy | OS CSPRNG + timing jitter |
-
-### Key Management
-
-- **At Rest**: Keys stored in encrypted vault (Argon2id + AES-256-GCM)
-- **In Transit**: MCP over stdio (local) or TLS (future)
-- **Ephemeral**: New keypair per agent session
-- **Threshold Recovery**: SHAMIR (t, n) secret sharing for key backup
-
-## Cryptography Standards
-
-- NIST FIPS 203: ML-KEM (when available)
-- NIST FIPS 204: ML-DSA (implemented)
-- NIST FIPS 197: AES-GCM
-- NIST FIPS 202: SHA-3
-- OWASP: Argon2id key derivation
-
-## Audit
-
-This is alpha software. Audit before production use.
-
-## QNu Labs Comparison
-
-| QNu Labs Product | Abir-Guard | Innovation |
-| :--- | :--- | :--- |
-| **Tropos** (QRNG) | **Noise-Harvesting** | Software-only, no hardware |
-| **Armos** (QKD) | **PQC Tunnel** | Application-layer quantum safety |
-| **Hodos** (PQC) | **Agent Vault** | Designed for AI agents |
-
-While QNu Labs focuses on hardware-level QKD, I bring Quantum-Resilience to the Application Layer for Autonomous Agents.
-
-## Incident Response
-
-1. Identify compromised key ID
-2. Delete keypair: `vault.remove_keypair(id)`
-3. Rotate all secrets
-4. Update agent code
-5. Report to users
-
----
-
-For security questions: abhirsxn@gmail.com
+See [THREAT_MODEL.md](THREAT_MODEL.md) for the complete threat model.

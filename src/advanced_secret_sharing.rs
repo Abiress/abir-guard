@@ -3,6 +3,7 @@
 //! Provides verifiable share commitments and proactive share refresh helpers that
 //! can be used to rotate shares without changing the underlying secret.
 
+use crate::shamir::Share;
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -268,6 +269,82 @@ impl ProactiveRefresher {
 
         output.truncate(len);
         output
+    }
+
+    /// Perform proactive polynomial VSS refresh over GF(251) using a zero-constant
+    /// delta polynomial `d(x) = c_1*x + ... + c_{t-1}*x^{t-1} (mod 251)`.
+    ///
+    /// Because `d(0) = 0`, any `threshold` refreshed shares reconstruct the exact
+    /// same secret as the pre-refresh shares while preventing cross-epoch share mixing.
+    pub fn refresh_polynomial_shares(
+        &mut self,
+        shares: &[Share],
+        threshold: usize,
+        seed: &[u8],
+    ) -> Result<(Vec<Share>, Vec<VssCommitment>), AdvancedSharingError> {
+        if threshold == 0 || threshold > shares.len() || shares.is_empty() {
+            return Err(AdvancedSharingError::InvalidThreshold);
+        }
+        let share_len = shares[0].data.len();
+        if share_len == 0 || shares.iter().any(|s| s.data.len() != share_len) {
+            return Err(AdvancedSharingError::InvalidShareLength);
+        }
+        for s in shares {
+            if s.index == 0 || s.data.iter().any(|&b| b >= 251) {
+                return Err(AdvancedSharingError::IndexOutOfBounds);
+            }
+        }
+
+        self.advance_epoch();
+        const PRIME: u16 = 251;
+
+        let mut refreshed: Vec<Share> = shares
+            .iter()
+            .map(|s| Share {
+                index: s.index,
+                data: Vec::with_capacity(share_len),
+            })
+            .collect();
+
+        for pos in 0..share_len {
+            // Derive non-zero degree 1..threshold-1 coefficients in GF(251) with zero constant term
+            let mut coeffs = Vec::with_capacity(threshold.saturating_sub(1));
+            for degree in 1..threshold {
+                let mut counter = 0u32;
+                let coeff = loop {
+                    let mut h = Sha256::new();
+                    h.update(b"Abir-Guard-VSS-Refresh-2026");
+                    h.update(seed);
+                    h.update(self.epoch.to_le_bytes());
+                    h.update((pos as u64).to_le_bytes());
+                    h.update((degree as u64).to_le_bytes());
+                    h.update(counter.to_le_bytes());
+                    let digest = h.finalize();
+                    let candidate = digest[0];
+                    if candidate < PRIME as u8 {
+                        break candidate as u16;
+                    }
+                    counter = counter.saturating_add(1);
+                };
+                coeffs.push(coeff);
+            }
+
+            for (idx, src) in shares.iter().enumerate() {
+                let x = src.index as u16;
+                let mut x_pow = x % PRIME;
+                let mut delta = 0u16;
+                for &c in &coeffs {
+                    delta = (delta + c * x_pow) % PRIME;
+                    x_pow = (x_pow * x) % PRIME;
+                }
+                let updated = ((src.data[pos] as u16) + delta) % PRIME;
+                refreshed[idx].data.push(updated as u8);
+            }
+        }
+
+        let raw_shares: Vec<Vec<u8>> = refreshed.iter().map(|s| s.data.clone()).collect();
+        let commitments = create_commitments(&raw_shares);
+        Ok((refreshed, commitments))
     }
 
     /// Proactively re-share shares to a new participant roster while preserving threshold.
@@ -576,5 +653,37 @@ mod tests {
         plan.refreshed[0].share[0] ^= 0xFF;
 
         assert!(!verify_reshare_plan(&plan));
+    }
+
+    #[test]
+    fn test_polynomial_vss_refresh_preserves_secret_and_blocks_cross_epoch_mix() {
+        let secret = b"orbital-vss-key-material-32bytes";
+        let shares = crate::shamir::split(secret, 3, 5);
+        let mut refresher = ProactiveRefresher::new();
+
+        let (refreshed, commitments) = refresher
+            .refresh_polynomial_shares(&shares, 3, b"epoch-seed-alpha")
+            .expect("polynomial refresh should succeed");
+        assert_eq!(refresher.epoch, 2);
+        assert_eq!(commitments.len(), 5);
+        for (i, s) in refreshed.iter().enumerate() {
+            verify_share(&s.data, &commitments[i]).expect("commitment should verify");
+        }
+
+        // Any threshold subset of refreshed shares recovers the exact secret
+        let recovered = crate::shamir::reconstruct(&refreshed[1..4]);
+        assert_eq!(recovered, secret);
+
+        // Individual shares actually changed under t >= 2
+        assert_ne!(refreshed[0].data, shares[0].data);
+
+        // Mixing old and new epoch shares must not recover the secret
+        let mixed = vec![
+            shares[0].clone(),
+            refreshed[1].clone(),
+            refreshed[2].clone(),
+        ];
+        let mixed_recovered = crate::shamir::reconstruct(&mixed);
+        assert_ne!(mixed_recovered, secret);
     }
 }

@@ -44,6 +44,3 @@ htmlcov/
 # ML-KEM test data
 *.pem
 *.key
-
-# Local-only planning
-V3.2.0_ROADMAP.md

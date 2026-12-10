@@ -4,6 +4,34 @@ All notable changes to Abir-Guard are documented in this file. The format is bas
 
 ---
 
+## [3.5.0] - 2026-12-10
+
+### Added
+
+- **Per-Message Ephemeral KEM Envelopes (`abir_guard/__init__.py`):** `Ciphertext` now carries `kem_ciphertext`; `Vault.store()` and `Vault.retrieve()` perform per-message ephemeral X25519 or hybrid `ML-KEM-1024 + X25519` encapsulation/decapsulation while preserving versioned private keys across key rotations.
+- **Polynomial Proactive VSS Share Refresh (`src/advanced_secret_sharing.rs`):** Added `ProactiveRefresher::refresh_polynomial_shares()` implementing zero-constant degree `t - 1` polynomial deltas over `GF(251)` so refreshed shares reconstruct the identical secret while preventing cross-epoch share mixing.
+- **Space & NatSatCom Security (`abir_guard/space_satcom.py`, `src/space_satcom.rs`):**
+  - `SdlsSpaceFrameSeal` / `SdlsFrameSealer`: CCSDS 355.0-B SDLS authenticated telemetry/telecommand framing with AAD binding and a sliding anti-replay window tolerant of bounded out-of-order GEO/deep-space packets.
+  - `NatSatComBeamHandover` / `BeamHandoverManager`: Monotonic-epoch LEO/MEO/GEO spot-beam handover key ratchet with HMAC-SHA256 authenticated handover tickets.
+  - `Gf256ErasureCodec`: Systematic Cauchy MDS erasure coding over `GF(256)` (CCSDS polynomial `0x11d`) recovering keys/DTN bundles across burst RF fades.
+  - `MerkleOtsSigner` / `MerkleOtsKeypair`: Stateful Winternitz-SHA256 + Merkle tree post-quantum firmware signatures.
+- **Energy & Smart Grid Security (`abir_guard/energy_grid.py`, `src/energy_grid.rs`):**
+  - `Iec62351SubstationGuard`: IEC 62351 / DNP3-SA ChaCha20-Poly1305 substation command protection bound to role, station ID, monotonic sequence, and strict freshness window.
+  - `DerPrivateAggregator`: Zero-sum pairwise additive blinding over $Z_{2^{64}}$ enabling exact smart-meter/DER feeder totals without revealing individual meter readings.
+  - `MicrogridQuorumGuard`: Threshold `t`-of-`n` operator dispatch authorization for black-start and islanded microgrid switching.
+- **Critical Domain Protocols (`abir_guard/critical_domains.py`, `src/critical_domains.rs`):**
+  - `PqDoubleRatchet`: Continuous forward-secure and post-compromise ratchet session with epoch rekeying and bounded out-of-order skipped-key support.
+  - `TelecomSuciPq`: 5G/6G/NTN Subscriber Concealed Identifier (SUCI) protection and network-slice isolated key derivation (`eMBB`, `URLLC`, `mMTC`, `NTN`, `V2X`).
+  - `TeslaBroadcastAuth`: One-way SHA-256 TESLA delayed key-disclosure broadcast authentication for Avionics ADS-B, UAV swarms, and V2X safety beacons.
+  - `CipherAgilityEngine`: Multi-cipher AEAD wrapper supporting both `AES-256-GCM` and `ChaCha20-Poly1305` across heterogeneous silicon targets.
+
+### Changed
+
+- Cleaned repository documentation (`README.md`, `SECURITY.md`, `CONTRIBUTING.md`) to remove phase-numbered guides, `PHASE6_GUIDE.md`, and `V3.2.0_ROADMAP.md`, organizing docs strictly around full-stack modules, SDKs, and domain security protocols.
+- Added tag-ref trigger (`tags: ['v*']`) and release permissions to `.github/workflows/ci-cd.yml`.
+
+---
+
 ## [3.4.0] - 2026-12-10
 
 ### Security Fixes

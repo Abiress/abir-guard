@@ -35,7 +35,7 @@ from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-VERSION = "3.4.0"
+VERSION = "3.5.0"
 DOMAIN = b"Abir-Guard-Hybrid-2026"
 
 # Input validation constants
@@ -84,6 +84,7 @@ class Ciphertext:
     auth_tag: str = ""  # For JS SDK compatibility
     key_id: str = ""
     key_version: Optional[int] = None
+    kem_ciphertext: Optional[str] = None
 
 
 class AuditLogger:
@@ -207,6 +208,28 @@ __all__ = [
     "HsmCluster",
     "HsmClusterError",
     "ClusterProvider",
+    "SdlsSpaceFrameSeal",
+    "SdlsFrame",
+    "NatSatComBeamHandover",
+    "BeamHandoverTicket",
+    "Gf256ErasureCodec",
+    "ErasureShard",
+    "MerkleOtsSigner",
+    "MerkleOtsSignature",
+    "Iec62351SubstationGuard",
+    "SubstationFrame",
+    "DerPrivateAggregator",
+    "BlindedMeterReport",
+    "MicrogridQuorumGuard",
+    "DispatchApproval",
+    "PqDoubleRatchet",
+    "RatchetMessage",
+    "TelecomSuciPq",
+    "ConcealedSuci",
+    "TeslaBroadcastAuth",
+    "TeslaPacket",
+    "CipherAgilityEngine",
+    "AgileCiphertext",
 ]
 
 
@@ -246,8 +269,35 @@ class HybridEncryptor:
 
         return kp, shared_secret
 
-    def encrypt(self, plaintext: bytes, public_key: KeyPair) -> Ciphertext:
-        """Encrypt with shared secret from keypair"""
+    def encrypt(
+        self,
+        plaintext: bytes,
+        public_key: KeyPair,
+        ephemeral_kem: bool = False,
+    ) -> Ciphertext:
+        """Encrypt with per-message ephemeral KEM or keypair secret."""
+        kem_ct_b64: Optional[str] = None
+        shared_secret = public_key._shared
+
+        if ephemeral_kem:
+            pk_bytes = base64.b64decode(public_key.public_key)
+            if self._kem is not None:
+                kem_ct, shared_secret = self._kem.encapsulate(pk_bytes)
+                kem_ct_b64 = base64.b64encode(kem_ct).decode()
+            elif len(pk_bytes) == 32:
+                recipient_pk = x25519.X25519PublicKey.from_public_bytes(pk_bytes)
+                eph_sk = x25519.X25519PrivateKey.generate()
+                eph_pk = eph_sk.public_key()
+                raw_shared = eph_sk.exchange(recipient_pk)
+                shared_secret = HKDF(
+                    algorithm=hashes.SHA256(),
+                    length=32,
+                    salt=b"Abir-Guard-PQC-2026",
+                    info=b"kem-shared-secret",
+                    backend=default_backend(),
+                ).derive(raw_shared)
+                kem_ct_b64 = base64.b64encode(eph_pk.public_bytes_raw()).decode()
+
         hkdf = HKDF(
             algorithm=hashes.SHA256(),
             length=32,
@@ -255,7 +305,7 @@ class HybridEncryptor:
             info=b"aes-key",
             backend=default_backend(),
         )
-        aes_key = hkdf.derive(public_key._shared)
+        aes_key = hkdf.derive(shared_secret)
 
         nonce = secrets.token_bytes(12)
         cipher = AESGCM(aes_key)
@@ -269,10 +319,28 @@ class HybridEncryptor:
             nonce=base64.b64encode(nonce).decode(),
             ciphertext=base64.b64encode(ciphertext_only).decode(),
             auth_tag=base64.b64encode(auth_tag).decode(),
+            kem_ciphertext=kem_ct_b64,
         )
 
     def decrypt(self, ciphertext: Ciphertext, secret_key: bytes) -> bytes:
-        """Decrypt with stored secret key"""
+        """Decrypt using decapsulated KEM secret (if present) or stored key."""
+        shared_secret = secret_key
+        if ciphertext.kem_ciphertext:
+            kem_ct = base64.b64decode(ciphertext.kem_ciphertext)
+            if self._kem is not None:
+                shared_secret = self._kem.decapsulate(kem_ct, secret_key)
+            else:
+                sk = x25519.X25519PrivateKey.from_private_bytes(secret_key)
+                eph_pk = x25519.X25519PublicKey.from_public_bytes(kem_ct)
+                raw_shared = sk.exchange(eph_pk)
+                shared_secret = HKDF(
+                    algorithm=hashes.SHA256(),
+                    length=32,
+                    salt=b"Abir-Guard-PQC-2026",
+                    info=b"kem-shared-secret",
+                    backend=default_backend(),
+                ).derive(raw_shared)
+
         hkdf = HKDF(
             algorithm=hashes.SHA256(),
             length=32,
@@ -280,7 +348,7 @@ class HybridEncryptor:
             info=b"aes-key",
             backend=default_backend(),
         )
-        aes_key = hkdf.derive(secret_key)
+        aes_key = hkdf.derive(shared_secret)
 
         nonce = base64.b64decode(ciphertext.nonce)
         ct = base64.b64decode(ciphertext.ciphertext)
@@ -333,6 +401,7 @@ class Vault:
         self.keypairs: Dict[str, KeyPair] = {}
         self.secret_keys: Dict[str, bytes] = {}
         self._key_versions: Dict[str, Dict[int, bytes]] = {}
+        self._kem_secret_versions: Dict[str, Dict[int, bytes]] = {}
         self._active_version: Dict[str, int] = {}
         self.cache: Dict[str, bytes] = {}
         self.entropy = EntropyCollector()
@@ -375,6 +444,9 @@ class Vault:
         kp, sk = self.encryptor.generate_keypair()
         next_version = self._active_version.get(key_id, 0) + 1
         self._key_versions.setdefault(key_id, {})[next_version] = sk
+        self._kem_secret_versions.setdefault(key_id, {})[next_version] = base64.b64decode(
+            kp.secret_key
+        )
         self._active_version[key_id] = next_version
         self.keypairs[key_id] = kp
         self.secret_keys[key_id] = sk
@@ -498,7 +570,7 @@ class Vault:
                 key_version=active_version,
             )
         else:
-            ct = self.encryptor.encrypt(plaintext, self.keypairs[key_id])
+            ct = self.encryptor.encrypt(plaintext, self.keypairs[key_id], ephemeral_kem=True)
             ct.key_id = key_id
             ct.key_version = active_version
 
@@ -536,8 +608,12 @@ class Vault:
                 )
                 raise ValueError(f"No key version {ciphertext.key_version} for {key_id}")
             key_bytes = versions[ciphertext.key_version]
+            kem_sk_bytes = self._kem_secret_versions.get(key_id, {}).get(ciphertext.key_version)
         else:
             key_bytes = self.secret_keys[key_id]
+            kem_sk_bytes = self._kem_secret_versions.get(key_id, {}).get(
+                self._active_version.get(key_id, 1)
+            )
 
         if key_id in self._canary_ids:
             self._canary_breached = True
@@ -559,7 +635,10 @@ class Vault:
             nonce_bytes = base64.b64decode(ciphertext.nonce)
             plaintext = self._fips_encryptor.decrypt(ct_bytes, tag_bytes, nonce_bytes, key_bytes)
         else:
-            plaintext = self.encryptor.decrypt(ciphertext, key_bytes)
+            decrypt_secret = (
+                kem_sk_bytes if (ciphertext.kem_ciphertext and kem_sk_bytes) else key_bytes
+            )
+            plaintext = self.encryptor.decrypt(ciphertext, decrypt_secret)
 
         self.audit.log("decrypt", key_id, True)
 
@@ -581,6 +660,7 @@ class Vault:
         if key_id in self.secret_keys:
             del self.secret_keys[key_id]
         self._key_versions.pop(key_id, None)
+        self._kem_secret_versions.pop(key_id, None)
         self._active_version.pop(key_id, None)
         if key_id in self.cache:
             del self.cache[key_id]
@@ -983,5 +1063,92 @@ def __getattr__(name: str) -> Any:
             "HsmCluster": HsmCluster,
             "HsmClusterError": HsmClusterError,
             "ClusterProvider": ClusterProvider,
+        }[name]
+    elif name in {
+        "SdlsSpaceFrameSeal",
+        "SdlsFrame",
+        "NatSatComBeamHandover",
+        "BeamHandoverTicket",
+        "Gf256ErasureCodec",
+        "ErasureShard",
+        "MerkleOtsSigner",
+        "MerkleOtsSignature",
+    }:
+        from .space_satcom import (
+            BeamHandoverTicket,
+            ErasureShard,
+            Gf256ErasureCodec,
+            MerkleOtsSignature,
+            MerkleOtsSigner,
+            NatSatComBeamHandover,
+            SdlsFrame,
+            SdlsSpaceFrameSeal,
+        )
+
+        return {
+            "SdlsSpaceFrameSeal": SdlsSpaceFrameSeal,
+            "SdlsFrame": SdlsFrame,
+            "NatSatComBeamHandover": NatSatComBeamHandover,
+            "BeamHandoverTicket": BeamHandoverTicket,
+            "Gf256ErasureCodec": Gf256ErasureCodec,
+            "ErasureShard": ErasureShard,
+            "MerkleOtsSigner": MerkleOtsSigner,
+            "MerkleOtsSignature": MerkleOtsSignature,
+        }[name]
+    elif name in {
+        "Iec62351SubstationGuard",
+        "SubstationFrame",
+        "DerPrivateAggregator",
+        "BlindedMeterReport",
+        "MicrogridQuorumGuard",
+        "DispatchApproval",
+    }:
+        from .energy_grid import (
+            BlindedMeterReport,
+            DerPrivateAggregator,
+            DispatchApproval,
+            Iec62351SubstationGuard,
+            MicrogridQuorumGuard,
+            SubstationFrame,
+        )
+
+        return {
+            "Iec62351SubstationGuard": Iec62351SubstationGuard,
+            "SubstationFrame": SubstationFrame,
+            "DerPrivateAggregator": DerPrivateAggregator,
+            "BlindedMeterReport": BlindedMeterReport,
+            "MicrogridQuorumGuard": MicrogridQuorumGuard,
+            "DispatchApproval": DispatchApproval,
+        }[name]
+    elif name in {
+        "PqDoubleRatchet",
+        "RatchetMessage",
+        "TelecomSuciPq",
+        "ConcealedSuci",
+        "TeslaBroadcastAuth",
+        "TeslaPacket",
+        "CipherAgilityEngine",
+        "AgileCiphertext",
+    }:
+        from .critical_domains import (
+            AgileCiphertext,
+            CipherAgilityEngine,
+            ConcealedSuci,
+            PqDoubleRatchet,
+            RatchetMessage,
+            TelecomSuciPq,
+            TeslaBroadcastAuth,
+            TeslaPacket,
+        )
+
+        return {
+            "PqDoubleRatchet": PqDoubleRatchet,
+            "RatchetMessage": RatchetMessage,
+            "TelecomSuciPq": TelecomSuciPq,
+            "ConcealedSuci": ConcealedSuci,
+            "TeslaBroadcastAuth": TeslaBroadcastAuth,
+            "TeslaPacket": TeslaPacket,
+            "CipherAgilityEngine": CipherAgilityEngine,
+            "AgileCiphertext": AgileCiphertext,
         }[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -14,19 +14,23 @@
 //!
 //! # Modules
 //!
-//! ## Core (Phase 1)
+//! ## Core Vault & Memory Protection
 //! - `quantum_kernel` — ML-KEM-1024 Key Encapsulation + AES-256-GCM encryption
 //! - `entropy_inject` — CPU jitter-based entropy collection
 //! - `zero_copy` — Zero-copy vault with LRU-encrypted cache
 //! - `mcp_gateway` — MCP JSON-RPC server for AI agent tools
 //!
-//! ## Hardware & Security (Phase 2)
+//! ## Persistence, KDF & Threshold Sharing
 //! - `persistent_vault` — Encrypted file-based key persistence (Argon2id)
 //! - `kdf` — Argon2id key derivation (OWASP recommended)
 //! - `shamir` — SHAMIR Secret Sharing (t, n) threshold scheme
+//! - `advanced_secret_sharing` — VSS commitments and zero-constant polynomial proactive refresh
 //! - `ml_dsa` — ML-DSA signatures (NIST FIPS 204)
 //!
-//! ## Ecosystem & Hardening (Phase 3)
+//! ## Domain & Infrastructure Cryptography
+//! - `space_satcom` — CCSDS SDLS-PQC framing, NatSatCom beam handover, GF(256) erasure FEC, Merkle-OTS
+//! - `energy_grid` — IEC 62351 substation guard, DER private aggregation, black-start quorum
+//! - `critical_domains` — PQ Double Ratchet, 5G/6G SUCI-PQC, TESLA broadcast auth, AEAD agility
 //! - `revocation` — Key revocation/blacklist (CRL-style mechanism)
 //! - `rotation` — Automatic key rotation (time/usage-based)
 //! - `differential_privacy` — Differential privacy for entropy collection
@@ -35,7 +39,9 @@ pub mod advanced_secret_sharing;
 pub mod audit;
 pub mod blockchain;
 pub mod confidential_computing;
+pub mod critical_domains;
 pub mod differential_privacy;
+pub mod energy_grid;
 pub mod entropy_inject;
 pub mod interop;
 pub mod kdf;
@@ -48,6 +54,7 @@ pub mod quantum_kernel;
 pub mod revocation;
 pub mod rotation;
 pub mod shamir;
+pub mod space_satcom;
 pub mod zero_copy;
 
 pub use advanced_secret_sharing::{
@@ -63,7 +70,15 @@ pub use blockchain::{
     AnchorRegistry, ContractError, DecentralizedPki, DpkiEntry, DpkiError, KeyAnchor,
     KeyAnchorError, OnChainVerificationResult, SimulatedContractAnchor, SmartContractAnchor,
 };
+pub use critical_domains::{
+    AeadAlgorithm, AgileEnvelope, CipherAgilityEngine, ConcealedSuci, CriticalDomainError,
+    PqDoubleRatchet, RatchetEnvelope, TelecomSuciPq, TeslaBroadcastAuth, TeslaPacket,
+};
 pub use differential_privacy::{DifferentialEntropyCollector, SpectreMeltdownDefender};
+pub use energy_grid::{
+    BlindedMeterReport, DerPrivateAggregator, DispatchApproval, EnergyGridError,
+    Iec62351SubstationGuard, MicrogridQuorumGuard, SubstationFrame,
+};
 pub use entropy_inject::EntropyCollector;
 pub use interop::{
     DidDocument, DidError, JwkError, PqcAlgorithm, PqcJwk, VerificationMethod,
@@ -87,6 +102,10 @@ pub use quantum_kernel::{Ciphertext, HybridEncryptor, KeyPair, Vault};
 pub use revocation::{RevocationList, RevocationReason};
 pub use rotation::{KeyMetadata, KeyRotationManager};
 pub use shamir::{reconstruct as shamir_reconstruct, split as shamir_split, Share};
+pub use space_satcom::{
+    BeamHandoverManager, BeamHandoverTicket, ErasureShard, Gf256ErasureCodec, MerkleOtsKeypair,
+    MerkleOtsSignature, SdlsFrame, SdlsFrameSealer, SpaceSatComError,
+};
 pub use zero_copy::ZeroCopyVault;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

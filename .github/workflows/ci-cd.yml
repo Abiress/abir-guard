@@ -3,6 +3,7 @@ name: CI/CD
 on:
   push:
     branches: [main, master]
+    tags: ['v*']
   pull_request:
     branches: [main, master]
 
@@ -33,7 +34,7 @@ jobs:
     - name: Assert test count
       run: |
         COUNT=$(pytest tests/ -q 2>&1 | grep -oP '\b\d+(?= passed)' | tail -1)
-        EXPECTED=188
+        EXPECTED=198
         echo "Python: $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
           echo "FAIL: Python test count mismatch"
@@ -74,7 +75,7 @@ jobs:
     - name: Assert test count
       run: |
         COUNT=$(cargo test --lib --release 2>&1 | grep -oP 'test result: ok\. \K\d+')
-        EXPECTED=182
+        EXPECTED=194
         echo "Rust: $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
           echo "FAIL: Rust test count mismatch"
@@ -288,7 +289,9 @@ jobs:
   # ─── Release ───
   release:
     needs: [test-python, test-rust, test-go, test-js, lint-python, security, doc-drift]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     name: "Release"
 
