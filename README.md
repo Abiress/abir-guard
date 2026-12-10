@@ -69,6 +69,27 @@
 
 ## Overview
 
+### What Is Abir Guard?
+
+Abir Guard is an open-source **post-quantum cryptographic security infrastructure** developed under **Artificial Quantum Dyson Intelligence Private Limited (AQDI)** ([aqdi.world](https://aqdi.world)), India, by **Abir Maheshwari** (Founder & Managing Director, AQDI). Rather than acting as a single-purpose wrapper around symmetric ciphers, Abir Guard provides an inspectable, multi-language cryptographic stack spanning Python, Rust, Go, and JavaScript to protect sensitive data against both today's memory/credential attacks and future *Harvest Now, Decrypt Later (HNDL)* adversaries powered by cryptographically relevant quantum computers.
+
+Abir Guard is designed for five primary operating environments:
+1. **Autonomous AI Agents & LLM Runtimes:** Isolating long-lived API keys, secrets, conversation state, and tool credentials behind per-message authenticated envelopes, fail-closed integrity checks, canary honeypot keys, multi-tenant RBAC, and prompt-injection screening before untrusted prompts reach privileged tools or external LLMs.
+2. **Post-Quantum Application & Key Infrastructure:** Providing explicit, policy-enforced cryptographic profiles across NIST FIPS 203 (`ML-KEM-512/768/1024`), FIPS 204 (`ML-DSA-44/65/87`), FIPS 205 (`SLH-DSA`), FIPS 180-4 / FIPS 202 hashes (`SHA-2`, `SHA-3`, `SHAKE`), and AEAD ciphers (`AES-256-GCM`, `AES-256-GCM-SIV`, `ChaCha20-Poly1305`) with zero silent PQ-to-classical downgrade.
+3. **Enterprise Cloud, DevSecOps & MCP Gateways:** Hardened Model Context Protocol (`MCP`) JSON-RPC and HTTP servers with bearer authentication and key-ID validation, Kubernetes sidecar/rotation specifications, AWS/GCP KMS envelope adapters, HashiCorp Vault Transit integration, TPM 2.0 sealing, YubiKey FIDO2/PIV integration, and OpenTelemetry instrumentation.
+4. **Space, Satellite & NatSatCom Links:** CCSDS 355.0-B Space Data Link Security (`SDLS`) framing with a 64-bit sliding anti-replay window for high-RTT orbital links, LEO/MEO/GEO spot-beam handover key ratchets, Cauchy `GF(256)` (`0x11d`) burst-fading erasure recovery, and stateful Winternitz-SHA256 Merkle firmware signatures.
+5. **Energy, Telecom, Avionics & Resilient Systems:** Sub-millisecond IEC 62351 / DNP3-SA substation command protection, zero-sum pairwise blinding (`Z_{2^64}`) for privacy-preserving DER smart-meter aggregation, `t`-of-`n` black-start microgrid quorum control, 5G/6G `SUCI-PQC` subscriber identity concealment, TESLA broadcast authentication for ADS-B/V2X, continuous `PqDoubleRatchet` messaging, and Shamir/VSS threshold secret sharing over `GF(251)`.
+
+### Design Principles & Engineering Guarantees
+
+- **Standards Over Custom Primitives:** All production key establishment, signatures, AEADs, hashes, and KDFs use audited algorithms (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `X25519`, `AES-GCM`, `AES-GCM-SIV`, `ChaCha20-Poly1305`, `SHA-2`, `SHA-3`, `SHAKE`, `HKDF`, `PBKDF2`, `Argon2id`) from vetted upstream implementations rather than bespoke cryptographic schemes.
+- **No Silent Cryptographic Downgrade:** Selecting a strict post-quantum profile (`ABIR-GUARD-HYBRID`, `POST-QUANTUM`, `HIGH-ASSURANCE`, `CNSA-2.0-INTEROP`) or `require_pq=True` fails closed with explicit exceptions if PQC bindings are absent.
+- **Key Lifecycle & Historical Decryption Integrity:** Automatic key rotation increments key versions and retains prior versioned private secrets (`(key_id, key_version)`) so existing ciphertexts remain readable until `remove_keypair()` or `revoke_key()` purges them and updates the HMAC-SHA256 CRL.
+- **Memory & Side-Channel Discipline:** Rust modules use ownership boundaries and `zeroize` wiping; ML-KEM encapsulation and decapsulation wrap a 200 ms monotonic latency watchdog (`SecurityException`); differential privacy entropy injection mixes calibrated Laplace noise into timing samples.
+- **Transparent Classification:** Every capability is explicitly classified in [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md) so implemented PQC primitives are never confused with software-simulated TEE, BB84 QKD, blockchain, or ZK-commitment modules, and standardized profiles are never misrepresented as CMVP-validated or NSA-approved.
+
+### Core Capability Matrix
+
 | Capability | Implementation |
 |---|---|
 | **Post-Quantum Core** | ML-KEM-512 / 768 / 1024 (FIPS 203 via `pqcrypto` 0.4.0 / `ml-kem`), ML-DSA-44 / 65 / 87 (FIPS 204 via `fips204`), SLH-DSA (FIPS 205 via `fips205` / `pqcrypto`), Winternitz-SHA256 Merkle-OTS; transcript-bound Hybrid X25519 + ML-KEM (`HKDF-SHA384`); AES-256-GCM, AES-256-GCM-SIV, ChaCha20-Poly1305 AEAD; dedicated `SHA-2`, `SHA-3`, `SHAKE` & optional non-NIST `BLAKE3` hashing; explicit `profiles` (`STANDARD`..`CNSA-2.0-INTEROP`). |
@@ -289,6 +310,38 @@ assert kem.decapsulate(ct, sec) == ss
 
 Use `ABIR_GUARD_REQUIRE_PQ=false` or `MLKEM1024(require_pq=False)` when classical X25519 fallback is explicitly desired on hosts without `pqcrypto` or `liboqs`.
 
+### Cryptographic Profiles, Signatures & Hashing
+
+```python
+from abir_guard import (
+    PROFILES,
+    PqcSigner,
+    Vault,
+    digest,
+    domain_separated_digest,
+    hkdf_derive,
+    pbkdf2_derive,
+    validate_negotiation,
+)
+
+# Enforce a non-downgradeable cryptographic profile (raises if pqcrypto absent)
+validate_negotiation("ABIR-GUARD-HYBRID", "ABIR-GUARD-CNSA-2.0-INTEROP")
+vault = Vault(profile="ABIR-GUARD-HYBRID")
+cnsa_meta = PROFILES["ABIR-GUARD-CNSA-2.0-INTEROP"]  # cnsa_2_0_aligned=True, nsa_approved=False
+
+# FIPS 204 ML-DSA-87 & FIPS 205 SLH-DSA post-quantum signatures (fail-closed)
+signer = PqcSigner("ML-DSA-87")
+pk, sk = signer.generate_keypair()
+sig = signer.sign(b"firmware-manifest-v3.6.0", sk)
+assert signer.verify(b"firmware-manifest-v3.6.0", sig, pk)
+
+# Dedicated Hash & KDF Subsystem (CNSA 2.0 retains SHA-384 / SHA-512)
+h384 = digest("SHA-384", b"transcript")
+h_dom = domain_separated_digest("SHA3-512", b"Abir-Guard-Doc", b"payload")
+ek = hkdf_derive(b"shared-secret-32-bytes-minimum!!", length=32, info=b"session", hash_algorithm="SHA-384")
+pk_fips = pbkdf2_derive(b"passphrase", b"0123456789abcdef", iterations=600_000, hash_algorithm="SHA-384")
+```
+
 ### Key Revocation, Rotation, FIPS 140-3, Entropy & Attestation
 
 - **Revocation (`abir_guard/revocation.py`)**: `RevocationList` maintains an HMAC-SHA256 signed CRL blocking compromised keys across `store()` and `retrieve()`.
@@ -302,12 +355,28 @@ Use `ABIR_GUARD_REQUIRE_PQ=false` or `MLKEM1024(require_pq=False)` when classica
 ## Rust CLI & Library
 
 ```rust
-use abir_guard::Vault;
+use abir_guard::{
+    digest, hybrid_transcript_combine, ml_kem_decapsulate_param, ml_kem_encapsulate_param,
+    ml_kem_keygen_param, validate_negotiation, HashAlgorithm, MlKemParameterSet,
+    PqcSignatureAlg, ProfileId, Vault,
+};
 
 let vault = Vault::new();
 let ct = vault.store(b"agent-1", b"secret data").unwrap();
 let plain = vault.retrieve(b"agent-1", &ct).unwrap();
 assert_eq!(plain, b"secret data");
+
+// Multi-parameter FIPS 203 KEM + FIPS 204/205 Signatures + CNSA 2.0 aligned hashes & profiles
+let _prof = validate_negotiation(ProfileId::Hybrid, ProfileId::Cnsa20Interop).unwrap();
+let (ek, dk) = ml_kem_keygen_param(MlKemParameterSet::MlKem1024);
+let (kem_ct, ss1) = ml_kem_encapsulate_param(MlKemParameterSet::MlKem1024, &ek).unwrap();
+let ss2 = ml_kem_decapsulate_param(MlKemParameterSet::MlKem1024, &kem_ct, &dk).unwrap();
+assert_eq!(ss1, ss2);
+
+let kp = PqcSignatureAlg::MlDsa87.generate_keypair().unwrap();
+let sig = PqcSignatureAlg::MlDsa87.sign(b"telemetry", &kp.secret_key).unwrap();
+assert!(PqcSignatureAlg::MlDsa87.verify(b"telemetry", &sig, &kp.public_key).unwrap());
+let sha384_hash = digest(HashAlgorithm::Sha384, b"telemetry", 48).unwrap();
 ```
 
 CLI subcommands include `init`, `encrypt`, `decrypt`, `shamir-split`, `shamir-join`, `mldsa-init`, `mldsa-sign`, and `mcp-server --mode stdio`.
