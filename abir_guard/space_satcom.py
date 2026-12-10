@@ -25,7 +25,7 @@ import hmac
 import secrets
 import struct
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, cast
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
@@ -428,13 +428,16 @@ class NatSatComBeamHandover:
         expected_mac = hmac.new(self._auth_key, payload, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(ticket.mac, expected_mac):
             raise ValueError("Invalid beam handover ticket MAC")
-        return HKDF(
-            algorithm=hashes.SHA256(),
-            length=32,
-            salt=b"Abir-Guard-NatSatCom-Handover-2026",
-            info=payload,
-            backend=default_backend(),
-        ).derive(self._root_key)
+        return cast(
+            bytes,
+            HKDF(
+                algorithm=hashes.SHA256(),
+                length=32,
+                salt=b"Abir-Guard-NatSatCom-Handover-2026",
+                info=payload,
+                backend=default_backend(),
+            ).derive(self._root_key),
+        )
 
 
 @dataclass

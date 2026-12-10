@@ -679,10 +679,10 @@ impl MerkleOtsKeypair {
 
         let mut auth_path = Vec::with_capacity(self.height);
         let mut pos = leaf_idx;
-        for level in 0..self.height {
+        for layer in self.layers.iter().take(self.height) {
             let sibling_is_right = (pos % 2) == 0;
             let sibling_idx = if sibling_is_right { pos + 1 } else { pos - 1 };
-            auth_path.push((self.layers[level][sibling_idx], sibling_is_right));
+            auth_path.push((layer[sibling_idx], sibling_is_right));
             pos /= 2;
         }
         Ok(MerkleOtsSignature {

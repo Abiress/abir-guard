@@ -24,7 +24,7 @@ import hmac
 import secrets
 import struct
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, cast
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
@@ -88,7 +88,7 @@ class PqDoubleRatchet:
 
     @property
     def public_key(self) -> bytes:
-        return self._dh_pub
+        return cast(bytes, self._dh_pub)
 
     def _kdf_chain(self, chain_key: bytes) -> Tuple[bytes, bytes]:
         msg_key = hmac.new(chain_key, b"\x01", hashlib.sha256).digest()
@@ -254,20 +254,23 @@ class TelecomSuciPq:
         nonce = base64.b64decode(suci.nonce)
         ct = base64.b64decode(suci.ciphertext)
         aad = f"{self.home_network_id}|{suci.scheme_id}".encode("utf-8")
-        return AESGCM(key).decrypt(nonce, ct, aad).decode("utf-8")
+        return cast(str, AESGCM(key).decrypt(nonce, ct, aad).decode("utf-8"))
 
     def derive_slice_key(self, session_secret: bytes, slice_type: str, nssai: str) -> bytes:
         if slice_type not in _VALID_SLICES:
             raise ValueError(f"Unsupported 5G/6G slice type: {slice_type}")
         if len(session_secret) < 16 or not nssai:
             raise ValueError("Invalid session_secret or NSSAI")
-        return HKDF(
-            algorithm=hashes.SHA256(),
-            length=32,
-            salt=b"Abir-Guard-5G-Slice-Isolation",
-            info=f"{self.home_network_id}|{slice_type}|{nssai}".encode("utf-8"),
-            backend=default_backend(),
-        ).derive(session_secret)
+        return cast(
+            bytes,
+            HKDF(
+                algorithm=hashes.SHA256(),
+                length=32,
+                salt=b"Abir-Guard-5G-Slice-Isolation",
+                info=f"{self.home_network_id}|{slice_type}|{nssai}".encode("utf-8"),
+                backend=default_backend(),
+            ).derive(session_secret),
+        )
 
 
 @dataclass
