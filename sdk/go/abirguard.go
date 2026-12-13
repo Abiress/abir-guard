@@ -32,7 +32,7 @@ import (
 )
 
 // Version of the Abir-Guard Go SDK.
-const Version = "3.8.0"
+const Version = "3.9.0"
 
 // Ciphertext represents encrypted data with its nonce, authentication tag,
 // and optional per-message Hybrid ML-KEM-1024 + X25519 encapsulation fields.

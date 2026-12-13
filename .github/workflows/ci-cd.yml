@@ -42,7 +42,7 @@ jobs:
     - name: Assert test count
       run: |
         COUNT=$(pytest tests/ -q 2>&1 | grep -oP '\b\d+(?= passed)' | tail -1)
-        EXPECTED=207
+        EXPECTED=208
         echo "Python: $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
           echo "FAIL: Python test count mismatch"
@@ -84,7 +84,7 @@ jobs:
     - name: Assert test count
       run: |
         COUNT=$(cargo test --lib --release 2>&1 | grep -oP 'test result: ok\. \K\d+')
-        EXPECTED=201
+        EXPECTED=202
         echo "Rust: $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
           echo "FAIL: Rust test count mismatch"
@@ -105,7 +105,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@v5
       with:
-        go-version: '1.24'
+        go-version: '1.25'
 
     - name: Run tests and fuzz smoke
       run: |
@@ -116,7 +116,7 @@ jobs:
     - name: Assert test count
       run: |
         COUNT=$(go test -v ./... 2>&1 | grep -c "^--- PASS")
-        EXPECTED=20
+        EXPECTED=21
         echo "Go: $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
           echo "FAIL: Go test count mismatch"
@@ -268,7 +268,7 @@ jobs:
     - name: Set up Go & Run govulncheck
       uses: actions/setup-go@v5
       with:
-        go-version: '1.24'
+        go-version: '1.25'
 
     - name: Run Go vulnerability scan (govulncheck)
       run: |

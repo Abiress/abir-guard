@@ -1,0 +1,29 @@
+{
+  "name": "@aqdi/abir-guard",
+  "version": "3.9.0",
+  "description": "Abir Guard JavaScript/TypeScript SDK for AES-256-GCM agent memory encryption, HKDF-SHA384 hybrid combiners, and MCP tool clients",
+  "main": "abir_guard.js",
+  "types": "abir_guard.d.ts",
+  "scripts": {
+    "test": "node abir_guard_test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Abiress/abir-guard.git",
+    "directory": "sdk/js"
+  },
+  "homepage": "https://aqdi.world",
+  "author": "Abir Maheshwari (Artificial Quantum Dyson Intelligence Private Limited)",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "post-quantum-cryptography",
+    "ai-agent-security",
+    "mcp",
+    "aes-256-gcm",
+    "hkdf-sha384",
+    "aqdi"
+  ]
+}

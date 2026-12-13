@@ -143,3 +143,52 @@ func TestPQCVaultPerMessageHybridAndVersionedRotation(t *testing.T) {
 		t.Fatal("expected PQC vault to reject stripped non-PQ downgrade ciphertext")
 	}
 }
+
+func TestMLDSA44And65And87Signatures(t *testing.T) {
+	msg := []byte("ABIR-GUARD-FIPS204-SIGNATURE-TEST")
+
+	kp44, err := GenerateMLDSA44()
+	if err != nil {
+		t.Fatalf("GenerateMLDSA44: %v", err)
+	}
+	sig44, err := SignMLDSA44(kp44.SecretKey, msg)
+	if err != nil {
+		t.Fatalf("SignMLDSA44: %v", err)
+	}
+	if !VerifyMLDSA44(kp44.PublicKey, msg, sig44) {
+		t.Fatal("VerifyMLDSA44 valid signature failed")
+	}
+	if VerifyMLDSA44(kp44.PublicKey, []byte("tampered"), sig44) {
+		t.Fatal("VerifyMLDSA44 accepted tampered message")
+	}
+
+	kp65, err := GenerateMLDSA65()
+	if err != nil {
+		t.Fatalf("GenerateMLDSA65: %v", err)
+	}
+	sig65, err := SignMLDSA65(kp65.SecretKey, msg)
+	if err != nil {
+		t.Fatalf("SignMLDSA65: %v", err)
+	}
+	if !VerifyMLDSA65(kp65.PublicKey, msg, sig65) {
+		t.Fatal("VerifyMLDSA65 valid signature failed")
+	}
+	if VerifyMLDSA65(kp65.PublicKey, msg, append([]byte{sig65[0] ^ 1}, sig65[1:]...)) {
+		t.Fatal("VerifyMLDSA65 accepted forged signature")
+	}
+
+	kp87, err := GenerateMLDSA87()
+	if err != nil {
+		t.Fatalf("GenerateMLDSA87: %v", err)
+	}
+	sig87, err := SignMLDSA87(kp87.SecretKey, msg)
+	if err != nil {
+		t.Fatalf("SignMLDSA87: %v", err)
+	}
+	if !VerifyMLDSA87(kp87.PublicKey, msg, sig87) {
+		t.Fatal("VerifyMLDSA87 valid signature failed")
+	}
+	if VerifyMLDSA87(kp87.PublicKey, msg, []byte("short-sig")) {
+		t.Fatal("VerifyMLDSA87 accepted malformed short signature")
+	}
+}

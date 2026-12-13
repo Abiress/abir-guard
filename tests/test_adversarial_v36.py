@@ -109,6 +109,21 @@ def test_cross_sdk_hybrid_transcript_kdf_vector() -> None:
     assert derived.hex() == vec["derived_hex"]
 
 
+def test_cross_sdk_mldsa87_signature_vector() -> None:
+    """Verify cross-SDK NIST FIPS 204 ML-DSA-87 signature vector (Python + Rust + Go)."""
+    data = json.loads(_VECTORS_PATH.read_text(encoding="utf-8"))
+    vec = data["mldsa87_fips204"]
+    pk = base64.b64decode(vec["pk_b64"])
+    sig = base64.b64decode(vec["sig_b64"])
+    msg = vec["message_ascii"].encode("ascii")
+    assert len(pk) == 2592
+    assert len(sig) == 4627
+    if _HAS_PQCRYPTO:
+        signer = PqcSigner("ML-DSA-87")
+        assert signer.verify(msg, sig, pk) is True
+        assert signer.verify(b"tampered", sig, pk) is False
+
+
 def test_cryptographic_profiles_and_downgrade_prevention() -> None:
     """Profiles enforce explicit non-downgrade policy and honest compliance metadata."""
     cnsa = PROFILES["ABIR-GUARD-CNSA-2.0-INTEROP"]

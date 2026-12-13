@@ -4,6 +4,16 @@ All notable changes to Abir-Guard are documented in this file. The format is bas
 
 ---
 
+## [3.9.0] - 2026-12-14
+
+### Added
+
+- **Pure-Go NIST FIPS 204 `ML-DSA-44 / 65 / 87` (`sdk/go/mldsa.go`):** Integrated `github.com/cloudflare/circl v1.6.5` (`mldsa44`, `mldsa65`, `mldsa87`) exposing `GenerateMLDSA44/65/87`, `SignMLDSA44/65/87`, and `VerifyMLDSA44/65/87`, upgrading `sdk/go/go.mod` and CI to Go `1.25`.
+- **Three-Language `ML-DSA-87` Cross-Verification KAT (`mldsa87_fips204`):** Added real signed `ML-DSA-87` wire test vector to [tests/vectors/crypto_vectors.json](tests/vectors/crypto_vectors.json) verified identically across Python (`pqcrypto`), Rust (`fips204`), and Go (`circl`).
+- **TypeScript SDK Declarations & Package Manifest (`sdk/js/abir_guard.d.ts`, `sdk/js/package.json`):** Added typed definitions for `AbirGuard`, `PQCAdapter`, `AbirGuardMCP`, `AbirGuardBrowserExtension`, and `deriveTranscriptKey`.
+
+---
+
 ## [3.8.0] - 2026-12-14
 
 ### Added

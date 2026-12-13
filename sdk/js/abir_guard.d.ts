@@ -1,0 +1,88 @@
+/**
+ * TypeScript declarations for the Abir-Guard JavaScript SDK (`v3.9.0`).
+ * Developed by Artificial Quantum Dyson Intelligence Private Limited (AQDI) — https://aqdi.world
+ */
+
+export const VERSION: string;
+
+export interface EncryptedEnvelope {
+  nonce: string;
+  ciphertext: string;
+  authTag: string;
+}
+
+export interface KeyPairInfo {
+  publicKey: string;
+  secretKey?: string;
+}
+
+export interface PQCProvider {
+  generateMlKemKeyPair?(): Promise<{ algorithm: string; publicKey: string; secretKey: string; simulated?: boolean }>;
+  encapsulate?(publicKeyB64: string): Promise<{ ciphertext: string; sharedSecret: string; simulated?: boolean }>;
+  decapsulate?(ciphertextB64: string, secretKeyB64: string): Promise<{ sharedSecret: string; simulated?: boolean }>;
+  generateMlDsaKeyPair?(): Promise<{ algorithm: string; publicKey: string; secretKey: string; simulated?: boolean }>;
+  mlDsaSign?(message: string | Buffer, secretKeyB64: string): Promise<{ signature: string; simulated?: boolean }>;
+  mlDsaVerify?(message: string | Buffer, signatureB64: string, publicKeyB64: string): Promise<boolean>;
+}
+
+export interface PQCAdapterOptions {
+  provider?: PQCProvider | null;
+  mode?: string;
+  requirePq?: boolean;
+}
+
+export interface AbirGuardOptions {
+  pqc?: PQCAdapterOptions;
+}
+
+export class PQCAdapter {
+  readonly provider: PQCProvider | null;
+  readonly mode: string;
+  readonly requirePq: boolean;
+  constructor(options?: PQCAdapterOptions);
+  generateMlKemKeyPair(): Promise<{ algorithm: string; publicKey: string; secretKey: string; simulated?: boolean }>;
+  encapsulate(publicKeyB64: string): Promise<{ ciphertext: string; sharedSecret: string; simulated?: boolean }>;
+  decapsulate(ciphertextB64: string, secretKeyB64: string): Promise<{ sharedSecret: string; simulated?: boolean }>;
+  generateMlDsaKeyPair(): Promise<{ algorithm: string; publicKey: string; secretKey: string; simulated?: boolean }>;
+  mlDsaSign(message: string | Buffer, secretKeyB64: string): Promise<{ signature: string; simulated?: boolean }>;
+  mlDsaVerify(message: string | Buffer, signatureB64: string, publicKeyB64: string): Promise<boolean>;
+}
+
+export class AbirGuard {
+  constructor(options?: AbirGuardOptions);
+  generateKeyPair(keyId: string): Promise<KeyPairInfo>;
+  encrypt(keyId: string, plaintext: string | Buffer): Promise<EncryptedEnvelope>;
+  decrypt(keyId: string, envelope: EncryptedEnvelope): Promise<string>;
+  generateMlKemKeyPair(): Promise<{ algorithm: string; publicKey: string; secretKey: string; simulated?: boolean }>;
+  kemEncapsulate(publicKeyB64: string): Promise<{ ciphertext: string; sharedSecret: string; simulated?: boolean }>;
+  kemDecapsulate(ciphertextB64: string, secretKeyB64: string): Promise<{ sharedSecret: string; simulated?: boolean }>;
+  generateMlDsaKeyPair(): Promise<{ algorithm: string; publicKey: string; secretKey: string; simulated?: boolean }>;
+  mlDsaSign(message: string | Buffer, secretKeyB64: string): Promise<{ signature: string; simulated?: boolean }>;
+  mlDsaVerify(message: string | Buffer, signatureB64: string, publicKeyB64: string): Promise<boolean>;
+}
+
+export class AbirGuardBrowserExtension {
+  constructor(vault?: AbirGuard);
+  encryptForStorage(keyId: string, value: unknown): Promise<EncryptedEnvelope>;
+  decryptFromStorage(keyId: string, envelope: EncryptedEnvelope): Promise<unknown>;
+}
+
+export class AbirGuardMCP {
+  constructor(portOrOptions?: number | { host?: string; port?: number; https?: boolean; apiKey?: string }, apiKey?: string | null);
+  request(method: string, params: Record<string, unknown>): Promise<unknown>;
+  generateKeyPair(keyId: string): Promise<unknown>;
+  encrypt(keyId: string, data: string): Promise<unknown>;
+  decrypt(keyId: string, ciphertext: EncryptedEnvelope): Promise<unknown>;
+}
+
+export function deriveTranscriptKey(
+  mlSs: Buffer,
+  xSs: Buffer,
+  mlPk: Buffer,
+  xPk: Buffer,
+  mlCt: Buffer,
+  xCt: Buffer,
+  context?: Buffer
+): Buffer;
+
+export default AbirGuard;

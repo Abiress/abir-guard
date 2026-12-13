@@ -32,6 +32,11 @@ type crossVectors struct {
 		ContextASCII string `json:"context_ascii"`
 		DerivedHex   string `json:"derived_hex"`
 	} `json:"hybrid_transcript_kdf"`
+	MLDSA87FIPS204 struct {
+		MessageASCII string `json:"message_ascii"`
+		PKB64        string `json:"pk_b64"`
+		SigB64       string `json:"sig_b64"`
+	} `json:"mldsa87_fips204"`
 }
 
 func TestCrossLanguageVectorCompatibility(t *testing.T) {
@@ -99,6 +104,21 @@ func TestCrossLanguageVectorCompatibility(t *testing.T) {
 	}
 	if hex.EncodeToString(derived) != vec.HybridTranscriptKDF.DerivedHex {
 		t.Fatalf("hybrid transcript KDF mismatch: got %s, want %s", hex.EncodeToString(derived), vec.HybridTranscriptKDF.DerivedHex)
+	}
+
+	dsaPK, err := base64.StdEncoding.DecodeString(vec.MLDSA87FIPS204.PKB64)
+	if err != nil {
+		t.Fatalf("decode mldsa87 pk: %v", err)
+	}
+	dsaSig, err := base64.StdEncoding.DecodeString(vec.MLDSA87FIPS204.SigB64)
+	if err != nil {
+		t.Fatalf("decode mldsa87 sig: %v", err)
+	}
+	if !VerifyMLDSA87(dsaPK, []byte(vec.MLDSA87FIPS204.MessageASCII), dsaSig) {
+		t.Fatal("Go VerifyMLDSA87 failed on cross-SDK FIPS 204 vector")
+	}
+	if VerifyMLDSA87(dsaPK, []byte("tampered"), dsaSig) {
+		t.Fatal("Go VerifyMLDSA87 accepted tampered cross-SDK message")
 	}
 }
 

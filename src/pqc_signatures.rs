@@ -326,4 +326,20 @@ mod tests {
         assert!(PqcSignatureAlg::MlDsa87.is_cnsa2_compatible());
         assert!(!PqcSignatureAlg::MlDsa65.is_cnsa2_compatible());
     }
+
+    #[test]
+    fn test_cross_sdk_mldsa87_vector_verifies_and_rejects_tamper() {
+        use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+        let raw = include_str!("../tests/vectors/crypto_vectors.json");
+        let parsed: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let vec = &parsed["mldsa87_fips204"];
+        let msg = vec["message_ascii"].as_str().unwrap().as_bytes();
+        let pk = B64.decode(vec["pk_b64"].as_str().unwrap()).unwrap();
+        let sig = B64.decode(vec["sig_b64"].as_str().unwrap()).unwrap();
+
+        assert!(PqcSignatureAlg::MlDsa87.verify(msg, &sig, &pk).unwrap());
+        assert!(!PqcSignatureAlg::MlDsa87
+            .verify(b"tampered-cross-sdk-msg", &sig, &pk)
+            .unwrap());
+    }
 }

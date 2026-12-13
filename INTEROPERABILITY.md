@@ -13,6 +13,7 @@
 | AES-256-GCM Envelope (12B nonce + 16B tag) | **Exact Match** | **Exact Match** | **Exact Match** | **Exact Match** |
 | Canonical SHA-256 / SHA-384 / SHA-512 / SHA3-256 KATs | Verified (`test_adversarial_v36.py`) | Verified (`hashing.rs`) | Verified (`abirguard_interop_test.go`) | Verified (`abir_guard_test.js`) |
 | `crypto/mlkem` (FIPS 203 `ML-KEM-768/1024`) & Hybrid `X25519 + ML-KEM-1024` | Verified (`ml_kem.py`) | Verified (`quantum_kernel.rs`) | **Native stdlib `crypto/mlkem` + `NewPQCVault` (`pqc.go`, `abirguard.go`)** | `deriveTranscriptKey` (`HKDF-SHA384`) + provider fallback |
-| PQC Signatures (`ML-DSA`, `SLH-DSA`) | Via `pqcrypto` 0.4.0 | Native (`fips204`, `fips205`) | Not implemented (KEM/AES only) | Provider-injected adapter |
+| PQC Signatures (`ML-DSA-44/65/87`) | Via `pqcrypto` 0.4.0 | Native (`fips204`) | **Native pure-Go (`circl` `mldsa44/65/87`, FIPS 204)** | Provider-injected adapter |
+| PQC Signatures (`SLH-DSA`) | Via `pqcrypto` 0.4.0 | Native (`fips205`) | Not implemented (`SLH-DSA` in Python/Rust) | — |
 
-All four SDKs verify the shared `cross_sdk_envelope`, `hashes_nist_abc`, `pbkdf2_hmac_sha256`, and `hybrid_transcript_kdf` (`HKDF-SHA384`) vectors (`test_cross_sdk_hybrid_transcript_kdf_vector`, Rust unit KATs, `TestCrossLanguageVectorCompatibility`, and `sdk/js/abir_guard_test.js`). The Go module path is `github.com/Abiress/abir-guard/sdk/go` (`sdk/go/go.mod`, requiring Go 1.24+).
+All four SDKs verify `cross_sdk_envelope`, `hashes_nist_abc`, `pbkdf2_hmac_sha256`, and `hybrid_transcript_kdf` (`HKDF-SHA384`), and Python, Rust, and Go verify bit-identical NIST FIPS 204 `mldsa87_fips204` signatures ([tests/vectors/crypto_vectors.json](tests/vectors/crypto_vectors.json)). The Go module path is `github.com/Abiress/abir-guard/sdk/go` (`sdk/go/go.mod`, requiring Go 1.25+).
