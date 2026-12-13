@@ -20,6 +20,20 @@ class ComplianceProof:
 
 
 class ZkComplianceProver:
+    """Simulated hash-commitment compliance prover for local and CI workflows."""
+
+    is_simulated: bool = True
+
+    @classmethod
+    def production_factory(cls, allow_simulated: bool = False) -> "ZkComplianceProver":
+        """Fail-closed constructor for production callers."""
+        if not allow_simulated:
+            raise RuntimeError(
+                "ZkComplianceProver is simulated hash-commitment only; "
+                "pass allow_simulated=True only for non-production tests."
+            )
+        return cls()
+
     def create_proof(self, plaintext: bytes, ciphertext: bytes, policy_id: str) -> ComplianceProof:
         plaintext_digest = hashlib.sha256(plaintext).hexdigest()
         ciphertext_digest = hashlib.sha256(ciphertext).hexdigest()

@@ -15,7 +15,7 @@
 
 ## Next Milestones (`v3.7.0` -> `v4.0.0`)
 
-1. **Go & JS Native PQC Parity:** Evaluate pure-Go `ML-KEM` / `ML-DSA` bindings and migrate `sdk/go/go.mod` module path cleanly to `github.com/Abiress/abir-guard/sdk/go`.
-2. **Persistent Stateful Signature Counters & Hardware Drivers:** Add rollback-safe monotonic state storage for LMS/XMSS/Merkle-OTS keys, native PKCS#11 HSM execution, native `tpm2-pytss` sealing, and real SGX DCAP / SEV-SNP FFI attestation.
+1. **Go & JS Native PQC Parity:** Evaluate pure-Go `ML-KEM` / `ML-DSA` bindings (`sdk/go/go.mod` aligned to `github.com/Abiress/abir-guard/sdk/go`) and native WebAssembly/N-API PQC bindings for JavaScript/TypeScript.
+2. **Hardware Drivers & Native Enclave FFI:** Implement native PKCS#11 HSM execution, native `tpm2-pytss` sealing, and real SGX DCAP / SEV-SNP FFI attestation (building on persisted monotonic leaf state in `MerkleOtsSigner` and fail-closed `production_factory` guards).
 3. **FN-DSA Tracking:** Integrate FN-DSA parameter sets only after NIST finalizes FIPS 206.
 4. **Independent Third-Party Cryptographic & Penetration Audit:** Engage external assessors for formal cryptographic review, side-channel assessment, and laboratory validation preparation.

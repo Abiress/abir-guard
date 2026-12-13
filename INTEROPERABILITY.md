@@ -14,4 +14,4 @@
 | Canonical SHA-256 / SHA-384 / SHA-512 / SHA3-256 KATs | Verified (`test_adversarial_v36.py`) | Verified (`hashing.rs`) | Verified (`abirguard_interop_test.go`) | Verified (`abir_guard_test.js`) |
 | PQC Primitives (`ML-KEM`, `ML-DSA`, `SLH-DSA`) | Via `pqcrypto` 0.4.0 | Native (`ml-kem`, `fips204`, `fips205`) | Not implemented (classical only) | Provider-injected adapter |
 
-All four SDKs verify the shared `cross_sdk_envelope` vector in automated tests (`test_nist_kat_and_cross_sdk_vectors`, `TestCrossLanguageVectorCompatibility`, and `sdk/js/abir_guard_test.js`).
+All four SDKs verify the shared `cross_sdk_envelope` vector in automated tests (`test_nist_kat_and_cross_sdk_vectors`, `TestCrossLanguageVectorCompatibility`, and `sdk/js/abir_guard_test.js`). The Go module path is `github.com/Abiress/abir-guard/sdk/go` (`sdk/go/go.mod`).

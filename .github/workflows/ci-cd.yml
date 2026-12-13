@@ -39,7 +39,7 @@ jobs:
     - name: Assert test count
       run: |
         COUNT=$(pytest tests/ -q 2>&1 | grep -oP '\b\d+(?= passed)' | tail -1)
-        EXPECTED=204
+        EXPECTED=206
         echo "Python: $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
           echo "FAIL: Python test count mismatch"
@@ -248,12 +248,13 @@ jobs:
         pip install --upgrade pip setuptools filelock urllib3 certifi idna cryptography
         pip install -e .
 
-    - name: Run pip-audit & Bandit SAST
+    - name: Run pip-audit, Bandit SAST & Secret Scan
       run: |
-        pip install --upgrade pip-audit bandit filelock setuptools urllib3 certifi idna
+        pip install --upgrade pip-audit bandit detect-secrets filelock setuptools urllib3 certifi idna
         pip-audit --skip-editable
         pip-audit --skip-editable --format cyclonedx-json --output sbom-python.json
         bandit -r abir_guard/ -ll
+        detect-secrets scan --disable-plugin KeywordDetector --disable-plugin HexHighEntropyString --disable-plugin Base64HighEntropyString --exclude-files '(^\.git/|Cargo\.lock$)' | python3 -c "import json,sys; d=json.load(sys.stdin); res=d.get('results',{}); print('Secret findings:', res); sys.exit(1 if res else 0)"
 
     - name: Upload SBOM artifact
       uses: actions/upload-artifact@v4

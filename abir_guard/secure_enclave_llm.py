@@ -20,6 +20,22 @@ class AttestationEvidence:
 class SecureEnclaveLLM:
     """Simulated attested inference gate usable in local and CI pipelines."""
 
+    is_simulated: bool = True
+
+    @classmethod
+    def production_factory(
+        cls,
+        allow_simulated: bool = False,
+        max_age_seconds: int = 300,
+    ) -> "SecureEnclaveLLM":
+        """Fail-closed factory rejecting simulated enclaves unless explicitly allowed."""
+        if not allow_simulated:
+            raise RuntimeError(
+                "SecureEnclaveLLM is a simulated enclave gate; "
+                "pass allow_simulated=True only for testing."
+            )
+        return cls(max_age_seconds=max_age_seconds)
+
     def __init__(self, max_age_seconds: int = 300) -> None:
         self.max_age_seconds = max_age_seconds
         self._providers: Dict[str, str] = {

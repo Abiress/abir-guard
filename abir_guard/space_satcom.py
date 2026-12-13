@@ -22,10 +22,13 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
+import os
 import secrets
 import struct
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple, cast
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple, Union, cast
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
@@ -454,7 +457,12 @@ class MerkleOtsSigner:
 
     _W_STEPS = 15  # w = 4 bits -> values 0..15 -> 15 hash steps max
 
-    def __init__(self, height: int = 3, master_seed: Optional[bytes] = None) -> None:
+    def __init__(
+        self,
+        height: int = 3,
+        master_seed: Optional[bytes] = None,
+        state_file: Optional[Union[str, Path]] = None,
+    ) -> None:
         if not (1 <= height <= 10):
             raise ValueError("Merkle height must be between 1 and 10")
         self.height = height
@@ -463,6 +471,7 @@ class MerkleOtsSigner:
         if len(self._seed) < 16:
             raise ValueError("master_seed must be at least 16 bytes")
         self._next_leaf = 0
+        self._state_file: Optional[Path] = Path(state_file) if state_file is not None else None
         self._leaf_hashes: List[bytes] = []
         for idx in range(self.capacity):
             pks = [
@@ -472,6 +481,73 @@ class MerkleOtsSigner:
             self._leaf_hashes.append(leaf_h)
         self._layers: List[List[bytes]] = self._build_tree(self._leaf_hashes)
         self.root: bytes = self._layers[-1][0]
+        self._state_key: bytes = hashlib.sha256(
+            b"ABIR_MERKLE_STATE|" + self._seed + self.root
+        ).digest()
+        if self._state_file is not None:
+            self._load_or_init_state()
+
+    def _state_tag(self, next_leaf: int) -> str:
+        msg = f"{self.root.hex()}:{self.height}:{next_leaf}".encode("utf-8")
+        return hmac.new(self._state_key, msg, hashlib.sha256).hexdigest()
+
+    def _load_or_init_state(self) -> None:
+        assert self._state_file is not None
+        if not self._state_file.exists():
+            self._persist_state()
+            return
+        try:
+            raw = self._state_file.read_text(encoding="utf-8")
+            data = json.loads(raw)
+        except Exception as exc:
+            raise ValueError(
+                "Corrupted or unreadable MerkleOtsSigner state file; refusing leaf reuse"
+            ) from exc
+        if not isinstance(data, dict):
+            raise ValueError("Invalid MerkleOtsSigner state format; refusing leaf reuse")
+        root_hex = data.get("root_hex")
+        height = data.get("height")
+        next_leaf = data.get("next_leaf")
+        tag = data.get("tag")
+        if (
+            root_hex != self.root.hex()
+            or height != self.height
+            or not isinstance(next_leaf, int)
+            or isinstance(next_leaf, bool)
+            or not (0 <= next_leaf <= self.capacity)
+            or not isinstance(tag, str)
+        ):
+            raise ValueError("Mismatched or tampered MerkleOtsSigner state; refusing leaf reuse")
+        expected_tag = self._state_tag(next_leaf)
+        if not hmac.compare_digest(tag, expected_tag):
+            raise ValueError(
+                "MerkleOtsSigner state integrity check failed; refusing potential leaf reuse"
+            )
+        self._next_leaf = next_leaf
+
+    def _persist_state(self) -> None:
+        if self._state_file is None:
+            return
+        self._state_file.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(
+            {
+                "root_hex": self.root.hex(),
+                "height": self.height,
+                "next_leaf": self._next_leaf,
+                "tag": self._state_tag(self._next_leaf),
+            },
+            sort_keys=True,
+        ).encode("utf-8")
+        tmp_path = self._state_file.with_name(
+            f".{self._state_file.name}.{secrets.token_hex(6)}.tmp"
+        )
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, payload)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp_path, self._state_file)
 
     def _ots_secret(self, leaf_idx: int, chain_idx: int) -> bytes:
         return hashlib.sha256(
@@ -519,6 +595,7 @@ class MerkleOtsSigner:
             raise RuntimeError("Merkle OTS key exhausted; provision a new tree root")
         leaf_idx = self._next_leaf
         self._next_leaf += 1
+        self._persist_state()
 
         digits = self._digest_nibbles(message)
         sig_blocks = []

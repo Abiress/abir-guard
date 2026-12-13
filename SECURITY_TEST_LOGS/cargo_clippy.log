@@ -1,4 +1,4 @@
-# UTC: 2026-12-10T01:23:47Z | Command: cargo clippy -- -D warnings
+# Timestamp: 2026-12-13T21:37:14Z | Base Commit: ec30234
+$ cargo fmt -- --check && cargo clippy -- -D warnings
     Checking abir_guard v3.6.0 (/home/abir/ai_dev/abir_guard)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.07s
-# Exit: 0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.99s

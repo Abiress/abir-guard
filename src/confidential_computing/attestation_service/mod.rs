@@ -157,6 +157,9 @@ pub struct AttestationService {
 }
 
 impl AttestationService {
+    /// Explicit simulation marker: local structural policy evaluator without live hardware DCAP/TrustZone roots.
+    pub const IS_SIMULATED: bool = true;
+
     /// Create service with default policy set.
     pub fn new() -> Self {
         Self::default()

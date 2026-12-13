@@ -1,3 +1,3 @@
-module github.com/abir-guard/abir-guard/sdk/go
+module github.com/Abiress/abir-guard/sdk/go
 
 go 1.21

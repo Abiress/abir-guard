@@ -1,5 +1,7 @@
-# UTC: 2026-12-10T01:25:06Z | Command: ruff + mypy
+# Timestamp: 2026-12-13T21:36:41Z | Base Commit: ec30234
+$ .venv/bin/ruff check abir_guard/ tests/test_adversarial_v36.py && .venv/bin/ruff format --check abir_guard/ tests/test_adversarial_v36.py && .venv/bin/mypy abir_guard/ --ignore-missing-imports --no-site-packages
+ruff 0.15.12
+mypy 2.0.0 (compiled: yes)
 All checks passed!
-41 files already formatted
+42 files already formatted
 Success: no issues found in 41 source files
-# Exit: 0

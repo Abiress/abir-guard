@@ -149,6 +149,9 @@ pub struct Bb84Simulator {
 }
 
 impl Bb84Simulator {
+    /// Explicit simulation marker: software-only QKD channel model.
+    pub const IS_SIMULATED: bool = true;
+
     pub fn new(params: QkdParameters, channel: QuantumChannel) -> Result<Self, QkdError> {
         if params.qubit_count == 0 {
             return Err(QkdError::EmptyTransmission);

@@ -71,6 +71,9 @@ pub struct SimulatedContractAnchor {
 }
 
 impl SimulatedContractAnchor {
+    /// Explicit simulation marker: in-process registry rather than a remote ledger node.
+    pub const IS_SIMULATED: bool = true;
+
     /// Create a fresh simulated anchor with block height 0.
     pub fn new() -> Self {
         Self::default()

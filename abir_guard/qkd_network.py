@@ -21,9 +21,27 @@ class QkdSession:
 
 
 class Bb84Network:
-    """Simple BB84 channel with configurable noise for key exchange tests."""
+    """Simple simulated BB84 channel with configurable noise for key exchange tests."""
+
+    is_simulated: bool = True
+
+    @classmethod
+    def production_factory(
+        cls,
+        allow_simulated: bool = False,
+        noise_rate: float = 0.02,
+        acceptance_qber: float = 0.11,
+    ) -> "Bb84Network":
+        """Fail-closed factory rejecting simulated BB84 QKD unless explicitly allowed."""
+        if not allow_simulated:
+            raise QkdNetworkError(
+                "Bb84Network is a software QKD simulator; pass allow_simulated=True "
+                "only for non-production tests."
+            )
+        return cls(noise_rate=noise_rate, acceptance_qber=acceptance_qber)
 
     def __init__(self, noise_rate: float = 0.02, acceptance_qber: float = 0.11):
+        self.is_simulated = True
         if not (0.0 <= noise_rate < 1.0):
             raise ValueError("noise_rate must be in [0,1)")
         if not (0.0 < acceptance_qber < 1.0):
