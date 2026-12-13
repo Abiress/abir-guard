@@ -4,6 +4,16 @@ All notable changes to Abir-Guard are documented in this file. The format is bas
 
 ---
 
+## [4.0.0] - 2026-12-14
+
+### Added
+
+- **Real JavaScript NIST FIPS 203 & 204 Provider (`NoblePQCProvider` in `sdk/js/abir_guard.js`):** Added `@noble/post-quantum` `0.8.0` (`ml_kem512/768/1024`, `ml_dsa44/65/87`) provider class compatible with strict `new AbirGuard({ pqc: { provider: new NoblePQCProvider(), requirePq: true } })`, achieving four-language (`Python` + `Rust` + `Go` + `JS`) cross-verification on the shared `mldsa87_fips204` signature KAT vector.
+- **Third-Party Audit Readiness Package (`THIRD_PARTY_AUDIT_BRIEF.md`):** Published priority audit targets, critical security invariants, explicit scope boundaries, and reproducible commands for commissioning an independent external assessor (confirming explicitly that an external third-party audit has not yet occurred).
+- **CI Node 22 LTS & `npm audit` Gate (`.github/workflows/ci-cd.yml`):** Upgraded JavaScript CI job to Node `22` with `npm ci` (`sdk/js/package-lock.json`) and `npm audit --audit-level=high`.
+
+---
+
 ## [3.9.0] - 2026-12-14
 
 ### Added

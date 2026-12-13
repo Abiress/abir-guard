@@ -1,4 +1,4 @@
-# Abir-Guard v3.9.0 — Open-Source Post-Quantum Cryptography & Infrastructure Security SDK
+# Abir-Guard v4.0.0 — Open-Source Post-Quantum Cryptography & Infrastructure Security SDK
 
 <p align="center">
   <strong>Abir Guard — Open-source post-quantum cryptographic security for AI agents, encrypted memory, application secrets and secure infrastructure.</strong>
@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/version-3.9.0-blue?style=for-the-badge&logo=github" alt="Version 3.9.0"></a>
+  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/version-4.0.0-blue?style=for-the-badge&logo=github" alt="Version 4.0.0"></a>
   <a href="https://pypi.org/project/abir-guard/"><img src="https://img.shields.io/pypi/v/abir-guard?style=for-the-badge&logo=pypi&logoColor=white&label=PyPI" alt="PyPI"></a>
   <a href="https://crates.io/crates/abir_guard"><img src="https://img.shields.io/crates/v/abir_guard?style=for-the-badge&logo=rust&logoColor=white&label=crates.io" alt="crates.io"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Python-3.10%2B-green?style=for-the-badge&logo=python" alt="Python 3.10+"></a>
@@ -93,7 +93,7 @@ Abir Guard is designed for five primary operating environments:
 | Capability | Implementation |
 |---|---|
 | **Post-Quantum Core** | ML-KEM-512 / 768 / 1024 (FIPS 203 via `pqcrypto` 0.4.0 / `ml-kem`), ML-DSA-44 / 65 / 87 (FIPS 204 via `fips204`), SLH-DSA (FIPS 205 via `fips205` / `pqcrypto`), Winternitz-SHA256 Merkle-OTS; transcript-bound Hybrid X25519 + ML-KEM (`HKDF-SHA384`); AES-256-GCM, AES-256-GCM-SIV, ChaCha20-Poly1305 AEAD; dedicated `SHA-2`, `SHA-3`, `SHAKE` & optional non-NIST `BLAKE3` hashing; explicit `profiles` (`STANDARD`..`CNSA-2.0-INTEROP`). |
-| **Multi-Language Stack** | Python 3.10+, Rust 1.85+, Go 1.25+ (`crypto/mlkem` + `circl` ML-DSA-44/65/87 + `NewPQCVault` + AES-256-GCM), JavaScript/TypeScript (`abir_guard.d.ts`, Node.js 18+), Docker, WASM edge targets. |
+| **Multi-Language Stack** | Python 3.10+, Rust 1.85+, Go 1.25+ (`crypto/mlkem` + `circl` ML-DSA-44/65/87 + `NewPQCVault` + AES-256-GCM), JavaScript/TypeScript (`@noble/post-quantum` `NoblePQCProvider`, `abir_guard.d.ts`, Node.js 20.19+/22 LTS), Docker, WASM edge targets. |
 | **Space & NatSatCom** | CCSDS 355.0-B SDLS-PQC framing with 64-bit sliding anti-replay window, LEO/MEO/GEO spot-beam handover key ratchet, Cauchy `GF(256)` (`0x11d`) burst-fading erasure coding, Merkle-OTS firmware signing. |
 | **Energy & Smart Grid** | IEC 62351 / DNP3-SA ChaCha20-Poly1305 substation guard with latency freshness gates, zero-sum `Z_{2^64}` smart-meter / DER privacy aggregation, `t`-of-`n` black-start microgrid quorum dispatch. |
 | **Telecom, V2X & Tactical** | Continuous forward-secure `PqDoubleRatchet`, 5G/6G/NTN SUCI-PQC identity concealment + slice isolation KDF, TESLA one-way SHA-256 broadcast auth for ADS-B / V2X, multi-cipher AEAD agility. |
@@ -178,7 +178,7 @@ graph TB
 | Python | 3.10+ | 3.10, 3.11, 3.12, 3.13, 3.14 |
 | Rust | 1.85+ | `x86_64-unknown-linux-gnu`, `x86_64-apple-darwin`, `x86_64-pc-windows-msvc` |
 | Go | 1.25+ | Linux, macOS, Windows |
-| Node.js | 18+ | Node.js 18/20/22, Modern Browsers (WebCrypto) |
+| Node.js | 20.19+ / 22 LTS | Node.js 20.19+/22/24, Modern Browsers (WebCrypto) |
 
 ### Python SDK
 
@@ -215,7 +215,8 @@ go test -v -race ./...
 ### JavaScript SDK
 
 ```bash
-node sdk/js/abir_guard_test.js
+cd sdk/js
+npm ci && npm test && npm audit
 ```
 
 ### Docker
@@ -411,12 +412,18 @@ ok := abirguard.VerifyMLDSA87(dsaKP.PublicKey, []byte("firmware-release"), sig)
 ## JavaScript SDK
 
 ```javascript
-const { AbirGuard, AbirGuardMCP } = require('./sdk/js/abir_guard');
+const { AbirGuard, NoblePQCProvider, AbirGuardMCP } = require('./sdk/js/abir_guard');
 
-const vault = new AbirGuard({ pqc: { requirePq: false } });
+// Strict mode with real NIST FIPS 203 ML-KEM-1024 & FIPS 204 ML-DSA-87 (@noble/post-quantum)
+const vault = new AbirGuard({
+  pqc: { provider: new NoblePQCProvider({ kem: 'ml_kem1024', dsa: 'ml_dsa87' }), requirePq: true },
+});
 await vault.generateKeyPair('agent-1');
-const { ciphertext, nonce, authTag } = await vault.encrypt('agent-1', 'API_KEY=sk-...');
-const plaintext = await vault.decrypt('agent-1', { ciphertext, nonce, authTag });
+const envelope = await vault.encrypt('agent-1', 'API_KEY=sk-...');
+const plaintext = await vault.decrypt('agent-1', envelope);
+
+const kemKeys = await vault.generateMlKemKeyPair();
+const dsaKeys = await vault.generateMlDsaKeyPair();
 
 const mcp = new AbirGuardMCP({ port: 9090, apiKey: 'your-secret-key' });
 ```
@@ -594,14 +601,14 @@ docker run -d --name abir-guard -p 9090:9090 \
 
 | Indicator | Current Verified State |
 |---|---|
-| **Latest Version** | `v3.9.0` (synchronized across Python, Rust, Go, JavaScript/TS, `Cargo.toml`, `pyproject.toml`, `CITATION.cff`) |
-| **Latest Verified CI** | GitHub Actions workflow runs Python (`3.10`, `3.12`), Rust (`fmt`, `clippy`, `202` lib tests), Go (`1.25`, `-race` + fuzz, `govulncheck`), JS (`4-SDK` KATs), Doc Drift, Docker, `cargo audit`, `pip-audit`, CycloneDX + Syft SPDX SBOMs, `bandit`, and `detect-secrets` |
-| **Supported Languages** | Python `3.10+`, Rust `1.85+`, Go `1.25+` (`crypto/mlkem` + `circl` ML-DSA-44/65/87 + `NewPQCVault`), JavaScript / TypeScript (`abir_guard.d.ts`, Node.js `18+`) |
+| **Latest Version** | `v4.0.0` (synchronized across Python, Rust, Go, JavaScript/TS, `Cargo.toml`, `pyproject.toml`, `CITATION.cff`) |
+| **Latest Verified CI** | GitHub Actions workflow runs Python (`3.10`, `3.12`), Rust (`fmt`, `clippy`, `202` lib tests), Go (`1.25`, `-race` + fuzz, `govulncheck`), JS (`Node 22`, `@noble/post-quantum` + `npm audit` + `4-SDK` KATs), Doc Drift, Docker, `cargo audit`, `pip-audit`, CycloneDX + Syft SPDX SBOMs, `bandit`, and `detect-secrets` |
+| **Supported Languages** | Python `3.10+`, Rust `1.85+`, Go `1.25+` (`crypto/mlkem` + `circl` ML-DSA-44/65/87 + `NewPQCVault`), JavaScript / TypeScript (`NoblePQCProvider`, `abir_guard.d.ts`, Node.js `20.19+`) |
 | **Cryptographic Profiles** | `ABIR-GUARD-STANDARD`, `ABIR-GUARD-HYBRID`, `ABIR-GUARD-POST-QUANTUM`, `ABIR-GUARD-HIGH-ASSURANCE`, `ABIR-GUARD-CNSA-2.0-INTEROP` (`profiles.py`, `profiles.rs`) |
-| **NIST Standardized PQC Active** | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `SHA-2`, `SHA-3`, `SHAKE` (`hashing.py`, `hashing.rs`, `pqc_signatures.py`, `pqc_signatures.rs`, `sdk/go/pqc.go`, `sdk/go/mldsa.go`) |
-| **Local Assessment Suite (`2026-12-14`)** | Rust: `202 passed` (`cargo test --lib --release`) · Python: `207 passed, 1 skipped` (`208` total) · Go: `20 unit + 632,315 fuzz runs` (`-race`) · JS: passing (`4-SDK` KATs) · `cargo audit`: `0` CVEs · `pip-audit`: `0` CVEs · `bandit -ll`: `0` Med/High |
-| **Evidence & Reports** | [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) · [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md) · [SECURITY_REMEDIATION_LOG.md](SECURITY_REMEDIATION_LOG.md) · [SECURITY_TEST_LOGS/](SECURITY_TEST_LOGS/) · [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md) |
-| **Independent External Audit** | **Not yet conducted** — no independent third-party penetration test or formal external cryptographic audit has taken place |
+| **NIST Standardized PQC Active** | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `SHA-2`, `SHA-3`, `SHAKE` (`hashing.py`, `hashing.rs`, `pqc_signatures.py`, `pqc_signatures.rs`, `sdk/go/pqc.go`, `sdk/go/mldsa.go`, `sdk/js/abir_guard.js`) |
+| **Local Assessment Suite (`2026-12-14`)** | Rust: `202 passed` (`cargo test --lib --release`) · Python: `207 passed, 1 skipped` (`208` total) · Go: `20 unit + 628,962 fuzz runs` (`-race`) · JS: passing (`4-SDK` KATs + `NoblePQCProvider`) · `cargo audit`: `0` CVEs · `pip-audit`: `0` CVEs · `npm audit`: `0` CVEs · `bandit -ll`: `0` Med/High |
+| **Evidence & Reports** | [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) · [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md) · [SECURITY_REMEDIATION_LOG.md](SECURITY_REMEDIATION_LOG.md) · [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) · [SECURITY_TEST_LOGS/](SECURITY_TEST_LOGS/) · [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md) |
+| **Independent External Audit** | **Not yet conducted** — no independent third-party penetration test or formal external cryptographic audit has taken place; [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) prepares the external assessor package |
 | **Certification & Endorsement Status** | **Uncertified** — implementing FIPS-standardized algorithms (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `AES-GCM`, `SHA-384/512`) does not constitute NIST CMVP validation or NSA CNSA 2.0 approval |
 | **Organization & Stewardship** | [Artificial Quantum Dyson Intelligence Private Limited (AQDI)](https://aqdi.world), India · Created by Abir Maheshwari |
 
@@ -716,7 +723,7 @@ Original technical documentation grounded in implemented modules and NIST/CNSA 2
 
 ## Release Milestones
 
-See [ROADMAP.md](ROADMAP.md) for current `v3.9.0` deliverables and upcoming `v4.0.0` engineering milestones.
+See [ROADMAP.md](ROADMAP.md) for current `v4.0.0` deliverables and upcoming `v4.1.0+` engineering milestones.
 
 ---
 

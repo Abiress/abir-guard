@@ -1,0 +1,73 @@
+# Third-Party Security & Cryptographic Audit Readiness Package
+
+**Organization:** Artificial Quantum Dyson Intelligence Private Limited ([AQDI](https://aqdi.world)), India  
+**Project Creator:** Abir Maheshwari (Founder & Managing Director, AQDI)  
+**Repository:** https://github.com/Abiress/abir-guard  
+**Package Version:** `v4.0.0` (`master`)
+
+---
+
+> **IMPORTANT DISCLOSURE:**  
+> **An independent third-party penetration test or external cryptographic audit has NOT yet been performed on Abir Guard.**  
+> No internal AI/engineering verification in [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) or [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md) substitutes for an independent external assessment, NIST CMVP FIPS 140-3 certificate, or NSA CNSA 2.0 approval. This document packages the exact attack surface, invariants, trust boundaries, and reproducible verification commands required for an external cryptographic & application security assessor.
+
+---
+
+## 1. Priority Audit Targets & Critical Security Invariants
+
+External assessors are invited to challenge and verify the following high-consequence boundaries first:
+
+| Priority | Component | File(s) | Critical Invariant to Verify |
+|---|---|---|---|
+| **P0** | Core Vault Rotation, CRL & Attestation | [abir_guard/\_\_init\_\_.py](abir_guard/__init__.py) | Attestation failures must fail closed before decryption; historical ciphertexts must decrypt across auto/manual key rotations; `revoke_key()` must purge all versions and block `store()`/`retrieve()`. |
+| **P0** | ML-KEM Strict Gate & Watchdog | [abir_guard/ml_kem.py](abir_guard/ml_kem.py), [src/quantum_kernel.rs](src/quantum_kernel.rs) | Enabling strict/FIPS mode must block X25519 dispatch across **all** `MLKEM1024` instances (`keygen`, `encapsulate`, `decapsulate`); decapsulation and encapsulation must enforce the 200 ms latency threshold (`SecurityException`). |
+| **P0** | Hybrid Combiner & Profile Enforcement | [abir_guard/profiles.py](abir_guard/profiles.py), [src/profiles.rs](src/profiles.rs), [sdk/go/pqc.go](sdk/go/pqc.go), [sdk/js/abir_guard.js](sdk/js/abir_guard.js) | `HKDF-SHA384` hybrid transcript combiner must fail closed on short/missing secrets (`< 16` bytes) and bind context + public keys + ciphertexts; `validate_negotiation()` must reject downgrade attempts. |
+| **P0** | Stateful Hash-Based Firmware Counter | [abir_guard/space_satcom.py](abir_guard/space_satcom.py), [src/space_satcom.rs](src/space_satcom.rs) | `MerkleOtsSigner` and `MerkleOtsKeypair` `state_file` persistence must write atomically (`0o600` + `fsync`), persist `next_leaf` before returning signatures, and reject disk rollback via keyed HMAC-SHA256. |
+| **P1** | HTTP/JSON-RPC MCP & Prompt Boundaries | [abir_guard/mcp_http.py](abir_guard/mcp_http.py), [src/mcp_gateway.rs](src/mcp_gateway.rs), [abir_guard/prompt_injection_shield.py](abir_guard/prompt_injection_shield.py) | Non-local (`0.0.0.0`) binds must require bearer auth; private keys must never leak in `generate_key` responses; `Content-Length` / 1 MB body caps must reject overflow without DoS. |
+| **P1** | CRL Forgery & Storage Integrity | [abir_guard/revocation.py](abir_guard/revocation.py), [src/revocation.rs](src/revocation.rs), [abir_guard/crypto_store.py](abir_guard/crypto_store.py) | Empty-signature bypasses must not exist; CRL HMAC must cover length-prefixed entry fields; PBKDF2/Argon2id salts and AEAD/HMAC subkeys must remain separated. |
+| **P1** | Go PQC Vault & Race Safety | [sdk/go/abirguard.go](sdk/go/abirguard.go), [sdk/go/mldsa.go](sdk/go/mldsa.go) | `NewPQCVault()` must enforce per-message hybrid ML-KEM-1024 envelopes, reject stripped non-PQ ciphertexts, and exhibit zero races under `go test -race`. |
+| **P2** | Simulation vs. Hardware Boundaries | [abir_guard/qkd_network.py](abir_guard/qkd_network.py), [abir_guard/zk_compliance.py](abir_guard/zk_compliance.py), [abir_guard/secure_enclave_llm.py](abir_guard/secure_enclave_llm.py) | Simulated abstractions must expose `is_simulated=True` / `IS_SIMULATED=true` and fail closed under `production_factory(allow_simulated=False)`. |
+
+---
+
+## 2. Explicit Scope Exclusions & Known Limitations
+
+External reviewers should cross-check all code behavior against [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md) and [THREAT_MODEL.md](THREAT_MODEL.md):
+
+1. **Software Simulation Modules:** `Bb84Network` / `src/qkd/`, `ZkComplianceProver` / `src/blockchain/smart_contract.rs`, and `SecureEnclaveLLM` / `src/confidential_computing/` are software protocol/architecture models (`SIMULATED`) without physical optical links, live SNARK verifiers, or real SGX DCAP / SEV-SNP hardware attestation.
+2. **Hardware Drivers:** `tpm2_seal.py`, `yubikey_integration.py`, `abir_hsm.py`, and `cloud_kms.py` use software fallbacks or external CLI/SDK hooks when hardware devices or cloud KMS credentials are absent.
+3. **Deferred Algorithms:** NIST FIPS 206 (`FN-DSA`) is intentionally not implemented until NIST finalizes the specification.
+4. **Inherent Side-Channel & OS Boundaries:** Python's managed heap and GC limit hard zeroization guarantees compared to Rust's `zeroize`; local OS kernel/rootkit compromises and cold-boot physical RAM extraction are explicitly out of scope.
+
+---
+
+## 3. Auditor Reproducibility Checklist
+
+An independent assessor can reproduce the exact verification, KAT, fuzzing, and SAST baseline from a clean checkout:
+
+```bash
+# 1. Verify canonical 4-language FIPS 203/204 & HKDF KAT vectors
+cat tests/vectors/crypto_vectors.json
+
+# 2. Run Python full test suite, Hypothesis property tests & adversarial suite
+pytest tests/ -v
+bandit -r abir_guard/ -ll
+pip-audit --skip-editable
+
+# 3. Run Rust release suite, strict Clippy lints & RustSec audit
+cargo test --lib --release
+cargo clippy -- -D warnings
+cargo audit
+
+# 4. Run Go race detector, FIPS 203/204 tests, fuzzing & govulncheck
+(cd sdk/go && go test -v -race ./... && go test -fuzz=FuzzDecryptDoesNotPanic -fuzztime=30s ./)
+
+# 5. Run JavaScript FIPS 203/204 (@noble/post-quantum) + 4-SDK KAT suite
+(cd sdk/js && npm ci && npm audit && node abir_guard_test.js)
+```
+
+---
+
+## 4. Coordinated Vulnerability Reporting
+
+Findings discovered during independent review or public inspection should be reported responsibly under [SECURITY.md](SECURITY.md) via AQDI's security channel listed there and anchored to https://aqdi.world.

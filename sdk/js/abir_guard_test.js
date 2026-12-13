@@ -1,6 +1,6 @@
 const assert = require('assert');
 const crypto = require('crypto');
-const { AbirGuard, deriveTranscriptKey } = require('./abir_guard');
+const { AbirGuard, NoblePQCProvider, deriveTranscriptKey } = require('./abir_guard');
 
 (async () => {
   // Strict mode throws when no provider is supplied
@@ -89,6 +89,28 @@ const { AbirGuard, deriveTranscriptKey } = require('./abir_guard');
   );
   assert.strictEqual(derived.toString('hex'), ht.derived_hex);
   assert.throws(() => deriveTranscriptKey(Buffer.alloc(4), Buffer.alloc(32)), /too short/);
+
+  // Real NIST FIPS 203 ML-KEM-1024 & FIPS 204 ML-DSA-87 via @noble/post-quantum (strict mode)
+  const pqSdk = new AbirGuard({
+    pqc: { provider: new NoblePQCProvider({ kem: 'ml_kem1024', dsa: 'ml_dsa87' }), requirePq: true },
+  });
+  const realKem = await pqSdk.generateMlKemKeyPair();
+  assert.strictEqual(realKem.simulated, false);
+  assert.strictEqual(Buffer.from(realKem.publicKey, 'base64').length, 1568);
+  const realEnc = await pqSdk.kemEncapsulate(realKem.publicKey);
+  const realDec = await pqSdk.kemDecapsulate(realEnc.ciphertext, realKem.secretKey);
+  assert.strictEqual(realEnc.sharedSecret, realDec.sharedSecret);
+
+  // Verify shared cross-SDK NIST FIPS 204 ML-DSA-87 signature generated in Python (verified in Rust/Go/JS)
+  const dsaVec = vectors.mldsa87_fips204;
+  assert.strictEqual(
+    await pqSdk.mlDsaVerify(dsaVec.message_ascii, dsaVec.sig_b64, dsaVec.pk_b64),
+    true
+  );
+  assert.strictEqual(
+    await pqSdk.mlDsaVerify('tampered-js', dsaVec.sig_b64, dsaVec.pk_b64),
+    false
+  );
 
   console.log('js_phase5_ok');
 })().catch((err) => {

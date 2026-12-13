@@ -46,3 +46,6 @@ htmlcov/
 # ML-KEM test data
 *.pem
 *.key
+
+# Node dependencies (lockfile sdk/js/package-lock.json stays tracked)
+node_modules/

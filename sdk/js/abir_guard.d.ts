@@ -1,5 +1,5 @@
 /**
- * TypeScript declarations for the Abir-Guard JavaScript SDK (`v3.9.0`).
+ * TypeScript declarations for the Abir-Guard JavaScript SDK (`v4.0.0`).
  * Developed by Artificial Quantum Dyson Intelligence Private Limited (AQDI) — https://aqdi.world
  */
 
@@ -23,6 +23,25 @@ export interface PQCProvider {
   generateMlDsaKeyPair?(): Promise<{ algorithm: string; publicKey: string; secretKey: string; simulated?: boolean }>;
   mlDsaSign?(message: string | Buffer, secretKeyB64: string): Promise<{ signature: string; simulated?: boolean }>;
   mlDsaVerify?(message: string | Buffer, signatureB64: string, publicKeyB64: string): Promise<boolean>;
+  sign?(data: string | Buffer, secretKeyB64: string): Promise<{ algorithm: string; signature: string; simulated?: boolean }>;
+  verify?(data: string | Buffer, signatureB64: string, publicKeyB64: string): Promise<boolean>;
+}
+
+export interface NoblePQCProviderOptions {
+  kem?: 'ml_kem768' | 'ml_kem1024' | 'ml_kem512';
+  dsa?: 'ml_dsa44' | 'ml_dsa65' | 'ml_dsa87';
+}
+
+export class NoblePQCProvider implements PQCProvider {
+  readonly kemAlg: string;
+  readonly dsaAlg: string;
+  constructor(options?: NoblePQCProviderOptions);
+  generateMlKemKeyPair(): Promise<{ algorithm: string; publicKey: string; secretKey: string; simulated: boolean }>;
+  encapsulate(publicKeyB64: string): Promise<{ algorithm: string; ciphertext: string; sharedSecret: string; simulated: boolean }>;
+  decapsulate(ciphertextB64: string, secretKeyB64: string): Promise<{ algorithm: string; sharedSecret: string; simulated: boolean }>;
+  generateMlDsaKeyPair(): Promise<{ algorithm: string; publicKey: string; secretKey: string; simulated: boolean }>;
+  sign(data: string | Buffer, secretKeyB64: string): Promise<{ algorithm: string; signature: string; simulated: boolean }>;
+  verify(data: string | Buffer, signatureB64: string, publicKeyB64: string): Promise<boolean>;
 }
 
 export interface PQCAdapterOptions {

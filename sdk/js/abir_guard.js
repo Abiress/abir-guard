@@ -11,7 +11,7 @@
 
 const crypto = require('crypto');
 
-const VERSION = '3.9.0';
+const VERSION = '4.0.0';
 const ALGORITHM = 'aes-256-gcm';
 const KEY_LENGTH = 32;
 const NONCE_LENGTH = 12;
@@ -176,6 +176,99 @@ class PQCAdapter {
         type: 'spki',
       });
       return crypto.verify(null, Buffer.from(data), publicKey, fromB64(signatureB64));
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
+/**
+ * Real NIST FIPS 203 (ML-KEM-768/1024) & FIPS 204 (ML-DSA-44/65/87) provider
+ * backed by @noble/post-quantum.
+ */
+class NoblePQCProvider {
+  constructor(options = {}) {
+    const kemLevel = options.kem || 'ml_kem1024';
+    const dsaLevel = options.dsa || 'ml_dsa87';
+    let kemMod;
+    let dsaMod;
+    try {
+      kemMod = require('@noble/post-quantum/ml-kem.js');
+      dsaMod = require('@noble/post-quantum/ml-dsa.js');
+    } catch (err) {
+      throw new Error(
+        `@noble/post-quantum is required for NoblePQCProvider (run npm install in sdk/js): ${err.message}`
+      );
+    }
+    if (!kemMod[kemLevel] || !dsaMod[dsaLevel]) {
+      throw new Error(`Unsupported Noble PQC parameters: kem=${kemLevel}, dsa=${dsaLevel}`);
+    }
+    this.kemAlg = kemLevel.toUpperCase().replace('_', '-');
+    this.dsaAlg = dsaLevel.toUpperCase().replace('_', '-');
+    this._kem = kemMod[kemLevel];
+    this._dsa = dsaMod[dsaLevel];
+  }
+
+  async generateMlKemKeyPair() {
+    const { publicKey, secretKey } = this._kem.keygen();
+    return {
+      algorithm: this.kemAlg,
+      publicKey: toB64(publicKey),
+      secretKey: toB64(secretKey),
+      simulated: false,
+    };
+  }
+
+  async encapsulate(publicKeyB64) {
+    const { cipherText, sharedSecret } = this._kem.encapsulate(
+      new Uint8Array(fromB64(publicKeyB64))
+    );
+    return {
+      algorithm: this.kemAlg,
+      ciphertext: toB64(cipherText),
+      sharedSecret: toB64(sharedSecret),
+      simulated: false,
+    };
+  }
+
+  async decapsulate(ciphertextB64, secretKeyB64) {
+    const sharedSecret = this._kem.decapsulate(
+      new Uint8Array(fromB64(ciphertextB64)),
+      new Uint8Array(fromB64(secretKeyB64))
+    );
+    return {
+      algorithm: this.kemAlg,
+      sharedSecret: toB64(sharedSecret),
+      simulated: false,
+    };
+  }
+
+  async generateMlDsaKeyPair() {
+    const { publicKey, secretKey } = this._dsa.keygen();
+    return {
+      algorithm: this.dsaAlg,
+      publicKey: toB64(publicKey),
+      secretKey: toB64(secretKey),
+      simulated: false,
+    };
+  }
+
+  async sign(data, secretKeyB64) {
+    const msg = Buffer.isBuffer(data) ? new Uint8Array(data) : new Uint8Array(Buffer.from(data));
+    const signature = this._dsa.sign(msg, new Uint8Array(fromB64(secretKeyB64)));
+    return {
+      algorithm: this.dsaAlg,
+      signature: toB64(signature),
+      simulated: false,
+    };
+  }
+
+  async verify(data, signatureB64, publicKeyB64) {
+    try {
+      const msg = Buffer.isBuffer(data) ? new Uint8Array(data) : new Uint8Array(Buffer.from(data));
+      const sig = new Uint8Array(fromB64(signatureB64));
+      const pk = new Uint8Array(fromB64(publicKeyB64));
+      return Boolean(this._dsa.verify(sig, msg, pk));
     } catch (_) {
       return false;
     }
@@ -485,6 +578,7 @@ module.exports = {
   AbirGuardMCP,
   AbirGuardBrowserExtension,
   PQCAdapter,
+  NoblePQCProvider,
   deriveTranscriptKey,
 };
 module.exports.default = AbirGuard;

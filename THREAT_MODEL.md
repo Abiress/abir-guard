@@ -1,6 +1,6 @@
 # Abir-Guard Threat Model
 
-**Version:** 3.9.0  
+**Version:** 4.0.0  
 **Date:** 2026-12-14  
 **Organization:** Artificial Quantum Dyson Intelligence Private Limited (AQDI) — https://aqdi.world  
 **Author:** Abir Maheshwari (Founder & Managing Director, AQDI · abhirsxn@gmail.com)  
@@ -327,16 +327,16 @@ Agent Request → [Plaintext data] → Abir-Guard → [Encrypt locally] → [Cip
 
 ---
 
-## 10. Current Capabilities & Known Limitations (`v3.9.0`)
+## 10. Current Capabilities & Known Limitations (`v4.0.0`)
 
 | Area | Current State | Limitation / Mitigation |
 |------|---------------|-------------------------|
-| PQC Key Exchange & Signatures | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `Merkle-OTS` active in Rust & Python (`pqcrypto`); pure-Go `NewPQCVault()` (`crypto/mlkem`) + `ML-DSA-44/65/87` (`circl/sign/mldsa`); JS `deriveTranscriptKey` + TypeScript (`abir_guard.d.ts`) | Go SDK supports `ML-DSA` (`44/65/87`) while `SLH-DSA` remains Python/Rust; JS KEM/DSA relies on provider injection or classical adapter fallback |
+| PQC Key Exchange & Signatures | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `Merkle-OTS` active in Rust & Python (`pqcrypto`); pure-Go `NewPQCVault()` (`crypto/mlkem`) + `ML-DSA-44/65/87` (`circl/sign/mldsa`); JS `NoblePQCProvider` (`@noble/post-quantum`) + `deriveTranscriptKey` + TypeScript (`abir_guard.d.ts`) | Go SDK supports `ML-DSA` (`44/65/87`) while `SLH-DSA` remains Python/Rust; JS classical fallback remains opt-in (`requirePq: false`) only |
 | File HSM (`abir_hsm.py`) & `Vault` Rotation | Encrypted via AES-256-GCM + HKDF-SHA256; `Vault` retains prior private key versions so historical ciphertexts stay decryptable until explicit `remove_keypair()` / `revoke_key()` | Compromised old versions remain valid until explicit revocation; revoke via CRL upon compromise |
 | Prompt Injection & MCP Boundaries | URL schemes validated (`hashicorp_vault.py`), unauthenticated public HTTP binds blocked (`mcp_http.py`), strict prompt patterns enforced (`prompt_injection_shield.py`) | Regex-based prompt detection is defense-in-depth, not a semantic firewall |
 | TEE / QKD / Blockchain Abstractions | SGX/TrustZone quotes, BB84 QKD channel, and smart-contract anchors run as software simulations | Labelled `SIMULATED` (`is_simulated=True` / `IS_SIMULATED=true`); `production_factory(allow_simulated=False)` fails closed without explicit test opt-in |
 | Space & Energy Domain Protocols | CCSDS SDLS anti-replay windows, GF(256) FEC, IEC 62351 freshness gates, DER zero-sum blinding, TESLA broadcast chains | Python `MerkleOtsSigner` and Rust `MerkleOtsKeypair` support atomic HMAC-authenticated monotonic disk persistence (`state_file`) to prevent leaf reuse |
-| External Validation | Internal automated, SAST (`bandit`), audit (`cargo audit`, `pip-audit`), Go fuzz/race, and KAT tests pass | No independent external pentest, CMVP FIPS 140-3 certificate, or NSA CNSA 2.0 approval yet |
+| External Validation | Internal automated, SAST (`bandit`), audit (`cargo audit`, `pip-audit`, `govulncheck`, `npm audit`), Go fuzz/race, and 4-SDK KAT tests pass; audit scope packaged in [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) | **No independent external penetration test, CMVP FIPS 140-3 certificate, or NSA CNSA 2.0 approval yet** |
 
 ---
 

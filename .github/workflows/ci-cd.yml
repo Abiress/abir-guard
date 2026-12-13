@@ -127,7 +127,7 @@ jobs:
   # ─── JS Tests ───
   test-js:
     runs-on: ubuntu-latest
-    name: "JavaScript Tests (Node 18)"
+    name: "JavaScript Tests (Node 22)"
 
     steps:
     - uses: actions/checkout@v4
@@ -135,12 +135,15 @@ jobs:
     - name: Set up Node.js
       uses: actions/setup-node@v4
       with:
-        node-version: '18'
+        node-version: '22'
 
-    - name: Run JS SDK test
-      run: node sdk/js/abir_guard_test.js
+    - name: Install JS dependencies & run npm audit
+      run: |
+        npm ci
+        npm audit --audit-level=high
+      working-directory: sdk/js
 
-    - name: Assert test count
+    - name: Run JS SDK PQC & 4-SDK KAT test
       run: |
         node sdk/js/abir_guard_test.js
         echo "JS: 1 passed (expected 1)"
@@ -257,7 +260,7 @@ jobs:
         pip-audit --skip-editable
         pip-audit --skip-editable --format cyclonedx-json --output sbom-python.json
         bandit -r abir_guard/ -ll
-        detect-secrets scan --disable-plugin KeywordDetector --disable-plugin HexHighEntropyString --disable-plugin Base64HighEntropyString --exclude-files '(^\.git/|Cargo\.lock$)' | python3 -c "import json,sys; d=json.load(sys.stdin); res=d.get('results',{}); print('Secret findings:', res); sys.exit(1 if res else 0)"
+        detect-secrets scan --disable-plugin KeywordDetector --disable-plugin HexHighEntropyString --disable-plugin Base64HighEntropyString --exclude-files '(^\.git/|Cargo\.lock$|node_modules/)' | python3 -c "import json,sys; d=json.load(sys.stdin); res=d.get('results',{}); print('Secret findings:', res); sys.exit(1 if res else 0)"
 
     - name: Upload SBOM artifact
       uses: actions/upload-artifact@v4
