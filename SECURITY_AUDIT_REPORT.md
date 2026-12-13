@@ -25,7 +25,7 @@ For threat boundaries, see [THREAT_MODEL.md](THREAT_MODEL.md). Raw sanitized log
 | Tool / Suite | Scope | Result | Sanitized Log |
 |---|---|---|---|
 | `pytest tests/ -v` | 206 Python tests (core, pentest, hardening, domain, KAT, Hypothesis, adversarial & persisted Merkle-OTS) | **205 passed, 1 skipped** (`test_fips_blocks_x25519_fallback` skipped when `pqcrypto` active) | [pytest_full.log](SECURITY_TEST_LOGS/pytest_full.log) |
-| `cargo test --lib --release` | 199 Rust library unit & KAT tests | **199 passed, 0 failed** | [cargo_test_release.log](SECURITY_TEST_LOGS/cargo_test_release.log) |
+| `cargo test --lib --release` | 200 Rust library unit, KAT & persisted Merkle-OTS tests | **200 passed, 0 failed** | [cargo_test_release.log](SECURITY_TEST_LOGS/cargo_test_release.log) |
 | `cargo clippy -- -D warnings` | Rust static lint gate | **0 warnings / exit 0** | [cargo_clippy.log](SECURITY_TEST_LOGS/cargo_clippy.log) |
 | `cargo audit` | 136 Rust dependencies in `Cargo.lock` | **0 vulnerabilities / exit 0** | [cargo_audit.log](SECURITY_TEST_LOGS/cargo_audit.log) |
 | `pip-audit --skip-editable` | Python `.venv` packages | **0 vulnerabilities after upgrading dependencies** | [pip_audit.log](SECURITY_TEST_LOGS/pip_audit.log) |

@@ -8,7 +8,7 @@
 | Suite | Exact Command | Exit Code | Executed | Passed | Failed | Skipped | Notes |
 |---|---|---|---|---|---|---|---|
 | Python Unit + KAT + Adversarial | `.venv/bin/pytest tests/ -v` | `0` | 206 | 205 | 0 | 1 | `test_fips_blocks_x25519_fallback` skips when `pqcrypto` is present |
-| Rust Release Library Tests | `cargo test --lib --release` | `0` | 199 | 199 | 0 | 0 | Includes FIPS 203/204/205, hashing, Space, Energy, Profile KATs |
+| Rust Release Library Tests | `cargo test --lib --release` | `0` | 200 | 200 | 0 | 0 | Includes FIPS 203/204/205, hashing, Space (persisted Merkle-OTS), Energy, Profile KATs |
 | Rust Clippy & Format | `cargo fmt -- --check && cargo clippy -- -D warnings` | `0` | — | — | 0 | 0 | Zero warnings |
 | Rust Dependency Audit | `cargo audit --no-fetch` | `0` | 136 crates | 136 | 0 | 0 | `RustSec/advisory-db` (1630 advisories) |
 | Python Dependency Audit | `.venv/bin/pip-audit --skip-editable` | `0` | all env pkgs | all | 0 | 0 | Zero known CVEs after upgrading `cryptography` |

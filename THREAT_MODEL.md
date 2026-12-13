@@ -1,7 +1,7 @@
 # Abir-Guard Threat Model
 
 **Version:** 3.6.0  
-**Date:** 2026-12-10  
+**Date:** 2026-12-13  
 **Organization:** Artificial Quantum Dyson Intelligence Private Limited (AQDI) — https://aqdi.world  
 **Author:** Abir Maheshwari (Founder & Managing Director, AQDI · abhirsxn@gmail.com)  
 **Classification:** Public
@@ -24,15 +24,15 @@ Abir-Guard is a quantum-resistant encryption vault for AI agent memory. It imple
 | Filesystem (encrypted data) | **Untrusted** | Disk storage |
 | Remote Attestation Verifier | Partially Trusted | External/internal service |
 
-### 1.2 v3.0.0 Phase 3 Additions
+### 1.2 Lifecycle & Assurance Security Controls
 
 | Component | Trust Level | Purpose |
 |-----------|-------------|---------|
-| CRL (Revocation List) | Trusted | Tamper-evident key revocation via HMAC signatures |
-| Key Rotation Manager | Trusted | Automated key lifecycle management |
-| FIPS 140-3 Validator | Trusted | Strict algorithm enforcement gate |
-| Differential Privacy Collector | Trusted | Noise-injected entropy for side-channel defense |
-| Attestation Verifier | Partially Trusted | Runtime integrity verification |
+| CRL (Revocation List) | Trusted | Tamper-evident key revocation via HMAC-SHA256 signatures |
+| Key Rotation Manager | Trusted | Automated key lifecycle management with version retention |
+| Strict NIST Profile Validator | Trusted | Policy enforcement gate blocking non-NIST algorithms (uncertified software check, not CMVP FIPS 140-3 validated) |
+| Differential Privacy Collector | Trusted | Noise-injected entropy for latency obfuscation research |
+| Attestation Verifier | Partially Trusted | Fail-closed runtime integrity verification |
 
 ---
 
@@ -90,7 +90,7 @@ Abir-Guard is a quantum-resistant encryption vault for AI agent memory. It imple
 | **Insider Threat** | Access development environment | Introduce backdoors or weaken crypto | Code review, GPG-signed commits, audit chain |
 | **Key Compromise** | Stolen or leaked key material | Decrypt historical ciphertext | CRL revocation + auto key rotation |
 | **Runtime Tampering** | Modify vault binary or environment | Bypass encryption or extract keys | Remote attestation + environment sanity checks |
-| **FIPS Compliance Attack** | Force non-approved algorithms | Weaken cryptographic strength | FIPS 140-3 strict mode blocks all non-NIST algorithms |
+| **Algorithm Policy Downgrade** | Force classical fallback or unapproved ciphers | Weaken cryptographic strength | Strict profile mode + `fips_mode` fail-closed gate blocks classical fallback |
 | **Rootkit/Malware** | Full OS-level compromise | Extract keys from RAM | **Not mitigated** (see assumptions) |
 
 ---
@@ -175,7 +175,7 @@ Abir-Guard is a quantum-resistant encryption vault for AI agent memory. It imple
 
 ---
 
-## 6. Phase 3 Security Controls
+## 6. Key Lifecycle & Compliance Controls
 
 ### 6.1 Key Revocation (CRL)
 
@@ -201,24 +201,27 @@ Abir-Guard is a quantum-resistant encryption vault for AI agent memory. It imple
 
 **Residual Risk:** Rotation does not re-encrypt historical ciphertext. If a pre-rotation key is compromised, data encrypted before rotation is still readable.
 
-### 6.3 FIPS 140-3 Compliance Mode
+### 6.3 Strict NIST-Algorithm Profile Mode
 
-**Threat:** Non-approved or weak algorithms reduce cryptographic strength.
+> **Assurance Disclosure:** Software strict-profile enforcement selects NIST-standardized algorithms (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `AES-256-GCM`, `SHA-2`/`SHA-3`/`SHAKE`). Abir Guard does **not** hold a NIST CMVP FIPS 140-3 module certificate.
+
+**Threat:** Non-approved, legacy, or downgraded algorithms reduce cryptographic strength.
 
 **Mitigation:**
-- Blocks all non-NIST-approved algorithms (e.g., X25519 fallback disabled)
-- Enforces minimum AES key length (256 bits)
-- Enforces correct nonce length (96 bits)
-- Only allows approved hash algorithms: SHA-256, SHA-384, SHA-512, SHA3-256, SHA3-512
-- Requires minimum password length (8 characters) for key derivation
-- All operations logged for audit trail
+- Blocks silent classical fallbacks (e.g., X25519 fallback disabled across all `MLKEM1024` instances once `enable_fips_mode()` is active)
+- Enforces minimum AES key length (256 bits) and 96-bit nonces
+- Restricts hashing in compliance profiles to `SHA-256`, `SHA-384`, `SHA-512`, `SHA3-256`, `SHA3-384`, `SHA3-512`, and `SHAKE-128/256` (`BLAKE3` excluded from NIST/CNSA profiles)
+- Requires minimum passphrase length enforcement for key derivation
+- Logs policy enforcement checks to the immutable audit chain
 
-**Approved Algorithms (FIPS 140-3):**
-- Encryption: AES-256-GCM (FIPS 197)
-- Key Derivation: HKDF-SHA256 (SP 800-56C) or Argon2id
-- Hashing: SHA-256, SHA-384, SHA-512, SHA3-256, SHA3-512
-- Digital Signatures: ML-DSA-65 (FIPS 204)
-- RNG: OS CSPRNG (`/dev/urandom`, `CryptGenRandom`)
+**Algorithm Alignment (Software Implementation):**
+- Encryption: `AES-256-GCM` / `AES-256-GCM-SIV` (SP 800-38D / RFC 8452)
+- NIST-Aligned Key Derivation: `HKDF-SHA256` / `HKDF-SHA384` (SP 800-56C) & `PBKDF2-HMAC`
+- Non-FIPS Password Hashing (General Profiles Only): `Argon2id` (memory-hard; explicitly **not** FIPS-approved)
+- Hashing: `SHA-256`, `SHA-384`, `SHA-512`, `SHA3-256`, `SHA3-384`, `SHA3-512`, `SHAKE-128/256`
+- Digital Signatures: `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205)
+- KEM: `ML-KEM-512/768/1024` (FIPS 203)
+- RNG: OS CSPRNG (`/dev/urandom`, OS `getrandom`)
 
 ### 6.4 Differential Privacy Entropy Collection
 
@@ -319,8 +322,8 @@ Agent Request → [Plaintext data] → Abir-Guard → [Encrypt locally] → [Cip
 - **`Cargo.lock`** pinned for reproducible Rust builds
 - **`go.sum`** pinned for reproducible Go builds
 - **Dependabot** configured for automated dependency updates
-- **Secret scanning** enabled to prevent credential leakage
-- **GPG-signed commits** verify author authenticity
+- **Secret scanning** (`detect-secrets` & regex audits) enabled to prevent credential leakage
+- **Release checksums & SBOM (`SHA256SUMS.txt`, CycloneDX JSON)** verify build provenance
 
 ---
 
@@ -331,8 +334,8 @@ Agent Request → [Plaintext data] → Abir-Guard → [Encrypt locally] → [Cip
 | PQC Key Exchange & Signatures | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `Merkle-OTS` active in Rust & Python (`pqcrypto`) | Go SDK provides classical X25519 + AES-256-GCM only; JS uses adapter fallback unless a provider is supplied |
 | File HSM (`abir_hsm.py`) & `Vault` Rotation | Encrypted via AES-256-GCM + HKDF-SHA256; `Vault` retains prior private key versions so historical ciphertexts stay decryptable until explicit `remove_keypair()` / `revoke_key()` | Compromised old versions remain valid until explicit revocation; revoke via CRL upon compromise |
 | Prompt Injection & MCP Boundaries | URL schemes validated (`hashicorp_vault.py`), unauthenticated public HTTP binds blocked (`mcp_http.py`), strict prompt patterns enforced (`prompt_injection_shield.py`) | Regex-based prompt detection is defense-in-depth, not a semantic firewall |
-| TEE / QKD / Blockchain Abstractions | SGX/TrustZone quotes, BB84 QKD channel, and smart-contract anchors run as software simulations | Labelled `SIMULATED` in [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md); pair with vendor SDKs for hardware assurance |
-| Space & Energy Domain Protocols | CCSDS SDLS anti-replay windows, GF(256) FEC, IEC 62351 freshness gates, DER zero-sum blinding, TESLA broadcast chains | Merkle-OTS leaf counter is in-memory only; persist monotonic index before orbital deployment |
+| TEE / QKD / Blockchain Abstractions | SGX/TrustZone quotes, BB84 QKD channel, and smart-contract anchors run as software simulations | Labelled `SIMULATED` (`is_simulated=True` / `IS_SIMULATED=true`); `production_factory(allow_simulated=False)` fails closed without explicit test opt-in |
+| Space & Energy Domain Protocols | CCSDS SDLS anti-replay windows, GF(256) FEC, IEC 62351 freshness gates, DER zero-sum blinding, TESLA broadcast chains | Python `MerkleOtsSigner` and Rust `MerkleOtsKeypair` support atomic HMAC-authenticated monotonic disk persistence (`state_file`) to prevent leaf reuse |
 | External Validation | Internal automated, SAST (`bandit`), audit (`cargo audit`, `pip-audit`), Go fuzz/race, and KAT tests pass | No independent external pentest, CMVP FIPS 140-3 certificate, or NSA CNSA 2.0 approval yet |
 
 ---
@@ -343,7 +346,7 @@ Agent Request → [Plaintext data] → Abir-Guard → [Encrypt locally] → [Cip
 |------|--------|--------|
 | 2026-05-03 | Initial threat model (v1.0.0) | Abir Maheshwari |
 | 2026-05-04 | v2.0.0–v3.0.0: ML-DSA-65, Shamir, Argon2id, CRL, rotation, FIPS mode, Go SDK | Abir Maheshwari |
-| 2026-12-10 | v3.4.0–v3.6.0: Cryptographic profiles, FIPS 203/204/205, AES-256-GCM-SIV, Space/Energy/Telecom/V2X suites, AQDI security hardening | Abir Maheshwari (AQDI) |
+| 2026-12-13 | v3.4.0–v3.6.0: Cryptographic profiles, FIPS 203/204/205, AES-256-GCM-SIV, Space/Energy/Telecom/V2X suites, fail-closed simulation guards, persisted Merkle-OTS state, AQDI security hardening | Abir Maheshwari (AQDI) |
 
 ---
 

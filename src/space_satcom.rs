@@ -14,6 +14,9 @@ use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 use zeroize::Zeroize;
 
@@ -46,6 +49,8 @@ pub enum SpaceSatComError {
     InvalidHandoverTicket,
     #[error("Merkle OTS tree exhausted")]
     MerkleTreeExhausted,
+    #[error("corrupted or tampered Merkle OTS state: {0}")]
+    StateTampered(String),
 }
 
 fn gf_mul(a: u8, b: u8) -> u8 {
@@ -555,6 +560,15 @@ pub struct MerkleOtsSignature {
     pub auth_path: Vec<([u8; 32], bool)>,
 }
 
+/// Disk-persisted monotonic leaf counter bound by HMAC-SHA256 to the tree root and seed.
+#[derive(Debug, Serialize, Deserialize)]
+struct MerkleOtsStateFile {
+    root_hex: String,
+    height: usize,
+    next_leaf: usize,
+    tag: String,
+}
+
 /// Stateful hash-based Winternitz-SHA256 Merkle signature keypair.
 pub struct MerkleOtsKeypair {
     pub height: usize,
@@ -563,16 +577,36 @@ pub struct MerkleOtsKeypair {
     next_leaf: usize,
     layers: Vec<Vec<[u8; 32]>>,
     pub root: [u8; 32],
+    state_file: Option<PathBuf>,
+    state_key: [u8; 32],
 }
 
 impl Drop for MerkleOtsKeypair {
     fn drop(&mut self) {
         self.seed.zeroize();
+        self.state_key.zeroize();
     }
 }
 
 impl MerkleOtsKeypair {
     pub fn new(height: usize, seed: &[u8]) -> Result<Self, SpaceSatComError> {
+        Self::build(height, seed, None)
+    }
+
+    /// Create or reload a Merkle OTS keypair bound to a persistent monotonic leaf counter file.
+    pub fn new_with_state_file(
+        height: usize,
+        seed: &[u8],
+        state_file: impl AsRef<Path>,
+    ) -> Result<Self, SpaceSatComError> {
+        Self::build(height, seed, Some(state_file.as_ref().to_path_buf()))
+    }
+
+    fn build(
+        height: usize,
+        seed: &[u8],
+        state_file: Option<PathBuf>,
+    ) -> Result<Self, SpaceSatComError> {
         if !(1..=10).contains(&height) || seed.len() < 16 {
             return Err(SpaceSatComError::CryptoError(
                 "Invalid Merkle height or short seed".into(),
@@ -606,14 +640,113 @@ impl MerkleOtsKeypair {
             layers.push(nxt);
         }
         let root = layers.last().unwrap()[0];
-        Ok(Self {
+        let mut kh = Sha256::new();
+        kh.update(b"ABIR_MERKLE_STATE|");
+        kh.update(seed);
+        kh.update(root);
+        let state_key: [u8; 32] = kh.finalize().into();
+
+        let mut kp = Self {
             height,
             capacity,
             seed: seed.to_vec(),
             next_leaf: 0,
             layers,
             root,
-        })
+            state_file,
+            state_key,
+        };
+        if kp.state_file.is_some() {
+            kp.load_or_init_state()?;
+        }
+        Ok(kp)
+    }
+
+    fn compute_state_tag(&self, next_leaf: usize) -> Result<String, SpaceSatComError> {
+        let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.state_key)
+            .map_err(|_| SpaceSatComError::CryptoError("HMAC init failure".into()))?;
+        let msg = format!("{}:{}:{}", hex::encode(self.root), self.height, next_leaf);
+        mac.update(msg.as_bytes());
+        Ok(hex::encode(mac.finalize().into_bytes()))
+    }
+
+    fn load_or_init_state(&mut self) -> Result<(), SpaceSatComError> {
+        let path = match &self.state_file {
+            Some(p) => p.clone(),
+            None => return Ok(()),
+        };
+        if !path.exists() {
+            return self.persist_state();
+        }
+        let raw = fs::read_to_string(&path)
+            .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        let parsed: MerkleOtsStateFile = serde_json::from_str(&raw)
+            .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        if parsed.root_hex != hex::encode(self.root)
+            || parsed.height != self.height
+            || parsed.next_leaf > self.capacity
+        {
+            return Err(SpaceSatComError::StateTampered(
+                "state metadata mismatch".into(),
+            ));
+        }
+        let tag_bytes = hex::decode(&parsed.tag)
+            .map_err(|_| SpaceSatComError::StateTampered("invalid state MAC hex".into()))?;
+        let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.state_key)
+            .map_err(|_| SpaceSatComError::CryptoError("HMAC init failure".into()))?;
+        let msg = format!(
+            "{}:{}:{}",
+            hex::encode(self.root),
+            self.height,
+            parsed.next_leaf
+        );
+        mac.update(msg.as_bytes());
+        mac.verify_slice(&tag_bytes)
+            .map_err(|_| SpaceSatComError::StateTampered("state integrity check failed".into()))?;
+        self.next_leaf = parsed.next_leaf;
+        Ok(())
+    }
+
+    fn persist_state(&self) -> Result<(), SpaceSatComError> {
+        let path = match &self.state_file {
+            Some(p) => p,
+            None => return Ok(()),
+        };
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+            }
+        }
+        let state = MerkleOtsStateFile {
+            root_hex: hex::encode(self.root),
+            height: self.height,
+            next_leaf: self.next_leaf,
+            tag: self.compute_state_tag(self.next_leaf)?,
+        };
+        let payload = serde_json::to_vec(&state)
+            .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("merkle_state");
+        let tmp_path = path.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
+        let mut opts = OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts
+            .open(&tmp_path)
+            .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        file.write_all(&payload)
+            .and_then(|()| file.sync_all())
+            .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        drop(file);
+        fs::rename(&tmp_path, path).map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        Ok(())
     }
 
     fn ots_secret(seed: &[u8], leaf_idx: usize, chain_idx: usize) -> [u8; 32] {
@@ -669,6 +802,10 @@ impl MerkleOtsKeypair {
         }
         let leaf_idx = self.next_leaf;
         self.next_leaf += 1;
+        if let Err(err) = self.persist_state() {
+            self.next_leaf = leaf_idx;
+            return Err(err);
+        }
 
         let digits = Self::digest_nibbles(message);
         let mut ots_blocks = Vec::with_capacity(68);
@@ -800,6 +937,42 @@ mod tests {
         assert!(matches!(
             kp.sign(b"overflow").unwrap_err(),
             SpaceSatComError::MerkleTreeExhausted
+        ));
+    }
+
+    #[test]
+    fn test_merkle_ots_persisted_state_prevents_reuse_and_detects_tamper() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_path = dir.path().join("merkle_state.json");
+        let seed = [0x91u8; 32];
+
+        let mut kp1 = MerkleOtsKeypair::new_with_state_file(2, &seed, &state_path).unwrap();
+        let s0 = kp1.sign(b"SAT-CMD-0").unwrap();
+        let s1 = kp1.sign(b"SAT-CMD-1").unwrap();
+        assert_eq!(s0.leaf_index, 0);
+        assert_eq!(s1.leaf_index, 1);
+
+        let mut kp2 = MerkleOtsKeypair::new_with_state_file(2, &seed, &state_path).unwrap();
+        let s2 = kp2.sign(b"SAT-CMD-2").unwrap();
+        let s3 = kp2.sign(b"SAT-CMD-3").unwrap();
+        assert_eq!(s2.leaf_index, 2);
+        assert_eq!(s3.leaf_index, 3);
+        assert!(MerkleOtsKeypair::verify(b"SAT-CMD-0", &s0, &kp1.root));
+        assert!(MerkleOtsKeypair::verify(b"SAT-CMD-3", &s3, &kp1.root));
+
+        let mut kp3 = MerkleOtsKeypair::new_with_state_file(2, &seed, &state_path).unwrap();
+        assert!(matches!(
+            kp3.sign(b"SAT-CMD-4").unwrap_err(),
+            SpaceSatComError::MerkleTreeExhausted
+        ));
+
+        let mut parsed: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&state_path).unwrap()).unwrap();
+        parsed["next_leaf"] = serde_json::json!(0);
+        fs::write(&state_path, serde_json::to_vec(&parsed).unwrap()).unwrap();
+        assert!(matches!(
+            MerkleOtsKeypair::new_with_state_file(2, &seed, &state_path),
+            Err(SpaceSatComError::StateTampered(_))
         ));
     }
 }

@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Rust-199%20lib%20%2B%202%20CLI%20passing-orange?style=flat-square&logo=rust" alt="Rust tests"></a>
+  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Rust-200%20lib%20%2B%202%20CLI%20passing-orange?style=flat-square&logo=rust" alt="Rust tests"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Python-206%20tests%20verified-yellow?style=flat-square&logo=python" alt="Python tests"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Go-15%20tests%20%2B%20Fuzz%20passing-cyan?style=flat-square&logo=go" alt="Go SDK"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Benchmarks-Reproducible%20v3.6.0-brightgreen?style=flat-square" alt="Benchmarks"></a>
@@ -589,11 +589,11 @@ docker run -d --name abir-guard -p 9090:9090 \
 | Indicator | Current Verified State |
 |---|---|
 | **Latest Version** | `v3.6.0` (synchronized across Python, Rust, Go, JavaScript, `Cargo.toml`, `pyproject.toml`, `CITATION.cff`) |
-| **Latest Verified CI** | GitHub Actions workflow runs Python (`3.10`, `3.12`), Rust (`fmt`, `clippy`, `199` lib tests), Go (`-race` + fuzz), JS, Doc Drift, Docker, `cargo audit`, `pip-audit`, CycloneDX SBOM, and `bandit` |
+| **Latest Verified CI** | GitHub Actions workflow runs Python (`3.10`, `3.12`), Rust (`fmt`, `clippy`, `200` lib tests), Go (`-race` + fuzz), JS, Doc Drift, Docker, `cargo audit`, `pip-audit`, CycloneDX SBOM, `bandit`, and `detect-secrets` |
 | **Supported Languages** | Python `3.10+`, Rust `1.85+`, Go `1.21+` (classical AES-256-GCM + X25519), JavaScript (Node.js `18+` / WebCrypto) |
 | **Cryptographic Profiles** | `ABIR-GUARD-STANDARD`, `ABIR-GUARD-HYBRID`, `ABIR-GUARD-POST-QUANTUM`, `ABIR-GUARD-HIGH-ASSURANCE`, `ABIR-GUARD-CNSA-2.0-INTEROP` (`profiles.py`, `profiles.rs`) |
 | **NIST Standardized PQC Active** | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `SHA-2`, `SHA-3`, `SHAKE` (`hashing.py`, `hashing.rs`, `pqc_signatures.py`, `pqc_signatures.rs`) |
-| **Local Assessment Suite (`2026-12-13`)** | Rust: `199 passed` (`cargo test --lib --release`) · Python: `205 passed, 1 skipped` (`206` total) · Go: `14 unit + 821,483 fuzz runs` (`-race`) · JS: passing · `cargo audit`: `0` CVEs · `pip-audit`: `0` CVEs · `bandit -ll`: `0` Med/High |
+| **Local Assessment Suite (`2026-12-13`)** | Rust: `200 passed` (`cargo test --lib --release`) · Python: `205 passed, 1 skipped` (`206` total) · Go: `14 unit + 821,483 fuzz runs` (`-race`) · JS: passing · `cargo audit`: `0` CVEs · `pip-audit`: `0` CVEs · `bandit -ll`: `0` Med/High |
 | **Evidence & Reports** | [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) · [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md) · [SECURITY_REMEDIATION_LOG.md](SECURITY_REMEDIATION_LOG.md) · [SECURITY_TEST_LOGS/](SECURITY_TEST_LOGS/) · [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md) |
 | **Independent External Audit** | **Not yet conducted** — no independent third-party penetration test or formal external cryptographic audit has taken place |
 | **Certification & Endorsement Status** | **Uncertified** — implementing FIPS-standardized algorithms (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `AES-GCM`, `SHA-384/512`) does not constitute NIST CMVP validation or NSA CNSA 2.0 approval |
