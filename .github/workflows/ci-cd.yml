@@ -32,9 +32,12 @@ jobs:
         pip install -e ".[dev]"
         pip install pytest pytest-cov
 
-    - name: Run tests
+    - name: Run tests & executable examples
       run: |
         pytest tests/ -v --cov=abir_guard --cov-report=xml --cov-report=term
+        python examples/quick_start.py
+        python examples/secure_crewai_agent.py
+        python examples/space_and_energy_domains.py
 
     - name: Assert test count
       run: |
@@ -326,7 +329,7 @@ jobs:
     - name: Build package & SHA-256 checksums
       run: |
         python -m build
-        sha256sum dist/* > dist/SHA256SUMS.txt
+        (cd dist && sha256sum *.whl *.tar.gz > SHA256SUMS.txt)
 
     - name: Upload distribution artifact
       uses: actions/upload-artifact@v4

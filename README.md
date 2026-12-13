@@ -684,7 +684,10 @@ abir-guard/
 │   ├── go/                            # Go SDK (AES-256-GCM + X25519 + HKDF-SHA256)
 │   └── js/                            # JavaScript SDK (WebCrypto + PQC adapters + MCP client)
 ├── tests/                             # Multi-suite Python verification
-├── examples/                          # Usage examples
+├── examples/
+│   ├── quick_start.py                 # Core Vault, rotation, revocation, Hybrid KEM, ML-DSA, MCP & HSM
+│   ├── secure_crewai_agent.py         # Agent workflow + PromptInjectionShield + MCP integration
+│   └── space_and_energy_domains.py    # SDLS, GF(256) FEC, IEC 62351, DER blinding, Double Ratchet & SUCI
 ├── .github/workflows/                 # CI/CD, Bandit SAST, CycloneDX SBOM & release automation
 ├── docs/research/                     # Technical research articles (12 topics)
 ├── SECURITY_TEST_LOGS/                # Sanitized internal security test & audit logs
