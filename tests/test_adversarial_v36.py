@@ -416,3 +416,14 @@ def test_tpm2_production_factory_fails_closed_when_unavailable(monkeypatch) -> N
 
     sealer = TPM2Sealer.production_factory(allow_simulated=True)
     assert isinstance(sealer, TPM2Sealer)
+
+
+def test_default_vault_warns_classical_and_commitment_rename() -> None:
+    """Default Vault() emits FutureWarning and deprecated ZkComplianceProver alias works."""
+    from abir_guard import CommitmentComplianceDemo, ZkComplianceProver
+
+    with pytest.warns(FutureWarning, match="v5.0"):
+        Vault()
+
+    assert ZkComplianceProver is CommitmentComplianceDemo
+    assert CommitmentComplianceDemo.is_simulated is True

@@ -42,7 +42,7 @@ jobs:
     - name: Assert test count
       run: |
         COUNT=$(pytest tests/ -q 2>&1 | grep -oP '\b\d+(?= passed)' | tail -1)
-        EXPECTED=210
+        EXPECTED=211
         echo "Python: $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
           echo "FAIL: Python test count mismatch"

@@ -569,7 +569,11 @@ struct MerkleOtsStateFile {
     tag: String,
 }
 
-/// Stateful hash-based Winternitz-SHA256 Merkle signature keypair.
+/// Stateful hash-based Winternitz-SHA256 Merkle signature keypair (experimental).
+///
+/// With `new_with_state_file`, monotonic `next_leaf` updates persist atomically
+/// (`sync_all` + `fs::rename`, `0o600` on Unix) prior to signing; VM snapshot
+/// rollbacks or disk backup restores still require hardware NV counters to prevent reuse.
 pub struct MerkleOtsKeypair {
     pub height: usize,
     pub capacity: usize,

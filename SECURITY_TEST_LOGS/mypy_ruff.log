@@ -1,7 +1,7 @@
-# Timestamp: 2026-12-13T23:29:42Z | Base Commit: de78209
-$ .venv/bin/ruff check abir_guard/ tests/test_adversarial_v36.py examples/ && .venv/bin/ruff format --check abir_guard/ tests/test_adversarial_v36.py examples/ && .venv/bin/mypy abir_guard/ --ignore-missing-imports --no-site-packages
-ruff 0.15.12
-mypy 2.0.0 (compiled: yes)
+# Timestamp UTC: 2026-12-13T23:56:27Z
+$ .venv/bin/ruff check abir_guard/ tests/test_adversarial_v36.py examples/
 All checks passed!
+$ .venv/bin/ruff format --check abir_guard/ tests/test_adversarial_v36.py examples/
 45 files already formatted
+$ .venv/bin/mypy abir_guard/ --ignore-missing-imports --no-site-packages
 Success: no issues found in 41 source files

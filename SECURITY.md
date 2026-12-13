@@ -1,16 +1,16 @@
 # Security Policy
 
 **Maintained by:** Artificial Quantum Dyson Intelligence Private Limited (AQDI) — https://aqdi.world  
-**Project Creator:** Abir Maheshwari (`abhirsxn@gmail.com`)  
+**Project Creator:** Abir Maheshwari (`india@aqdi.world`)  
 **Repository:** https://github.com/Abiress/abir-guard
 
 ## Supported Versions
 
 | Version | Supported |
 | ------- | --------- |
-| 3.6.x | Yes |
-| 3.5.x | Security patches only |
-| < 3.5 | No |
+| 4.x | Yes |
+| 3.9.x – 3.10.x | Security patches only |
+| < 3.9 | No |
 
 Note: Implementing FIPS-standardized algorithms (ML-KEM, ML-DSA, AES-GCM, SHA-2/3) does not constitute external NIST CMVP FIPS 140-3 laboratory validation, NSA CNSA 2.0 approval, or an independent third-party penetration test.
 
@@ -21,7 +21,8 @@ We take the security of Abir-Guard seriously. If you believe you have found a se
 ### Reporting Process
 
 1. **DO NOT** open a public GitHub issue for security vulnerabilities.
-2. Email your findings to **abhirsxn@gmail.com** with:
+2. Submit privately via **GitHub Private Vulnerability Reporting** (enabled on this repository): https://github.com/Abiress/abir-guard/security/advisories/new
+3. Or email findings to **india@aqdi.world** with:
    - A description of the vulnerability
    - Steps to reproduce
    - Potential impact

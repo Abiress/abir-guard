@@ -26,6 +26,7 @@ import os
 import re
 import secrets
 import time
+import warnings
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Tuple, cast
 
@@ -35,7 +36,7 @@ from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-VERSION = "4.1.0"
+VERSION = "4.2.0"
 DOMAIN = b"Abir-Guard-Hybrid-2026"
 
 # Input validation constants
@@ -184,6 +185,8 @@ __all__ = [
     "QuorumPolicy",
     "SecureEnclaveLLM",
     "AttestationEvidence",
+    "CommitmentComplianceDemo",
+    "CommitmentComplianceVerifier",
     "ZkComplianceProver",
     "ZkComplianceVerifier",
     "ComplianceProof",
@@ -435,6 +438,15 @@ class Vault:
                     raise ProfileDowngradeError(
                         f"Profile {prof.profile_id} forbids classical fallback (require_pq=False)"
                     )
+
+        if profile is None and not use_pq and not fips_mode:
+            warnings.warn(
+                "Vault() currently defaults to classical X25519 key establishment; "
+                "pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. "
+                "Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.",
+                FutureWarning,
+                stacklevel=2,
+            )
 
         self.encryptor = HybridEncryptor(use_pq=use_pq, require_pq=require_pq)
         self.keypairs: Dict[str, KeyPair] = {}
@@ -1024,10 +1036,24 @@ def __getattr__(name: str) -> Any:
             "SecureEnclaveLLM": SecureEnclaveLLM,
             "AttestationEvidence": AttestationEvidence,
         }[name]
-    elif name in {"ZkComplianceProver", "ZkComplianceVerifier", "ComplianceProof"}:
-        from .zk_compliance import ComplianceProof, ZkComplianceProver, ZkComplianceVerifier
+    elif name in {
+        "CommitmentComplianceDemo",
+        "CommitmentComplianceVerifier",
+        "ZkComplianceProver",
+        "ZkComplianceVerifier",
+        "ComplianceProof",
+    }:
+        from .zk_compliance import (
+            CommitmentComplianceDemo,
+            CommitmentComplianceVerifier,
+            ComplianceProof,
+            ZkComplianceProver,
+            ZkComplianceVerifier,
+        )
 
         return {
+            "CommitmentComplianceDemo": CommitmentComplianceDemo,
+            "CommitmentComplianceVerifier": CommitmentComplianceVerifier,
             "ZkComplianceProver": ZkComplianceProver,
             "ZkComplianceVerifier": ZkComplianceVerifier,
             "ComplianceProof": ComplianceProof,

@@ -1,7 +1,7 @@
 # Security Capabilities Classification Matrix
 
 **Organization:** Artificial Quantum Dyson Intelligence Private Limited ([AQDI](https://aqdi.world))  
-**Repository:** https://github.com/Abiress/abir-guard · **Version:** `v4.1.0`
+**Repository:** https://github.com/Abiress/abir-guard · **Version:** `v4.2.0`
 
 Classification levels follow strict engineering transparency:
 - `IMPLEMENTED AND TESTED` — Real cryptographic or protocol logic backed by automated tests in CI/local verification.
@@ -25,12 +25,12 @@ Classification levels follow strict engineering transparency:
 | Cryptographic Profile System (`STANDARD`..`CNSA 2.0 INTEROP`) | `profiles.py` | `profiles.rs` | — | — | **IMPLEMENTED AND TESTED** | Alignment only; uncertified (`cmvp_validated=False`, `nsa_approved=False`) |
 | Key Rotation, Version Retention & HMAC CRL | `__init__.py`, `rotation.py`, `revocation.py` | `rotation.rs`, `revocation.rs` | `abirguard.go` | Partial (vault) | **IMPLEMENTED AND TESTED** | Concurrent Python rotation verified |
 | Shamir `(t, n)` `GF(251)` + VSS + Polynomial Refresh | `multi_agent_key_sharing.py` | `shamir.rs`, `advanced_secret_sharing.rs` | — | — | **IMPLEMENTED AND TESTED** | Python & Rust |
-| Space & NatSatCom (`SDLS`, Beam Handover, `GF(256)` FEC, Merkle-OTS) | `space_satcom.py` | `space_satcom.rs` | — | — | **IMPLEMENTED AND TESTED** | Both Python `MerkleOtsSigner` and Rust `MerkleOtsKeypair` support `0o600` HMAC-SHA256 persisted monotonic `state_file` counters |
-| Energy (`IEC 62351`, DER Blinding, Microgrid Quorum) | `energy_grid.py` | `energy_grid.rs` | — | — | **IMPLEMENTED AND TESTED** | Application/protocol layer; requires real RTU transport framing |
-| Telecom `SUCI-PQC`, `TESLA`, `PqDoubleRatchet` | `critical_domains.py` | `critical_domains.rs` | — | — | **IMPLEMENTED AND TESTED** | TESLA assumes bounded clock synchronization |
+| Space & NatSatCom (`SDLS`, Beam Handover, `GF(256)` FEC, Merkle-OTS) | `space_satcom.py` | `space_satcom.rs` | — | — | **EXPERIMENTAL** | Inspired by CCSDS 355.0-B (not validated against spec); both Python & Rust persist `state_file` (`fsync`+`rename` + HMAC), but VM snapshot/backup restore risks leaf reuse without hardware NV counters |
+| Energy (`IEC 62351`, DER Blinding, Microgrid Quorum) | `energy_grid.py` | `energy_grid.rs` | — | — | **EXPERIMENTAL** | Inspired by IEC 62351 / DNP3-SA at application layer (not spec-validated); requires OT link security |
+| Telecom `SUCI-PQC`, `TESLA`, `PqDoubleRatchet` | `critical_domains.py` | `critical_domains.rs` | — | — | **EXPERIMENTAL** | Requires independent cryptanalytic review; TESLA assumes bounded clock synchronization |
 | MCP JSON-RPC & HTTP Gateway | `__init__.py`, `mcp_http.py` | `mcp_gateway.rs` | — | `AbirGuardMCP` | **IMPLEMENTED AND TESTED** | Token auth required for non-local binds |
 | TPM 2.0 / YubiKey / PKCS#11 HSM / Cloud KMS / Vault | `tpm2_seal.py`, `yubikey_integration.py`, `abir_hsm.py`, `cloud_kms.py`, `hashicorp_vault.py` | — | — | — | **PROVIDER-DEPENDENT** / **IMPLEMENTED WITH LIMITATIONS** | `TPM2Sealer.production_factory()` and `HSMKeyStore(backend="pkcs11")` fail closed when hardware/module drivers are unavailable |
 | SGX / TrustZone / Apple SE TEEs | `hardware_enclave.py`, `native_enclave.py`, `secure_enclave_llm.py` | `confidential_computing/` | — | — | **SIMULATED** | Marked `is_simulated=True` / `IS_SIMULATED=true`; `SecureEnclaveLLM.production_factory()` fails closed unless `allow_simulated=True` |
 | BB84 Quantum Key Distribution | `qkd_network.py` | `qkd/` | — | — | **SIMULATED** | Marked `is_simulated=True` / `IS_SIMULATED=true`; `Bb84Network.production_factory()` fails closed without `allow_simulated=True` |
-| Blockchain Anchoring & ZK Compliance Proofs | `zk_compliance.py` | `blockchain/` | — | — | **SIMULATED** | Marked `is_simulated=True` / `IS_SIMULATED=true`; `ZkComplianceProver.production_factory()` fails closed without `allow_simulated=True` |
+| Blockchain Anchoring & Simulated Compliance Commitments (`CommitmentComplianceDemo`) | `zk_compliance.py` | `blockchain/` | — | — | **SIMULATED** | Hash-commitment demo (`ZkComplianceProver` deprecated alias) / in-memory ledger mock; not Groth16/Halo2 SNARK or live EVM |
 | WASM Edge Targets | `wasm_edge.py` | — | — | — | **EXPERIMENTAL** | Deployment target spec manifests; not full `wasm-pack` browser PQC bundle |

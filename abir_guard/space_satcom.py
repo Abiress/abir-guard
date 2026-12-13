@@ -453,7 +453,13 @@ class MerkleOtsSignature:
 
 
 class MerkleOtsSigner:
-    """Stateful post-quantum hash-based Merkle-Winternitz signer (SLH/XMSS style)."""
+    """Stateful post-quantum hash-based Merkle-Winternitz signer (experimental).
+
+    When ``state_file`` is supplied, monotonic leaf updates are written atomically
+    (temp file, ``os.fsync``, ``os.replace``, ``0o600``) **before** signature computation.
+    Operational limit: VM snapshot rollbacks or disk backup restores revert ``state_file``
+    alongside host state unless backed by hardware NV/TPM NV monotonic counters.
+    """
 
     _W_STEPS = 15  # w = 4 bits -> values 0..15 -> 15 hash steps max
 

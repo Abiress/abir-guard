@@ -4,6 +4,17 @@ All notable changes to Abir-Guard are documented in this file. The format is bas
 
 ---
 
+## [4.2.0] - 2026-12-14
+
+### Changed & Deprecations
+
+- **Default `Vault()` Warning & Planned `v5.0` Flip (`abir_guard/__init__.py`):** `Vault()` retains classical ephemeral X25519 for backward compatibility and now emits a `FutureWarning` pointing callers to `use_pq=True` or `profile="ABIR-GUARD-HYBRID"`. **Planned breaking change for `v5.0`: `Vault()` default will switch to Hybrid `ML-KEM-1024 + X25519`.**
+- **Renamed Commitment Compliance Classes (`abir_guard/zk_compliance.py`):** Renamed `ZkComplianceProver` -> `CommitmentComplianceDemo` and `ZkComplianceVerifier` -> `CommitmentComplianceVerifier` so class names match their SHA-256 hash-commitment behavior; `ZkComplianceProver` and `ZkComplianceVerifier` remain as deprecated aliases until `v5.0`.
+- **Contact & Disclosure Channels (`SECURITY.md`, manifests):** Migrated maintainer contact to `india@aqdi.world` and enabled GitHub Private Vulnerability Reporting (`https://github.com/Abiress/abir-guard/security/advisories/new`).
+- **Documentation Honesty & Scope Clarity (`README.md`, `THREAT_MODEL.md`, `SECURITY_CAPABILITIES.md`, `THIRD_PARTY_AUDIT_BRIEF.md`):** Added a concise **Start Here** lead section focused on AI agent memory vaulting & MCP security; labelled Space/Energy/Telecom/TESLA/GF(251)/GF(256) protocols as experimental / inspired-by specs; framed the 200 ms watchdog & Laplace noise as experimental hardening; documented VM snapshot/backup restore risks for persisted `MerkleOtsSigner`/`MerkleOtsKeypair` `state_file` counters; replaced static CI links on `master` with live workflow badges.
+
+---
+
 ## [4.1.0] - 2026-12-14
 
 ### Added

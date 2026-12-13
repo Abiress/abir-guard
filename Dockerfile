@@ -1,6 +1,6 @@
 FROM python:3.12-slim AS builder
 
-LABEL maintainer="Abir Maheshwari <abhirsxn@gmail.com>"
+LABEL maintainer="Abir Maheshwari <india@aqdi.world>"
 LABEL org.opencontainers.image.title="Abir Guard"
 LABEL org.opencontainers.image.description="Open-source post-quantum cryptographic security for AI agents, encrypted memory, application secrets and infrastructure"
 LABEL org.opencontainers.image.vendor="Artificial Quantum Dyson Intelligence Private Limited (AQDI)"

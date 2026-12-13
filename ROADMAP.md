@@ -5,12 +5,13 @@
 
 ---
 
-## Released (`v4.1.0`)
+## Released (`v4.2.0`)
 
-- **Hardware Driver Hardening & Reproducible Audit Harness:** Added fail-closed `backend="pkcs11"` HSM support to `HSMKeyStore` (`abir_guard/abir_hsm.py`) and fail-closed `TPM2Sealer.production_factory(allow_simulated=False)` (`abir_guard/tpm2_seal.py`), updated `CITATION.cff` & `PUBLISHING.md`, and shipped the executable cross-language verification script [scripts/verify_reproducible_audit.sh](scripts/verify_reproducible_audit.sh).
-- **Previously Shipped (`v3.6.0`–`v4.0.0`):** `NoblePQCProvider` JS FIPS 203/204 (`@noble/post-quantum`) + 4-SDK `ML-DSA-87` & `HKDF-SHA384` KAT parity, Go `NewPQCVault` (`crypto/mlkem`) + `circl` FIPS 204 `ML-DSA-44/65/87`, `AbirGuard` cryptographic profiles (`STANDARD`..`CNSA-2.0-INTEROP`), Space/NatSatCom (`state_file` persisted Merkle-OTS in Python & Rust), Energy Grid, Telecom SUCI-PQC, TESLA, `PqDoubleRatchet`, `govulncheck` + Syft SPDX SBOM CI gates, 12 research articles, [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md), and sanitized security test logs.
+- **Credibility & API Clarity Upgrades:** Focused README around a **"Start Here"** AI-agent vault/MCP workflow; added runtime `FutureWarning` on classical default `Vault()` ahead of the scheduled **`v5.0` Hybrid ML-KEM-1024 + X25519 default switch**; renamed `ZkComplianceProver`/`ZkComplianceVerifier` to `CommitmentComplianceDemo`/`CommitmentComplianceVerifier` (with deprecated aliases); softened watchdog, Laplace timing noise, and domain spec phrasing to honest **experimental** / **inspired-by** labels; switched security reporting to `india@aqdi.world` + GitHub Private Vulnerability Reporting; replaced static CI links on `master` with live workflow badges.
+- **Previously Shipped (`v3.6.0`–`v4.1.0`):** `HSMKeyStore(backend="pkcs11")` + `TPM2Sealer.production_factory`, `./scripts/verify_reproducible_audit.sh`, `NoblePQCProvider` JS FIPS 203/204 + 4-SDK `ML-DSA-87` & `HKDF-SHA384` KAT parity, Go `NewPQCVault` (`crypto/mlkem`) + `circl` ML-DSA-44/65/87, `AbirGuard` cryptographic profiles, Space/Energy/Telecom experimental domain suites (`state_file` persisted Merkle-OTS), `govulncheck` + Syft SPDX SBOM CI gates, 12 research articles, and [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md).
 
-## Next Milestones (`v4.2.0+`)
+## Next Milestones
 
-1. **FN-DSA Tracking:** Integrate FN-DSA parameter sets only after NIST finalizes FIPS 206.
-2. **Accredited Third-Party Audit & Hardware Lab Execution:** Engage an independent security assessor against [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) with live PKCS#11/TPM2/DCAP hardware testbeds, and configure PyPI / crates.io / npm / Docker Hub registry tokens for automated multi-registry publishing.
+1. **`v5.0` Breaking Default Upgrade:** Flip `Vault()` default key establishment from classical X25519 to Hybrid `ML-KEM-1024 + X25519` (`ABIR-GUARD-HYBRID`).
+2. **Accredited Third-Party Cryptographic & Penetration Audit:** Engage an independent security assessor starting with the **Core Vault, KEM lifecycle, and MCP gateway** ([THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md)).
+3. **FN-DSA Tracking & Public Registries:** Track NIST FIPS 206 (`FN-DSA`) and configure automated publishing tokens for PyPI / crates.io / npm / Docker Hub.

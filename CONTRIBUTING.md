@@ -143,7 +143,7 @@ cargo test && pytest tests/test_abir_guard.py -v
 ## Questions?
 
 - Open a [discussion](https://github.com/Abiress/abir-guard/discussions)
-- Email: abhirsxn@gmail.com
+- Email: india@aqdi.world
 - Organization: [Artificial Quantum Dyson Intelligence Private Limited (AQDI)](https://aqdi.world)
 
 ---

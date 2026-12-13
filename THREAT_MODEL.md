@@ -1,9 +1,9 @@
 # Abir-Guard Threat Model
 
-**Version:** 4.1.0  
+**Version:** 4.2.0  
 **Date:** 2026-12-14  
 **Organization:** Artificial Quantum Dyson Intelligence Private Limited (AQDI) — https://aqdi.world  
-**Author:** Abir Maheshwari (Founder & Managing Director, AQDI · abhirsxn@gmail.com)  
+**Author:** Abir Maheshwari (Founder & Managing Director, AQDI · india@aqdi.world)  
 **Classification:** Public
 
 ---
@@ -31,7 +31,7 @@ Abir-Guard is a quantum-resistant encryption vault for AI agent memory. It imple
 | CRL (Revocation List) | Trusted | Tamper-evident key revocation via HMAC-SHA256 signatures |
 | Key Rotation Manager | Trusted | Automated key lifecycle management with version retention |
 | Strict NIST Profile Validator | Trusted | Policy enforcement gate blocking non-NIST algorithms (uncertified software check, not CMVP FIPS 140-3 validated) |
-| Differential Privacy Collector | Trusted | Noise-injected entropy for latency obfuscation research |
+| Experimental Timing Hardening | Partially Trusted | Experimental Laplace noise injection & monotonic latency watchdog (not a proven side-channel defense) |
 | Attestation Verifier | Partially Trusted | Fail-closed runtime integrity verification |
 
 ---
@@ -86,7 +86,7 @@ Abir-Guard is a quantum-resistant encryption vault for AI agent memory. It imple
 | **Passive Eavesdropper** | Monitor network/disk logs | Harvest encrypted data for future quantum decryption | ML-KEM-1024 (quantum-resistant) |
 | **Active MITM** | Intercept/modify MCP traffic | Inject commands or replace ciphertext | AES-256-GCM authenticated encryption |
 | **Compromised LLM** | Access agent conversation history | Extract API keys from plaintext memory | Zero-token exposure design |
-| **Side-Channel Attacker** | Measure timing/power/cache | Derive keys from encryption latency | 200ms Watchdog + Differential Privacy noise |
+| **Side-Channel Attacker** | Measure timing/power/cache | Derive keys from encryption latency | Experimental latency watchdog + timing jitter (requires external verification; underlying OS/C/Rust libs govern constant-time execution) |
 | **Insider Threat** | Access development environment | Introduce backdoors or weaken crypto | Code review, GPG-signed commits, audit chain |
 | **Key Compromise** | Stolen or leaked key material | Decrypt historical ciphertext | CRL revocation + auto key rotation |
 | **Runtime Tampering** | Modify vault binary or environment | Bypass encryption or extract keys | Remote attestation + environment sanity checks |
@@ -223,19 +223,14 @@ Abir-Guard is a quantum-resistant encryption vault for AI agent memory. It imple
 - KEM: `ML-KEM-512/768/1024` (FIPS 203)
 - RNG: OS CSPRNG (`/dev/urandom`, OS `getrandom`)
 
-### 6.4 Differential Privacy Entropy Collection
+### 6.4 Experimental Timing & Entropy Obfuscation
 
-**Threat:** Spectre/Meltdown side-channel attacks infer private key bits through precise timing analysis of entropy collection.
+> **Assurance Disclosure:** Mixing Laplace noise into software timing samples (`DifferentialEntropyCollector`) and enforcing a 200 ms latency threshold (`Security Watchdog`) are **experimental hardening techniques only**. They do **not** constitute proven constant-time side-channel protection.
 
-**Mitigation:**
-- Laplace noise injection calibrated by epsilon parameter
-- Individual timing measurements obfuscated, aggregate entropy preserved
-- OS CSPRNG mixed in via SHA-256 post-processing
-- Epsilon recommended range: 0.1–1.0 for cryptographic applications
-- Constant-time comparison functions prevent timing leaks
-- Random delay injection defeats timing analysis
-
-**Residual Risk:** If epsilon is set too high (>10.0), noise becomes insufficient to defeat sophisticated side-channel analysis. If set too low (<0.01), entropy quality degrades.
+**Mitigation & Bounds:**
+- Calibrated Laplace noise mixed with OS CSPRNG (`/dev/urandom`, OS `getrandom`) via SHA-256 post-processing
+- Constant-time comparison functions (`hmac.compare_digest`, `subtle::ConstantTimeEq`) prevent branching timing leaks on MAC/tag verification
+- Random delay injection is intended strictly for experimental research workflows
 
 ### 6.5 Remote Attestation
 
@@ -252,22 +247,18 @@ Abir-Guard is a quantum-resistant encryption vault for AI agent memory. It imple
 
 ---
 
-## 7. Security Watchdog
+## 7. Experimental Latency Watchdog (`200 ms`)
 
-### 7.1 200ms Latency Threshold
+### 7.1 Monotonic Latency Threshold
 
-The Python ML-KEM implementation includes a **Security Watchdog** that monitors handshake latency:
+The Python ML-KEM wrapper includes an **experimental latency watchdog** (`HANDSHAKE_TIMEOUT = 200 ms`):
 
 ```python
 if elapsed > HANDSHAKE_TIMEOUT:  # 200ms
     raise SecurityException("Latency anomaly detected")
 ```
 
-**Purpose:** Detect side-channel timing attacks where an adversary intentionally slows CPU execution to measure power consumption or cache behavior.
-
-**Threshold Rationale:** On an i9-class processor, ML-KEM encapsulation should complete in <50ms. A 200ms threshold provides 4x margin for system load while catching deliberate slowdowns.
-
-**Limitations:** Does not protect against passive timing analysis on the same execution; may trigger false positives on heavily loaded systems.
+**Scope & Limitations:** Intended only to detect extreme external process stalls during ML-KEM calls; it is **not** a validated countermeasure against cache-timing, power, or microarchitectural side channels, and may reject slow environments under heavy CPU load.
 
 ---
 
@@ -335,7 +326,7 @@ Agent Request → [Plaintext data] → Abir-Guard → [Encrypt locally] → [Cip
 | File HSM (`abir_hsm.py`) & `Vault` Rotation | Encrypted via AES-256-GCM + HKDF-SHA256; `Vault` retains prior private key versions so historical ciphertexts stay decryptable until explicit `remove_keypair()` / `revoke_key()` | Compromised old versions remain valid until explicit revocation; revoke via CRL upon compromise |
 | Prompt Injection & MCP Boundaries | URL schemes validated (`hashicorp_vault.py`), unauthenticated public HTTP binds blocked (`mcp_http.py`), strict prompt patterns enforced (`prompt_injection_shield.py`) | Regex-based prompt detection is defense-in-depth, not a semantic firewall |
 | TEE / QKD / Blockchain Abstractions | SGX/TrustZone quotes, BB84 QKD channel, and smart-contract anchors run as software simulations | Labelled `SIMULATED` (`is_simulated=True` / `IS_SIMULATED=true`); `production_factory(allow_simulated=False)` fails closed without explicit test opt-in |
-| Space & Energy Domain Protocols | CCSDS SDLS anti-replay windows, GF(256) FEC, IEC 62351 freshness gates, DER zero-sum blinding, TESLA broadcast chains | Python `MerkleOtsSigner` and Rust `MerkleOtsKeypair` support atomic HMAC-authenticated monotonic disk persistence (`state_file`) to prevent leaf reuse |
+| Space & Energy Domain Protocols (Experimental) | Application-layer models inspired by CCSDS SDLS, IEC 62351 / DNP3-SA, GF(256) FEC, DER zero-sum blinding, TESLA broadcast chains | **Experimental — not validated against formal CCSDS/IEC/DNP3 test specs.** Python `MerkleOtsSigner` and Rust `MerkleOtsKeypair` persist monotonic leaf state (`state_file`) atomically (`fsync` + `rename`, HMAC-SHA256) prior to signing, **but a VM snapshot rollback or disk backup restore reverts `state_file` and breaks OTS security unless state resides in hardware NV/TPM NV counters** |
 | External Validation | Internal automated, SAST (`bandit`), audit (`cargo audit`, `pip-audit`, `govulncheck`, `npm audit`), Go fuzz/race, and 4-SDK KAT tests pass; audit scope packaged in [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) | **No independent external penetration test, CMVP FIPS 140-3 certificate, or NSA CNSA 2.0 approval yet** |
 
 ---
