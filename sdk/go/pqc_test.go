@@ -99,3 +99,47 @@ func TestHybridKEMFailsClosedOnShortSecrets(t *testing.T) {
 		t.Fatal("expected error on short xSS")
 	}
 }
+
+func TestPQCVaultPerMessageHybridAndVersionedRotation(t *testing.T) {
+	v := NewPQCVault()
+	if _, err := v.GenerateKeypair("agent-pqc"); err != nil {
+		t.Fatalf("GenerateKeypair: %v", err)
+	}
+	ct1, err := v.Encrypt("agent-pqc", []byte("secret-gen-1"))
+	if err != nil {
+		t.Fatalf("Encrypt v1: %v", err)
+	}
+	if ct1.KemCiphertext == "" || ct1.X25519EphPK == "" || ct1.KeyVersion != 1 {
+		t.Fatalf("expected PQC hybrid envelope fields and KeyVersion=1, got ver=%d", ct1.KeyVersion)
+	}
+
+	// Rotate to version 2 while keeping historical version 1 decryptable
+	if _, err := v.GenerateKeypair("agent-pqc"); err != nil {
+		t.Fatalf("GenerateKeypair v2: %v", err)
+	}
+	ct2, err := v.Encrypt("agent-pqc", []byte("secret-gen-2"))
+	if err != nil {
+		t.Fatalf("Encrypt v2: %v", err)
+	}
+	if ct2.KeyVersion != 2 {
+		t.Fatalf("expected KeyVersion=2, got %d", ct2.KeyVersion)
+	}
+
+	p1, err := v.Decrypt("agent-pqc", ct1)
+	if err != nil || string(p1) != "secret-gen-1" {
+		t.Fatalf("Decrypt v1 after rotation failed: %v (%q)", err, string(p1))
+	}
+	p2, err := v.Decrypt("agent-pqc", ct2)
+	if err != nil || string(p2) != "secret-gen-2" {
+		t.Fatalf("Decrypt v2 failed: %v (%q)", err, string(p2))
+	}
+
+	// Downgrade attempt (stripping KemCiphertext) must fail
+	if _, err := v.Decrypt("agent-pqc", &Ciphertext{
+		Nonce:      ct2.Nonce,
+		Ciphertext: ct2.Ciphertext,
+		AuthTag:    ct2.AuthTag,
+	}); err == nil {
+		t.Fatal("expected PQC vault to reject stripped non-PQ downgrade ciphertext")
+	}
+}

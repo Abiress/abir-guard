@@ -4,8 +4,8 @@
 **Creator & Project Lead:** Abir Maheshwari (Founder & Managing Director, AQDI)  
 **Assessment Type:** **(A) Automated Security Testing & (B) Internal Adversarial Security Assessment**  
 **Independent External Audit Status:** **Not conducted.** This report documents internal engineering tests only and is not an independent third-party penetration test, CMVP FIPS 140-3 laboratory validation, or NSA CNSA 2.0 certification.  
-**Assessment Date (UTC):** 2026-12-13T22:09:52Z–22:10:33Z (`v3.7.0` release verification including Go `crypto/mlkem` & cross-SDK KATs)  
-**Target Version:** `v3.7.0` (`master`)
+**Assessment Date (UTC):** 2026-12-13T22:18:29Z (`v3.8.0` release verification including Go `NewPQCVault` & 4-SDK KAT parity)  
+**Target Version:** `v3.8.0` (`master`)
 
 ---
 
@@ -30,8 +30,8 @@ For threat boundaries, see [THREAT_MODEL.md](THREAT_MODEL.md). Raw sanitized log
 | `cargo audit` | 136 Rust dependencies in `Cargo.lock` | **0 vulnerabilities / exit 0** | [cargo_audit.log](SECURITY_TEST_LOGS/cargo_audit.log) |
 | `pip-audit --skip-editable` | Python `.venv` packages | **0 vulnerabilities after upgrading dependencies** | [pip_audit.log](SECURITY_TEST_LOGS/pip_audit.log) |
 | `bandit -r abir_guard/ -ll` | Medium/High Python static security scan | **0 High, 0 Medium after remediation (5 justified `# nosec`)** | [bandit.log](SECURITY_TEST_LOGS/bandit.log) |
-| `go test -v -race ./...` + fuzz | 18 Go unit tests (`crypto/mlkem`, Hybrid KEM, interop, Vault) + `FuzzDecryptDoesNotPanic` | **19 test/fuzz passes, 629,437 fuzz runs / 0 panics** | [go_race_fuzz.log](SECURITY_TEST_LOGS/go_race_fuzz.log) |
-| `node sdk/js/abir_guard_test.js` | JavaScript SDK + cross-SDK envelope vector | **Passed (`js_phase5_ok`)** | [js_sdk_test.log](SECURITY_TEST_LOGS/js_sdk_test.log) |
+| `go test -v -race ./...` + fuzz | 19 Go unit tests (`NewPQCVault`, `crypto/mlkem`, Hybrid KEM, interop, Vault) + `FuzzDecryptDoesNotPanic` | **20 test/fuzz passes, 645,169 fuzz runs / 0 panics** | [go_race_fuzz.log](SECURITY_TEST_LOGS/go_race_fuzz.log) |
+| `node sdk/js/abir_guard_test.js` | JavaScript SDK + full 4-SDK hash/PBKDF2/envelope/HKDF-SHA384 vectors | **Passed (`js_phase5_ok`)** | [js_sdk_test.log](SECURITY_TEST_LOGS/js_sdk_test.log) |
 | `ruff` + `mypy --no-site-packages` | Python formatting, lint, strict typing across 41–45 files | **0 errors / exit 0** | [mypy_ruff.log](SECURITY_TEST_LOGS/mypy_ruff.log) |
 
 ---

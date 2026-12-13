@@ -1,7 +1,7 @@
 # Security Capabilities Classification Matrix
 
 **Organization:** Artificial Quantum Dyson Intelligence Private Limited ([AQDI](https://aqdi.world))  
-**Repository:** https://github.com/Abiress/abir-guard · **Version:** `v3.7.0`
+**Repository:** https://github.com/Abiress/abir-guard · **Version:** `v3.8.0`
 
 Classification levels follow strict engineering transparency:
 - `IMPLEMENTED AND TESTED` — Real cryptographic or protocol logic backed by automated tests in CI/local verification.
@@ -17,7 +17,7 @@ Classification levels follow strict engineering transparency:
 | AES-256-GCM-SIV / ChaCha20-Poly1305 | `cryptography` | `aes-gcm-siv` / `ring` | — | — | **IMPLEMENTED AND TESTED** | Python & Rust only |
 | X25519 ECDH Key Agreement | `cryptography` | via `ring` / domain | `crypto/ecdh` | `crypto.generateKeyPairSync` | **IMPLEMENTED AND TESTED** | Classical security only |
 | ML-KEM-512 / 768 / 1024 (FIPS 203) | `pqcrypto` (opt. extra) | `ml-kem` 0.3 | Native `crypto/mlkem` (`768`, `1024`) | Provider-injected / fallback | **IMPLEMENTED AND TESTED** (Rust / Go) / **PROVIDER-DEPENDENT** (Python / JS) | Python/JS require provider when `require_pq=True` |
-| Hybrid ML-KEM-1024 + X25519 (HKDF-SHA384) | `ml_kem.py` | `quantum_kernel.rs` | `pqc.go` (`HybridEncapsulate`) | — | **IMPLEMENTED AND TESTED** | Exact bit-for-bit transcript KDF across Python, Rust, and Go |
+| Hybrid ML-KEM-1024 + X25519 (HKDF-SHA384) | `ml_kem.py` | `quantum_kernel.rs` | `NewPQCVault()` (`pqc.go`, `abirguard.go`) | `deriveTranscriptKey` (combiner) | **IMPLEMENTED AND TESTED** | Exact bit-for-bit transcript KDF verified across all 4 SDKs |
 | ML-DSA-44 / 65 / 87 (FIPS 204) | `pqcrypto` (opt. extra) | `fips204` | — | Provider-injected / Ed25519 fallback | **IMPLEMENTED AND TESTED** (Rust) / **PROVIDER-DEPENDENT** (Python/JS) | Fail-closed `PqcSigner` in Python |
 | SLH-DSA (FIPS 205) | `pqcrypto` (`sphincs_*`) | `fips205` | — | — | **IMPLEMENTED AND TESTED** | Large signatures (~17 KB fast variants) |
 | Hash Subsystem (`SHA-2`, `SHA-3`, `SHAKE`) | `hashing.py` | `hashing.rs` | stdlib `crypto/sha*` | Node `crypto` | **IMPLEMENTED AND TESTED** | `BLAKE3` optional and marked non-NIST / non-CNSA |

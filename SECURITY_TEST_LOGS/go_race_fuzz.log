@@ -1,4 +1,4 @@
-# Timestamp: 2026-12-13T22:09:52Z | Base Commit: 2a13cb2
+# Timestamp: 2026-12-13T22:18:29Z | Base Commit: cf24350
 $ cd sdk/go && go test -v -race ./... && go test -fuzz=FuzzDecryptDoesNotPanic -fuzztime=3s ./...
 go version go1.26.8 linux/amd64
 === RUN   TestCrossLanguageVectorCompatibility
@@ -37,15 +37,17 @@ go version go1.26.8 linux/amd64
 --- PASS: TestHybridKEM1024X25519TranscriptBinding (0.00s)
 === RUN   TestHybridKEMFailsClosedOnShortSecrets
 --- PASS: TestHybridKEMFailsClosedOnShortSecrets (0.00s)
+=== RUN   TestPQCVaultPerMessageHybridAndVersionedRotation
+--- PASS: TestPQCVaultPerMessageHybridAndVersionedRotation (0.01s)
 === RUN   FuzzDecryptDoesNotPanic
 === RUN   FuzzDecryptDoesNotPanic/seed#0
 --- PASS: FuzzDecryptDoesNotPanic (0.00s)
     --- PASS: FuzzDecryptDoesNotPanic/seed#0 (0.00s)
 PASS
 ok  	github.com/Abiress/abir-guard/sdk/go	(cached)
-fuzz: elapsed: 0s, gathering baseline coverage: 0/66 completed
-fuzz: elapsed: 0s, gathering baseline coverage: 66/66 completed, now fuzzing with 20 workers
-fuzz: elapsed: 3s, execs: 629437 (209708/sec), new interesting: 3 (total: 69)
-fuzz: elapsed: 4s, execs: 629437 (0/sec), new interesting: 3 (total: 69)
+fuzz: elapsed: 0s, gathering baseline coverage: 0/69 completed
+fuzz: elapsed: 0s, gathering baseline coverage: 69/69 completed, now fuzzing with 20 workers
+fuzz: elapsed: 3s, execs: 645169 (214926/sec), new interesting: 2 (total: 71)
+fuzz: elapsed: 4s, execs: 645169 (0/sec), new interesting: 2 (total: 71)
 PASS
-ok  	github.com/Abiress/abir-guard/sdk/go	4.034s
+ok  	github.com/Abiress/abir-guard/sdk/go	4.035s

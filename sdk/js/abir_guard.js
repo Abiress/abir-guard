@@ -11,7 +11,7 @@
 
 const crypto = require('crypto');
 
-const VERSION = '3.7.0';
+const VERSION = '3.8.0';
 const ALGORITHM = 'aes-256-gcm';
 const KEY_LENGTH = 32;
 const NONCE_LENGTH = 12;
@@ -446,6 +446,38 @@ class AbirGuardMCP {
   }
 }
 
+function appendLenPrefixed(part) {
+  const buf = Buffer.isBuffer(part) ? part : Buffer.from(part || '');
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(buf.length, 0);
+  return Buffer.concat([len, buf]);
+}
+
+/**
+ * Domain-separated transcript-bound HKDF-SHA384 hybrid key combiner
+ * matching Python HybridKem.derive_transcript_key, Rust hybrid_transcript_combine,
+ * and Go DeriveTranscriptKey.
+ */
+function deriveTranscriptKey(mlSs, xSs, mlPk, xPk, mlCt, xCt, context = Buffer.alloc(0)) {
+  const bMlSs = Buffer.isBuffer(mlSs) ? mlSs : Buffer.from(mlSs);
+  const bXSs = Buffer.isBuffer(xSs) ? xSs : Buffer.from(xSs);
+  if (bMlSs.length < 16 || bXSs.length < 16) {
+    throw new Error('Mandatory hybrid KEM secret missing or too short');
+  }
+  const transcript = Buffer.concat([
+    Buffer.from('Abir-Guard-Hybrid-Transcript-v1|'),
+    appendLenPrefixed(context),
+    appendLenPrefixed(mlPk),
+    appendLenPrefixed(xPk),
+    appendLenPrefixed(mlCt),
+    appendLenPrefixed(xCt),
+  ]);
+  const ikm = Buffer.concat([bMlSs, bXSs]);
+  return Buffer.from(
+    crypto.hkdfSync('sha384', ikm, Buffer.from('Abir-Guard-Hybrid-KEM-v1'), transcript, 32)
+  );
+}
+
 // CommonJS exports
 module.exports = {
   VERSION,
@@ -453,5 +485,6 @@ module.exports = {
   AbirGuardMCP,
   AbirGuardBrowserExtension,
   PQCAdapter,
+  deriveTranscriptKey,
 };
 module.exports.default = AbirGuard;

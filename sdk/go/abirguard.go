@@ -32,13 +32,17 @@ import (
 )
 
 // Version of the Abir-Guard Go SDK.
-const Version = "3.7.0"
+const Version = "3.8.0"
 
-// Ciphertext represents encrypted data with its nonce and authentication tag.
+// Ciphertext represents encrypted data with its nonce, authentication tag,
+// and optional per-message Hybrid ML-KEM-1024 + X25519 encapsulation fields.
 type Ciphertext struct {
-	Nonce      string `json:"nonce"`
-	Ciphertext string `json:"ciphertext"`
-	AuthTag    string `json:"auth_tag"`
+	Nonce         string `json:"nonce"`
+	Ciphertext    string `json:"ciphertext"`
+	AuthTag       string `json:"auth_tag"`
+	KemCiphertext string `json:"kem_ciphertext,omitempty"`
+	X25519EphPK   string `json:"x25519_eph_pk,omitempty"`
+	KeyVersion    int    `json:"key_version,omitempty"`
 }
 
 // KeyPair holds the public and secret key material.
@@ -72,13 +76,17 @@ type RevocationEntry struct {
 
 // Vault is the main encryption vault with quantum-resilient properties.
 type Vault struct {
-	mu          sync.RWMutex
-	keypairs    map[string]*KeyPair
-	secretKeys  map[string][]byte
-	metadata    map[string]*KeyMetadata
-	revoked     map[string]*RevocationEntry
-	auditLog    []AuditEntry
-	domain      []byte
+	mu             sync.RWMutex
+	usePQ          bool
+	keypairs       map[string]*KeyPair
+	secretKeys     map[string][]byte
+	hybridKeys     map[string]*HybridKeyPair
+	hybridVersions map[string]map[int]*HybridKeyPair
+	activeVersion  map[string]int
+	metadata       map[string]*KeyMetadata
+	revoked        map[string]*RevocationEntry
+	auditLog       []AuditEntry
+	domain         []byte
 }
 
 // AuditEntry represents a logged operation.
@@ -90,16 +98,28 @@ type AuditEntry struct {
 	Details   string    `json:"details"`
 }
 
-// NewVault creates a new vault instance.
+// NewVault creates a classical AES-256-GCM + X25519 vault instance.
 func NewVault() *Vault {
 	return &Vault{
-		keypairs:   make(map[string]*KeyPair),
-		secretKeys: make(map[string][]byte),
-		metadata:   make(map[string]*KeyMetadata),
-		revoked:    make(map[string]*RevocationEntry),
-		auditLog:   make([]AuditEntry, 0),
-		domain:     []byte("Abir-Guard-Hybrid-2026"),
+		keypairs:       make(map[string]*KeyPair),
+		secretKeys:     make(map[string][]byte),
+		hybridKeys:     make(map[string]*HybridKeyPair),
+		hybridVersions: make(map[string]map[int]*HybridKeyPair),
+		activeVersion:  make(map[string]int),
+		metadata:       make(map[string]*KeyMetadata),
+		revoked:        make(map[string]*RevocationEntry),
+		auditLog:       make([]AuditEntry, 0),
+		domain:         []byte("Abir-Guard-Hybrid-2026"),
 	}
+}
+
+// NewPQCVault creates a post-quantum Hybrid ML-KEM-1024 + X25519 vault instance.
+// Every Encrypt call performs fresh ephemeral hybrid encapsulation and Decrypt refuses
+// non-PQ downgrade ciphertexts.
+func NewPQCVault() *Vault {
+	v := NewVault()
+	v.usePQ = true
+	return v
 }
 
 // GenerateKeypair generates a new keypair for the given key ID.
@@ -117,6 +137,33 @@ func (v *Vault) GenerateKeypair(keyID string) (*KeyPair, error) {
 func (v *Vault) generateKeypairLocked(keyID string) (*KeyPair, error) {
 	if v.isRevoked(keyID) {
 		return nil, fmt.Errorf("key %s is revoked", keyID)
+	}
+
+	if v.usePQ {
+		hkp, err := GenerateHybridKeyPair()
+		if err != nil {
+			return nil, fmt.Errorf("failed to generate Hybrid ML-KEM-1024 keypair: %w", err)
+		}
+		ver := v.activeVersion[keyID] + 1
+		v.activeVersion[keyID] = ver
+		if v.hybridVersions[keyID] == nil {
+			v.hybridVersions[keyID] = make(map[int]*HybridKeyPair)
+		}
+		v.hybridVersions[keyID][ver] = hkp
+		v.hybridKeys[keyID] = hkp
+
+		kp := &KeyPair{
+			PublicKey: base64.StdEncoding.EncodeToString(append(append([]byte(nil), hkp.MLKemPK...), hkp.X25519PK...)),
+			SecretKey: base64.StdEncoding.EncodeToString(append(append([]byte(nil), hkp.MLKemSeed...), hkp.X25519SK...)),
+		}
+		v.keypairs[keyID] = kp
+		v.secretKeys[keyID] = hkp.X25519SK
+		v.metadata[keyID] = &KeyMetadata{
+			KeyID:     keyID,
+			CreatedAt: time.Now(),
+		}
+		v.log("keygen", keyID, true, fmt.Sprintf("pqc_hybrid_v%d", ver))
+		return kp, nil
 	}
 
 	ecdhPriv, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -165,7 +212,25 @@ func (v *Vault) Encrypt(keyID string, plaintext []byte) (*Ciphertext, error) {
 		}
 	}
 
-	aesKey := deriveKey(v.keypairs[keyID].SharedKey, v.domain)
+	var aesKey []byte
+	var kemCTB64, xEphPKB64 string
+	var keyVersion int
+	if v.usePQ {
+		hkp, hOk := v.hybridKeys[keyID]
+		if !hOk || hkp == nil {
+			return nil, fmt.Errorf("no hybrid PQC keypair for %s", keyID)
+		}
+		hct, sharedKey, err := HybridEncapsulate(hkp.MLKemPK, hkp.X25519PK, []byte(keyID))
+		if err != nil {
+			return nil, fmt.Errorf("hybrid encapsulation failed: %w", err)
+		}
+		aesKey = sharedKey
+		kemCTB64 = base64.StdEncoding.EncodeToString(hct.MLKemCT)
+		xEphPKB64 = base64.StdEncoding.EncodeToString(hct.X25519EphemeralPK)
+		keyVersion = v.activeVersion[keyID]
+	} else {
+		aesKey = deriveKey(v.keypairs[keyID].SharedKey, v.domain)
+	}
 
 	block, err := aes.NewCipher(aesKey)
 	if err != nil {
@@ -195,9 +260,12 @@ func (v *Vault) Encrypt(keyID string, plaintext []byte) (*Ciphertext, error) {
 
 	v.log("encrypt", keyID, true, "")
 	return &Ciphertext{
-		Nonce:      base64.StdEncoding.EncodeToString(nonce),
-		Ciphertext: base64.StdEncoding.EncodeToString(ct),
-		AuthTag:    base64.StdEncoding.EncodeToString(tag),
+		Nonce:         base64.StdEncoding.EncodeToString(nonce),
+		Ciphertext:    base64.StdEncoding.EncodeToString(ct),
+		AuthTag:       base64.StdEncoding.EncodeToString(tag),
+		KemCiphertext: kemCTB64,
+		X25519EphPK:   xEphPKB64,
+		KeyVersion:    keyVersion,
 	}, nil
 }
 
@@ -243,7 +311,44 @@ func (v *Vault) Decrypt(keyID string, ct *Ciphertext) ([]byte, error) {
 		return nil, fmt.Errorf("invalid auth tag length: got %d, want 16", len(authTag))
 	}
 
-	aesKey := deriveKey(secretKey, v.domain)
+	var aesKey []byte
+	if v.usePQ || ct.KemCiphertext != "" || ct.X25519EphPK != "" {
+		if ct.KemCiphertext == "" || ct.X25519EphPK == "" {
+			return nil, fmt.Errorf("downgrade rejected: PQC vault requires hybrid kem_ciphertext and x25519_eph_pk")
+		}
+		kemCT, err := base64.StdEncoding.DecodeString(ct.KemCiphertext)
+		if err != nil {
+			return nil, fmt.Errorf("invalid kem_ciphertext: %w", err)
+		}
+		xEphPK, err := base64.StdEncoding.DecodeString(ct.X25519EphPK)
+		if err != nil {
+			return nil, fmt.Errorf("invalid x25519_eph_pk: %w", err)
+		}
+		ver := ct.KeyVersion
+		if ver == 0 {
+			ver = v.activeVersion[keyID]
+		}
+		var hkp *HybridKeyPair
+		if vers, hasVers := v.hybridVersions[keyID]; hasVers {
+			hkp = vers[ver]
+		}
+		if hkp == nil {
+			hkp = v.hybridKeys[keyID]
+		}
+		if hkp == nil {
+			return nil, fmt.Errorf("no hybrid key version %d for %s", ver, keyID)
+		}
+		aesKey, err = HybridDecapsulate(
+			hkp,
+			&HybridCiphertext{MLKemCT: kemCT, X25519EphemeralPK: xEphPK},
+			[]byte(keyID),
+		)
+		if err != nil {
+			return nil, fmt.Errorf("hybrid decapsulation failed: %w", err)
+		}
+	} else {
+		aesKey = deriveKey(secretKey, v.domain)
+	}
 
 	block, err := aes.NewCipher(aesKey)
 	if err != nil {
@@ -380,6 +485,9 @@ func (v *Vault) RemoveKeypair(keyID string) {
 
 	delete(v.keypairs, keyID)
 	delete(v.secretKeys, keyID)
+	delete(v.hybridKeys, keyID)
+	delete(v.hybridVersions, keyID)
+	delete(v.activeVersion, keyID)
 	delete(v.metadata, keyID)
 	v.log("delete_key", keyID, true, "")
 }

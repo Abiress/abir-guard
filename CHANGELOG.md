@@ -4,6 +4,16 @@ All notable changes to Abir-Guard are documented in this file. The format is bas
 
 ---
 
+## [3.8.0] - 2026-12-14
+
+### Added
+
+- **Go PQC Hybrid Vault (`NewPQCVault` in `sdk/go/abirguard.go`):** Wired per-message `HybridEncapsulate` (`ML-KEM-1024 + X25519` + `HKDF-SHA384`), versioned key rotation retention, and anti-downgrade decryption checks directly into Go `Vault`.
+- **Four-SDK Cryptographic Parity (`sdk/js/abir_guard.js`, `sdk/js/abir_guard_test.js`):** Added `deriveTranscriptKey` (`HKDF-SHA384`) matching Python, Rust, and Go byte-for-byte; expanded JS tests to verify `hashes_nist_abc` (`SHA-256/384/512/SHA3-256`), `pbkdf2_hmac_sha256`, and `hybrid_transcript_kdf` vectors.
+- **Supply-Chain & Go Security CI Gates (`.github/workflows/ci-cd.yml`):** Added Go `govulncheck ./...` vulnerability scanning and Anchore Syft full-repo SPDX SBOM (`sbom-spdx.json`) artifact generation alongside `pip-audit` CycloneDX SBOM, `cargo audit`, `bandit`, and `detect-secrets`.
+
+---
+
 ## [3.7.0] - 2026-12-14
 
 ### Added

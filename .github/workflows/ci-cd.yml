@@ -116,7 +116,7 @@ jobs:
     - name: Assert test count
       run: |
         COUNT=$(go test -v ./... 2>&1 | grep -c "^--- PASS")
-        EXPECTED=19
+        EXPECTED=20
         echo "Go: $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
           echo "FAIL: Go test count mismatch"
@@ -264,6 +264,26 @@ jobs:
       with:
         name: python-cyclonedx-sbom
         path: sbom-python.json
+
+    - name: Set up Go & Run govulncheck
+      uses: actions/setup-go@v5
+      with:
+        go-version: '1.24'
+
+    - name: Run Go vulnerability scan (govulncheck)
+      run: |
+        go install golang.org/x/vuln/cmd/govulncheck@latest
+        "$(go env GOPATH)/bin/govulncheck" ./...
+      working-directory: sdk/go
+
+    - name: Generate full-repo SPDX SBOM (Syft)
+      uses: anchore/sbom-action@v0
+      with:
+        path: .
+        format: spdx-json
+        output-file: sbom-spdx.json
+        artifact-name: full-spdx-sbom
+        upload-artifact: true
 
   # ─── Docker Build ───
   build-docker:

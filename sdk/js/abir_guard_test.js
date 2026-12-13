@@ -1,5 +1,6 @@
 const assert = require('assert');
-const { AbirGuard } = require('./abir_guard');
+const crypto = require('crypto');
+const { AbirGuard, deriveTranscriptKey } = require('./abir_guard');
 
 (async () => {
   // Strict mode throws when no provider is supplied
@@ -57,6 +58,37 @@ const { AbirGuard } = require('./abir_guard');
     authTag: envVec.auth_tag_b64,
   });
   assert.strictEqual(decryptedInterop, envVec.plaintext_ascii);
+
+  // NIST hash & PBKDF2 KATs
+  const h = vectors.hashes_nist_abc;
+  const msg = Buffer.from(h.input_ascii, 'ascii');
+  assert.strictEqual(crypto.createHash('sha256').update(msg).digest('hex'), h.sha256_hex);
+  assert.strictEqual(crypto.createHash('sha384').update(msg).digest('hex'), h.sha384_hex);
+  assert.strictEqual(crypto.createHash('sha512').update(msg).digest('hex'), h.sha512_hex);
+  assert.strictEqual(crypto.createHash('sha3-256').update(msg).digest('hex'), h.sha3_256_hex);
+  const pbk = vectors.pbkdf2_hmac_sha256;
+  const pbkOut = crypto.pbkdf2Sync(
+    pbk.password_ascii,
+    pbk.salt_ascii,
+    pbk.iterations,
+    32,
+    'sha256'
+  );
+  assert.strictEqual(pbkOut.toString('hex'), pbk.derived_hex);
+
+  // 4-SDK Hybrid Transcript HKDF-SHA384 vector
+  const ht = vectors.hybrid_transcript_kdf;
+  const derived = deriveTranscriptKey(
+    Buffer.from(ht.ml_ss_hex, 'hex'),
+    Buffer.from(ht.x_ss_hex, 'hex'),
+    Buffer.from(ht.ml_pk_ascii, 'ascii'),
+    Buffer.from(ht.x_pk_ascii, 'ascii'),
+    Buffer.from(ht.ml_ct_ascii, 'ascii'),
+    Buffer.from(ht.x_ct_ascii, 'ascii'),
+    Buffer.from(ht.context_ascii, 'ascii')
+  );
+  assert.strictEqual(derived.toString('hex'), ht.derived_hex);
+  assert.throws(() => deriveTranscriptKey(Buffer.alloc(4), Buffer.alloc(32)), /too short/);
 
   console.log('js_phase5_ok');
 })().catch((err) => {

@@ -3,7 +3,7 @@
     "description": "Canonical NIST KAT and Cross-Language Interoperability Vectors for Abir Guard",
     "organization": "Artificial Quantum Dyson Intelligence Private Limited (AQDI)",
     "url": "https://aqdi.world",
-    "version": "3.7.0"
+    "version": "3.8.0"
   },
   "hashes_nist_abc": {
     "input_ascii": "abc",
