@@ -1,0 +1,101 @@
+package abirguard
+
+import (
+	"bytes"
+	"testing"
+)
+
+func TestMLKEM768RoundTripAndRejection(t *testing.T) {
+	kp, err := GenerateMLKEM768()
+	if err != nil {
+		t.Fatalf("GenerateMLKEM768: %v", err)
+	}
+	if len(kp.EncapsulationKey) != 1184 || len(kp.DecapsulationSeed) != 64 {
+		t.Fatalf("unexpected ML-KEM-768 key lengths: pk=%d seed=%d", len(kp.EncapsulationKey), len(kp.DecapsulationSeed))
+	}
+	ct, ss1, err := EncapsulateMLKEM768(kp.EncapsulationKey)
+	if err != nil {
+		t.Fatalf("EncapsulateMLKEM768: %v", err)
+	}
+	if len(ct) != 1088 || len(ss1) != 32 {
+		t.Fatalf("unexpected ML-KEM-768 ct/ss lengths: ct=%d ss=%d", len(ct), len(ss1))
+	}
+	ss2, err := DecapsulateMLKEM768(kp.DecapsulationSeed, ct)
+	if err != nil {
+		t.Fatalf("DecapsulateMLKEM768: %v", err)
+	}
+	if !bytes.Equal(ss1, ss2) {
+		t.Fatal("ML-KEM-768 shared secret mismatch")
+	}
+
+	tampered := append([]byte(nil), ct...)
+	tampered[0] ^= 0xFF
+	badSS, err := DecapsulateMLKEM768(kp.DecapsulationSeed, tampered)
+	if err == nil && bytes.Equal(badSS, ss1) {
+		t.Fatal("tampered ML-KEM-768 ciphertext yielded identical secret")
+	}
+}
+
+func TestMLKEM1024RoundTripAndRejection(t *testing.T) {
+	kp, err := GenerateMLKEM1024()
+	if err != nil {
+		t.Fatalf("GenerateMLKEM1024: %v", err)
+	}
+	if len(kp.EncapsulationKey) != 1568 || len(kp.DecapsulationSeed) != 64 {
+		t.Fatalf("unexpected ML-KEM-1024 key lengths: pk=%d seed=%d", len(kp.EncapsulationKey), len(kp.DecapsulationSeed))
+	}
+	ct, ss1, err := EncapsulateMLKEM1024(kp.EncapsulationKey)
+	if err != nil {
+		t.Fatalf("EncapsulateMLKEM1024: %v", err)
+	}
+	if len(ct) != 1568 || len(ss1) != 32 {
+		t.Fatalf("unexpected ML-KEM-1024 ct/ss lengths: ct=%d ss=%d", len(ct), len(ss1))
+	}
+	ss2, err := DecapsulateMLKEM1024(kp.DecapsulationSeed, ct)
+	if err != nil {
+		t.Fatalf("DecapsulateMLKEM1024: %v", err)
+	}
+	if !bytes.Equal(ss1, ss2) {
+		t.Fatal("ML-KEM-1024 shared secret mismatch")
+	}
+
+	if _, err := DecapsulateMLKEM1024(kp.DecapsulationSeed, []byte("short")); err == nil {
+		t.Fatal("expected error for malformed ML-KEM-1024 ciphertext")
+	}
+}
+
+func TestHybridKEM1024X25519TranscriptBinding(t *testing.T) {
+	kp, err := GenerateHybridKeyPair()
+	if err != nil {
+		t.Fatalf("GenerateHybridKeyPair: %v", err)
+	}
+	ctx := []byte("aqdi-satcom-channel-1")
+	ct, ssEnc, err := HybridEncapsulate(kp.MLKemPK, kp.X25519PK, ctx)
+	if err != nil {
+		t.Fatalf("HybridEncapsulate: %v", err)
+	}
+	ssDec, err := HybridDecapsulate(kp, ct, ctx)
+	if err != nil {
+		t.Fatalf("HybridDecapsulate: %v", err)
+	}
+	if !bytes.Equal(ssEnc, ssDec) {
+		t.Fatal("HybridEncapsulate and HybridDecapsulate keys diverged")
+	}
+
+	wrongCtx, err := HybridDecapsulate(kp, ct, []byte("wrong-context"))
+	if err != nil {
+		t.Fatalf("HybridDecapsulate unexpected error: %v", err)
+	}
+	if bytes.Equal(ssEnc, wrongCtx) {
+		t.Fatal("transcript context mismatch must yield distinct key")
+	}
+}
+
+func TestHybridKEMFailsClosedOnShortSecrets(t *testing.T) {
+	if _, err := DeriveTranscriptKey([]byte("short"), make([]byte, 32), nil, nil, nil, nil, nil); err == nil {
+		t.Fatal("expected error on short mlSS")
+	}
+	if _, err := DeriveTranscriptKey(make([]byte, 32), []byte("short"), nil, nil, nil, nil, nil); err == nil {
+		t.Fatal("expected error on short xSS")
+	}
+}

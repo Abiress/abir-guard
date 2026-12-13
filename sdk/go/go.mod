@@ -1,3 +1,3 @@
 module github.com/Abiress/abir-guard/sdk/go
 
-go 1.21
+go 1.24

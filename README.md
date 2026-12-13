@@ -1,4 +1,4 @@
-# Abir-Guard v3.6.0 — Open-Source Post-Quantum Cryptography & Infrastructure Security SDK
+# Abir-Guard v3.7.0 — Open-Source Post-Quantum Cryptography & Infrastructure Security SDK
 
 <p align="center">
   <strong>Abir Guard — Open-source post-quantum cryptographic security for AI agents, encrypted memory, application secrets and secure infrastructure.</strong>
@@ -9,12 +9,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/version-3.6.0-blue?style=for-the-badge&logo=github" alt="Version 3.6.0"></a>
+  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/version-3.7.0-blue?style=for-the-badge&logo=github" alt="Version 3.7.0"></a>
   <a href="https://pypi.org/project/abir-guard/"><img src="https://img.shields.io/pypi/v/abir-guard?style=for-the-badge&logo=pypi&logoColor=white&label=PyPI" alt="PyPI"></a>
   <a href="https://crates.io/crates/abir_guard"><img src="https://img.shields.io/crates/v/abir_guard?style=for-the-badge&logo=rust&logoColor=white&label=crates.io" alt="crates.io"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Python-3.10%2B-green?style=for-the-badge&logo=python" alt="Python 3.10+"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Rust-1.85%2B-orange?style=for-the-badge&logo=rust" alt="Rust 1.85+"></a>
-  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Go-1.21%2B-cyan?style=for-the-badge&logo=go" alt="Go 1.21+"></a>
+  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Go-1.24%2B-cyan?style=for-the-badge&logo=go" alt="Go 1.24+"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Node.js-18%2B-darkgreen?style=for-the-badge&logo=node.js" alt="Node.js 18+"></a>
 </p>
 
@@ -28,9 +28,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Rust-200%20lib%20%2B%202%20CLI%20passing-orange?style=flat-square&logo=rust" alt="Rust tests"></a>
-  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Python-206%20tests%20verified-yellow?style=flat-square&logo=python" alt="Python tests"></a>
-  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Go-15%20tests%20%2B%20Fuzz%20passing-cyan?style=flat-square&logo=go" alt="Go SDK"></a>
+  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Rust-201%20lib%20%2B%202%20CLI%20passing-orange?style=flat-square&logo=rust" alt="Rust tests"></a>
+  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Python-207%20tests%20verified-yellow?style=flat-square&logo=python" alt="Python tests"></a>
+  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Go-19%20tests%20%2B%20Fuzz%20passing-cyan?style=flat-square&logo=go" alt="Go SDK"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Benchmarks-Reproducible%20v3.6.0-brightgreen?style=flat-square" alt="Benchmarks"></a>
 </p>
 
@@ -93,7 +93,7 @@ Abir Guard is designed for five primary operating environments:
 | Capability | Implementation |
 |---|---|
 | **Post-Quantum Core** | ML-KEM-512 / 768 / 1024 (FIPS 203 via `pqcrypto` 0.4.0 / `ml-kem`), ML-DSA-44 / 65 / 87 (FIPS 204 via `fips204`), SLH-DSA (FIPS 205 via `fips205` / `pqcrypto`), Winternitz-SHA256 Merkle-OTS; transcript-bound Hybrid X25519 + ML-KEM (`HKDF-SHA384`); AES-256-GCM, AES-256-GCM-SIV, ChaCha20-Poly1305 AEAD; dedicated `SHA-2`, `SHA-3`, `SHAKE` & optional non-NIST `BLAKE3` hashing; explicit `profiles` (`STANDARD`..`CNSA-2.0-INTEROP`). |
-| **Multi-Language Stack** | Python 3.10+, Rust 1.85+, Go 1.21+ (classical AES-256-GCM + X25519), JavaScript (Node.js 18+ / Browser WebCrypto), Docker, WASM edge targets. |
+| **Multi-Language Stack** | Python 3.10+, Rust 1.85+, Go 1.24+ (`crypto/mlkem` ML-KEM-768/1024 + Hybrid X25519 + AES-256-GCM), JavaScript (Node.js 18+ / Browser WebCrypto), Docker, WASM edge targets. |
 | **Space & NatSatCom** | CCSDS 355.0-B SDLS-PQC framing with 64-bit sliding anti-replay window, LEO/MEO/GEO spot-beam handover key ratchet, Cauchy `GF(256)` (`0x11d`) burst-fading erasure coding, Merkle-OTS firmware signing. |
 | **Energy & Smart Grid** | IEC 62351 / DNP3-SA ChaCha20-Poly1305 substation guard with latency freshness gates, zero-sum `Z_{2^64}` smart-meter / DER privacy aggregation, `t`-of-`n` black-start microgrid quorum dispatch. |
 | **Telecom, V2X & Tactical** | Continuous forward-secure `PqDoubleRatchet`, 5G/6G/NTN SUCI-PQC identity concealment + slice isolation KDF, TESLA one-way SHA-256 broadcast auth for ADS-B / V2X, multi-cipher AEAD agility. |
@@ -177,7 +177,7 @@ graph TB
 |---|---|---|
 | Python | 3.10+ | 3.10, 3.11, 3.12, 3.13, 3.14 |
 | Rust | 1.85+ | `x86_64-unknown-linux-gnu`, `x86_64-apple-darwin`, `x86_64-pc-windows-msvc` |
-| Go | 1.21+ | Linux, macOS, Windows |
+| Go | 1.24+ | Linux, macOS, Windows |
 | Node.js | 18+ | Node.js 18/20/22, Modern Browsers (WebCrypto) |
 
 ### Python SDK
@@ -388,17 +388,17 @@ CLI subcommands include `init`, `encrypt`, `decrypt`, `shamir-split`, `shamir-jo
 ```go
 import abirguard "github.com/Abiress/abir-guard/sdk/go"
 
+// Classical AEAD Vault
 vault := abirguard.NewVault()
 vault.GenerateKeypair("agent-1")
-
 ct, _ := vault.Encrypt("agent-1", []byte("sensitive data"))
 plain, _ := vault.Decrypt("agent-1", ct)
 
-vault.RevokeKey("agent-1", "compromised", "admin", "Incident response")
-vault.RotateKey("agent-2")
+// Pure-Go NIST FIPS 203 ML-KEM-1024 + Transcript-Bound Hybrid X25519 (Go 1.24+ crypto/mlkem)
+kp, _ := abirguard.GenerateHybridKeyPair()
+hct, txKeyEnc, _ := abirguard.HybridEncapsulate(kp.MLKemPK, kp.X25519PK, []byte("session-ctx"))
+txKeyDec, _ := abirguard.HybridDecapsulate(kp, hct, []byte("session-ctx"))
 ```
-
-Note: The Go SDK provides classical AES-256-GCM + X25519 + HKDF-SHA256 without a post-quantum KEM layer.
 
 ---
 
@@ -588,12 +588,12 @@ docker run -d --name abir-guard -p 9090:9090 \
 
 | Indicator | Current Verified State |
 |---|---|
-| **Latest Version** | `v3.6.0` (synchronized across Python, Rust, Go, JavaScript, `Cargo.toml`, `pyproject.toml`, `CITATION.cff`) |
-| **Latest Verified CI** | GitHub Actions workflow runs Python (`3.10`, `3.12`), Rust (`fmt`, `clippy`, `200` lib tests), Go (`-race` + fuzz), JS, Doc Drift, Docker, `cargo audit`, `pip-audit`, CycloneDX SBOM, `bandit`, and `detect-secrets` |
-| **Supported Languages** | Python `3.10+`, Rust `1.85+`, Go `1.21+` (classical AES-256-GCM + X25519), JavaScript (Node.js `18+` / WebCrypto) |
+| **Latest Version** | `v3.7.0` (synchronized across Python, Rust, Go, JavaScript, `Cargo.toml`, `pyproject.toml`, `CITATION.cff`) |
+| **Latest Verified CI** | GitHub Actions workflow runs Python (`3.10`, `3.12`), Rust (`fmt`, `clippy`, `201` lib tests), Go (`1.24`, `-race` + fuzz), JS, Doc Drift, Docker, `cargo audit`, `pip-audit`, CycloneDX SBOM, `bandit`, and `detect-secrets` |
+| **Supported Languages** | Python `3.10+`, Rust `1.85+`, Go `1.24+` (`crypto/mlkem` ML-KEM-768/1024 + Hybrid X25519 + AES-256-GCM), JavaScript (Node.js `18+` / WebCrypto) |
 | **Cryptographic Profiles** | `ABIR-GUARD-STANDARD`, `ABIR-GUARD-HYBRID`, `ABIR-GUARD-POST-QUANTUM`, `ABIR-GUARD-HIGH-ASSURANCE`, `ABIR-GUARD-CNSA-2.0-INTEROP` (`profiles.py`, `profiles.rs`) |
-| **NIST Standardized PQC Active** | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `SHA-2`, `SHA-3`, `SHAKE` (`hashing.py`, `hashing.rs`, `pqc_signatures.py`, `pqc_signatures.rs`) |
-| **Local Assessment Suite (`2026-12-13`)** | Rust: `200 passed` (`cargo test --lib --release`) · Python: `205 passed, 1 skipped` (`206` total) · Go: `14 unit + 821,483 fuzz runs` (`-race`) · JS: passing · `cargo audit`: `0` CVEs · `pip-audit`: `0` CVEs · `bandit -ll`: `0` Med/High |
+| **NIST Standardized PQC Active** | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `SHA-2`, `SHA-3`, `SHAKE` (`hashing.py`, `hashing.rs`, `pqc_signatures.py`, `pqc_signatures.rs`, `sdk/go/pqc.go`) |
+| **Local Assessment Suite (`2026-12-14`)** | Rust: `201 passed` (`cargo test --lib --release`) · Python: `206 passed, 1 skipped` (`207` total) · Go: `18 unit + 629,437 fuzz runs` (`-race`) · JS: passing · `cargo audit`: `0` CVEs · `pip-audit`: `0` CVEs · `bandit -ll`: `0` Med/High |
 | **Evidence & Reports** | [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) · [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md) · [SECURITY_REMEDIATION_LOG.md](SECURITY_REMEDIATION_LOG.md) · [SECURITY_TEST_LOGS/](SECURITY_TEST_LOGS/) · [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md) |
 | **Independent External Audit** | **Not yet conducted** — no independent third-party penetration test or formal external cryptographic audit has taken place |
 | **Certification & Endorsement Status** | **Uncertified** — implementing FIPS-standardized algorithms (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `AES-GCM`, `SHA-384/512`) does not constitute NIST CMVP validation or NSA CNSA 2.0 approval |
@@ -681,7 +681,7 @@ abir-guard/
 │   ├── performance/                   # Argon2id key cache & batch ML-DSA verify
 │   └── qkd/                           # Independent BB84 QKD channel simulator
 ├── sdk/
-│   ├── go/                            # Go SDK (AES-256-GCM + X25519 + HKDF-SHA256)
+│   ├── go/                            # Go SDK (crypto/mlkem ML-KEM-768/1024 + Hybrid X25519 + AES-256-GCM)
 │   └── js/                            # JavaScript SDK (WebCrypto + PQC adapters + MCP client)
 ├── tests/                             # Multi-suite Python verification
 ├── examples/
@@ -710,7 +710,7 @@ Original technical documentation grounded in implemented modules and NIST/CNSA 2
 
 ## Release Milestones
 
-See [ROADMAP.md](ROADMAP.md) for current `v3.6.0` deliverables and upcoming `v3.7.0`–`v4.0.0` engineering milestones.
+See [ROADMAP.md](ROADMAP.md) for current `v3.7.0` deliverables and upcoming `v3.8.0`–`v4.0.0` engineering milestones.
 
 ---
 

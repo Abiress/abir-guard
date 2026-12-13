@@ -1,14 +1,14 @@
 // Package abirguard provides a Go SDK for the Abir-Guard vault.
 //
 // This Go SDK provides:
-// - AES-256-GCM envelope encryption (HKDF-SHA256 key derivation, cross-compatible with Python SDK)
+// - NIST FIPS 203 ML-KEM-768 / ML-KEM-1024 key encapsulation (`crypto/mlkem`)
+// - Transcript-bound Hybrid X25519 + ML-KEM-1024 key establishment (`HKDF-SHA384`)
+// - AES-256-GCM envelope encryption (HKDF-SHA256 key derivation, cross-compatible with Python/Rust/JS)
 // - Asymmetric X25519 keypair metadata with isolated envelope shared secrets
 // - Key management (generate, store, retrieve, rotate)
 // - Key revocation (CRL-style blacklist)
 // - Automatic key rotation tracking (time-based and usage-based)
 // - Audit logging
-//
-// Note: This Go SDK implements classical AES-256-GCM + X25519 only (no PQC layer).
 //
 // Example:
 //
@@ -32,7 +32,7 @@ import (
 )
 
 // Version of the Abir-Guard Go SDK.
-const Version = "3.6.0"
+const Version = "3.7.0"
 
 // Ciphertext represents encrypted data with its nonce and authentication tag.
 type Ciphertext struct {

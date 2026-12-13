@@ -642,4 +642,24 @@ mod tests {
         .unwrap();
         assert_ne!(combined, altered);
     }
+
+    #[test]
+    fn test_cross_sdk_hybrid_transcript_kdf_kat() {
+        let ml_ss: Vec<u8> = (1u8..=32).collect();
+        let x_ss: Vec<u8> = (33u8..=64).collect();
+        let out = hybrid_transcript_combine(
+            &ml_ss,
+            &x_ss,
+            b"MLPK-TEST-VECTOR",
+            b"XPK-TEST-VECTOR",
+            b"MLCT-TEST-VECTOR",
+            b"XCT-TEST-VECTOR",
+            b"aqdi-cross-sdk-context",
+        )
+        .unwrap();
+        assert_eq!(
+            hex::encode(out),
+            "7a716d03047300822b4ed647751085b8da7f0c550e8aaa38205c1d476f6f013f"
+        );
+    }
 }

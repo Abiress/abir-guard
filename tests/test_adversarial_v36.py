@@ -91,6 +91,24 @@ def test_nist_kat_and_cross_sdk_vectors() -> None:
     assert enc.decrypt(ct, shared) == env["plaintext_ascii"].encode("ascii")
 
 
+def test_cross_sdk_hybrid_transcript_kdf_vector() -> None:
+    """Verify cross-SDK transcript-bound HKDF-SHA384 vector matches Rust & Go."""
+    from abir_guard.ml_kem import HybridKem
+
+    data = json.loads(_VECTORS_PATH.read_text(encoding="utf-8"))
+    vec = data["hybrid_transcript_kdf"]
+    derived = HybridKem.derive_transcript_key(
+        bytes.fromhex(vec["ml_ss_hex"]),
+        bytes.fromhex(vec["x_ss_hex"]),
+        vec["ml_pk_ascii"].encode("ascii"),
+        vec["x_pk_ascii"].encode("ascii"),
+        vec["ml_ct_ascii"].encode("ascii"),
+        vec["x_ct_ascii"].encode("ascii"),
+        vec["context_ascii"].encode("ascii"),
+    )
+    assert derived.hex() == vec["derived_hex"]
+
+
 def test_cryptographic_profiles_and_downgrade_prevention() -> None:
     """Profiles enforce explicit non-downgrade policy and honest compliance metadata."""
     cnsa = PROFILES["ABIR-GUARD-CNSA-2.0-INTEROP"]

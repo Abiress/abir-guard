@@ -4,6 +4,15 @@ All notable changes to Abir-Guard are documented in this file. The format is bas
 
 ---
 
+## [3.7.0] - 2026-12-14
+
+### Added
+
+- **Native Pure-Go FIPS 203 `ML-KEM` & Hybrid `X25519 + ML-KEM-1024` (`sdk/go/pqc.go`):** Upgraded `sdk/go/go.mod` and CI to Go `1.24`, implementing `GenerateMLKEM768/1024`, `EncapsulateMLKEM768/1024`, `DecapsulateMLKEM768/1024` via Go standard library `crypto/mlkem`, and transcript-bound `HKDF-SHA384` `HybridEncapsulate` / `HybridDecapsulate` / `DeriveTranscriptKey`.
+- **Three-Language Hybrid Transcript KAT (`tests/vectors/crypto_vectors.json`):** Added canonical `hybrid_transcript_kdf` vector verified bit-for-bit identically across Python (`tests/test_adversarial_v36.py`), Rust (`src/quantum_kernel.rs`), and Go (`sdk/go/abirguard_interop_test.go`), plus Go `pqc_test.go` unit tests.
+
+---
+
 ## [3.6.0] - 2026-12-10
 
 ### Added

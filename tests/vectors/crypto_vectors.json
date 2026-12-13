@@ -3,7 +3,7 @@
     "description": "Canonical NIST KAT and Cross-Language Interoperability Vectors for Abir Guard",
     "organization": "Artificial Quantum Dyson Intelligence Private Limited (AQDI)",
     "url": "https://aqdi.world",
-    "version": "3.6.0"
+    "version": "3.7.0"
   },
   "hashes_nist_abc": {
     "input_ascii": "abc",
@@ -28,5 +28,15 @@
     "ciphertext_b64": "eoHHmO2ln9bEPOkoaoMj3naJ4P5s0u0DOjYMQ5DH",
     "auth_tag_b64": "8kvMn61XiYrH9lpj7qHASw==",
     "ciphertext_and_tag_b64": "eoHHmO2ln9bEPOkoaoMj3naJ4P5s0u0DOjYMQ5DH8kvMn61XiYrH9lpj7qHASw=="
+  },
+  "hybrid_transcript_kdf": {
+    "ml_ss_hex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+    "x_ss_hex": "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+    "ml_pk_ascii": "MLPK-TEST-VECTOR",
+    "x_pk_ascii": "XPK-TEST-VECTOR",
+    "ml_ct_ascii": "MLCT-TEST-VECTOR",
+    "x_ct_ascii": "XCT-TEST-VECTOR",
+    "context_ascii": "aqdi-cross-sdk-context",
+    "derived_hex": "7a716d03047300822b4ed647751085b8da7f0c550e8aaa38205c1d476f6f013f"
   }
 }

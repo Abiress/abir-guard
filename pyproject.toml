@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "abir-guard"
-version = "3.6.0"
+version = "3.7.0"
 description = "PQC Agent Memory Vault - Quantum-resistant vault for AI Agent memory"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -37,7 +37,7 @@ keywords = [
     "ai", "agent", "encryption", "post-quantum", 
     "pqc", "security", "vault", "memory", "llm",
     "yubikey", "fido2", "tpm", "hardware-security",
-    "ml-kem", "ml-dsa", "nist", "fips-140-3",
+    "ml-kem", "ml-dsa", "slh-dsa", "nist", "fips-203", "fips-204", "fips-205",
 ]
 dependencies = [
     "cryptography>=50.0.0",

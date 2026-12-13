@@ -9,14 +9,14 @@ authors:
 abstract: >
   Abir Guard is an open-source post-quantum cryptographic security toolkit developed under
   Artificial Quantum Dyson Intelligence Private Limited (AQDI) by Abir Maheshwari.
-  It provides NIST FIPS 203 ML-KEM-1024 and FIPS 204 ML-DSA-65 primitives, per-message
-  hybrid X25519/ML-KEM key establishment, AES-256-GCM and ChaCha20-Poly1305 AEAD
-  envelopes, Argon2id key derivation, Shamir/VSS threshold secret sharing, and protocol
-  suites for AI agent memory, MCP servers, satellite communications, and smart-grid telemetry
-  across Python, Rust, Go, and JavaScript.
+  It provides NIST FIPS 203 ML-KEM-512/768/1024, FIPS 204 ML-DSA-44/65/87, and FIPS 205 SLH-DSA
+  primitives, per-message hybrid X25519/ML-KEM key establishment, AES-256-GCM / GCM-SIV and
+  ChaCha20-Poly1305 AEAD envelopes, Shamir/VSS threshold secret sharing, and protocol suites for
+  AI agent memory, MCP servers, satellite communications, and smart-grid telemetry across
+  Python, Rust, Go (stdlib crypto/mlkem), and JavaScript.
 license: MIT
-version: 3.6.0
-date-released: 2026-12-10
+version: 3.7.0
+date-released: 2026-12-14
 url: "https://aqdi.world"
 repository-code: "https://github.com/Abiress/abir-guard"
 keywords:

@@ -1,7 +1,7 @@
 # Abir-Guard Threat Model
 
-**Version:** 3.6.0  
-**Date:** 2026-12-13  
+**Version:** 3.7.0  
+**Date:** 2026-12-14  
 **Organization:** Artificial Quantum Dyson Intelligence Private Limited (AQDI) — https://aqdi.world  
 **Author:** Abir Maheshwari (Founder & Managing Director, AQDI · abhirsxn@gmail.com)  
 **Classification:** Public
@@ -327,11 +327,11 @@ Agent Request → [Plaintext data] → Abir-Guard → [Encrypt locally] → [Cip
 
 ---
 
-## 10. Current Capabilities & Known Limitations (`v3.6.0`)
+## 10. Current Capabilities & Known Limitations (`v3.7.0`)
 
 | Area | Current State | Limitation / Mitigation |
 |------|---------------|-------------------------|
-| PQC Key Exchange & Signatures | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `Merkle-OTS` active in Rust & Python (`pqcrypto`) | Go SDK provides classical X25519 + AES-256-GCM only; JS uses adapter fallback unless a provider is supplied |
+| PQC Key Exchange & Signatures | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `Merkle-OTS` active in Rust & Python (`pqcrypto`); pure-Go `crypto/mlkem` (`ML-KEM-768/1024`) + Hybrid `X25519 + ML-KEM-1024` active in Go `1.24+` | Go SDK does not yet ship native `ML-DSA` signatures; JS uses adapter fallback unless a provider is supplied |
 | File HSM (`abir_hsm.py`) & `Vault` Rotation | Encrypted via AES-256-GCM + HKDF-SHA256; `Vault` retains prior private key versions so historical ciphertexts stay decryptable until explicit `remove_keypair()` / `revoke_key()` | Compromised old versions remain valid until explicit revocation; revoke via CRL upon compromise |
 | Prompt Injection & MCP Boundaries | URL schemes validated (`hashicorp_vault.py`), unauthenticated public HTTP binds blocked (`mcp_http.py`), strict prompt patterns enforced (`prompt_injection_shield.py`) | Regex-based prompt detection is defense-in-depth, not a semantic firewall |
 | TEE / QKD / Blockchain Abstractions | SGX/TrustZone quotes, BB84 QKD channel, and smart-contract anchors run as software simulations | Labelled `SIMULATED` (`is_simulated=True` / `IS_SIMULATED=true`); `production_factory(allow_simulated=False)` fails closed without explicit test opt-in |

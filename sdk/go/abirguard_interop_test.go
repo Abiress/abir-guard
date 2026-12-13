@@ -22,6 +22,16 @@ type crossVectors struct {
 		CiphertextB64   string `json:"ciphertext_b64"`
 		AuthTagB64      string `json:"auth_tag_b64"`
 	} `json:"cross_sdk_envelope"`
+	HybridTranscriptKDF struct {
+		MlSSHex      string `json:"ml_ss_hex"`
+		XSSHex       string `json:"x_ss_hex"`
+		MlPKASCII    string `json:"ml_pk_ascii"`
+		XPKASCII     string `json:"x_pk_ascii"`
+		MlCTASCII    string `json:"ml_ct_ascii"`
+		XCTASCII     string `json:"x_ct_ascii"`
+		ContextASCII string `json:"context_ascii"`
+		DerivedHex   string `json:"derived_hex"`
+	} `json:"hybrid_transcript_kdf"`
 }
 
 func TestCrossLanguageVectorCompatibility(t *testing.T) {
@@ -65,6 +75,30 @@ func TestCrossLanguageVectorCompatibility(t *testing.T) {
 	}
 	if string(plain) != vec.CrossSdkEnvelope.PlaintextASCII {
 		t.Fatalf("got %q, want %q", string(plain), vec.CrossSdkEnvelope.PlaintextASCII)
+	}
+
+	mlSS, err := hex.DecodeString(vec.HybridTranscriptKDF.MlSSHex)
+	if err != nil {
+		t.Fatalf("decode ml_ss_hex: %v", err)
+	}
+	xSS, err := hex.DecodeString(vec.HybridTranscriptKDF.XSSHex)
+	if err != nil {
+		t.Fatalf("decode x_ss_hex: %v", err)
+	}
+	derived, err := DeriveTranscriptKey(
+		mlSS,
+		xSS,
+		[]byte(vec.HybridTranscriptKDF.MlPKASCII),
+		[]byte(vec.HybridTranscriptKDF.XPKASCII),
+		[]byte(vec.HybridTranscriptKDF.MlCTASCII),
+		[]byte(vec.HybridTranscriptKDF.XCTASCII),
+		[]byte(vec.HybridTranscriptKDF.ContextASCII),
+	)
+	if err != nil {
+		t.Fatalf("DeriveTranscriptKey failed: %v", err)
+	}
+	if hex.EncodeToString(derived) != vec.HybridTranscriptKDF.DerivedHex {
+		t.Fatalf("hybrid transcript KDF mismatch: got %s, want %s", hex.EncodeToString(derived), vec.HybridTranscriptKDF.DerivedHex)
 	}
 }
 
