@@ -4,6 +4,16 @@ All notable changes to Abir-Guard are documented in this file. The format is bas
 
 ---
 
+## [4.1.0] - 2026-12-14
+
+### Added
+
+- **PKCS#11 Fail-Closed HSM & TPM2 Production Factory (`abir_guard/abir_hsm.py`, `abir_guard/tpm2_seal.py`):** Added `HSMKeyStore(backend="pkcs11")` with zero silent fallback to encrypted file storage, and added `TPM2Sealer.production_factory(allow_simulated=False)` rejecting software sealing when TPM 2.0 hardware/CLI is absent.
+- **Reproducible Verification Script (`scripts/verify_reproducible_audit.sh`):** Added one-command executable verification runner checking Doc Drift, Python tests/SAST/audits, Rust clippy/tests/cargo-audit, Go race/fuzz tests, and JS FIPS 203/204/npm-audit checks.
+- **Citation & Publishing Refresh (`CITATION.cff`, `PUBLISHING.md`):** Synchronized four-language PQC capabilities, `v4.1.0` version numbers, JS npm verification steps, and reproducible audit harness instructions.
+
+---
+
 ## [4.0.0] - 2026-12-14
 
 ### Added

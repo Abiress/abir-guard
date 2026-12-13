@@ -1,6 +1,6 @@
 # Abir-Guard Threat Model
 
-**Version:** 4.0.0  
+**Version:** 4.1.0  
 **Date:** 2026-12-14  
 **Organization:** Artificial Quantum Dyson Intelligence Private Limited (AQDI) — https://aqdi.world  
 **Author:** Abir Maheshwari (Founder & Managing Director, AQDI · abhirsxn@gmail.com)  

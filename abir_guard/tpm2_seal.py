@@ -111,6 +111,21 @@ class TPM2Sealer:
 
         return "software"
 
+    @classmethod
+    def production_factory(
+        cls,
+        tcti: Optional[str] = None,
+        allow_simulated: bool = False,
+    ) -> "TPM2Sealer":
+        """Fail-closed factory refusing software TPM fallback unless explicitly allowed."""
+        sealer = cls(tcti=tcti)
+        if not sealer.is_available() and not allow_simulated:
+            raise TPM2NotAvailable(
+                "TPM 2.0 hardware/CLI is unavailable; pass allow_simulated=True "
+                "only for non-production software fallback tests."
+            )
+        return sealer
+
     def is_available(self) -> bool:
         """Check if TPM 2.0 hardware/CLI is genuinely available."""
         if self._available is not None:

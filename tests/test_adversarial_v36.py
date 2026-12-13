@@ -376,3 +376,43 @@ def test_merkle_ots_persisted_state_prevents_leaf_reuse_and_detects_tamper(tmp_p
     state_file.write_text(json.dumps(raw_state), encoding="utf-8")
     with pytest.raises(ValueError, match="integrity check failed"):
         MerkleOtsSigner(height=2, master_seed=seed, state_file=state_file)
+
+
+def test_pkcs11_hsm_fails_closed_without_session_and_roundtrips_with_session() -> None:
+    """HSMKeyStore(backend='pkcs11') refuses file fallback and supports PKCS#11 sessions."""
+    from abir_guard.abir_hsm import HSMKeyStore
+
+    with pytest.raises(RuntimeError, match="silent file fallback|pkcs11"):
+        HSMKeyStore(backend="pkcs11")
+
+    class _FakePkcs11Session:
+        def __init__(self) -> None:
+            self.data: dict[str, bytes] = {}
+
+        def store_secret(self, key_id: str, secret: bytes) -> None:
+            self.data[key_id] = secret
+
+        def retrieve_secret(self, key_id: str) -> bytes | None:
+            return self.data.get(key_id)
+
+        def delete_secret(self, key_id: str) -> bool:
+            return self.data.pop(key_id, None) is not None
+
+    session = _FakePkcs11Session()
+    hsm = HSMKeyStore(backend="pkcs11", pkcs11_session=session)
+    assert hsm.store_secret("hsm-pkcs11-1", b"hw-token-secret") is True
+    assert hsm.retrieve_secret("hsm-pkcs11-1") == b"hw-token-secret"
+    assert hsm.delete_secret("hsm-pkcs11-1") is True
+    assert hsm.retrieve_secret("hsm-pkcs11-1") is None
+
+
+def test_tpm2_production_factory_fails_closed_when_unavailable(monkeypatch) -> None:
+    """TPM2Sealer.production_factory rejects software fallback unless allow_simulated=True."""
+    from abir_guard.tpm2_seal import TPM2NotAvailable, TPM2Sealer
+
+    monkeypatch.setattr(TPM2Sealer, "is_available", lambda self: False)
+    with pytest.raises(TPM2NotAvailable, match="allow_simulated=True"):
+        TPM2Sealer.production_factory()
+
+    sealer = TPM2Sealer.production_factory(allow_simulated=True)
+    assert isinstance(sealer, TPM2Sealer)

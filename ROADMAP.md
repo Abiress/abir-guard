@@ -5,14 +5,12 @@
 
 ---
 
-## Released (`v4.0.0`)
+## Released (`v4.1.0`)
 
-- **Real JavaScript NIST FIPS 203 & 204 PQC Provider (`NoblePQCProvider`) & Four-SDK `ML-DSA-87` KAT:** Integrated `@noble/post-quantum` `0.8.0` (`ml_kem1024`/`768`, `ml_dsa87`/`65`/`44`) into `sdk/js/abir_guard.js` with `npm audit` zero vulnerabilities and strict `requirePq=true` support, verifying the canonical `mldsa87_fips204` signature identically across **Python, Rust, Go, and JavaScript**.
-- **Third-Party Audit Readiness Package ([THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md)):** Compiled priority-ranked attack surfaces, invariants, explicit limitations, and reproducible verification instructions for external security assessors (noting transparently that independent external assessment has not yet been commissioned).
-- **Complete Multi-Language Infrastructure (`v3.6.0`–`v3.9.0`):** Go `NewPQCVault` (`crypto/mlkem`) + `circl` FIPS 204 `ML-DSA`, 4-SDK `HKDF-SHA384` KAT parity, `AbirGuard` cryptographic profiles (`STANDARD`..`CNSA-2.0-INTEROP`), FIPS 203/204/205 algorithms, `AES-256-GCM-SIV`, Space/NatSatCom (`state_file` persisted Merkle-OTS in Python & Rust), Energy Grid, Telecom SUCI-PQC, TESLA, `PqDoubleRatchet`, fail-closed `production_factory` guards, `govulncheck` + Syft SPDX SBOM CI gates, 12 research articles, runnable examples, and sanitized security test logs.
+- **Hardware Driver Hardening & Reproducible Audit Harness:** Added fail-closed `backend="pkcs11"` HSM support to `HSMKeyStore` (`abir_guard/abir_hsm.py`) and fail-closed `TPM2Sealer.production_factory(allow_simulated=False)` (`abir_guard/tpm2_seal.py`), updated `CITATION.cff` & `PUBLISHING.md`, and shipped the executable cross-language verification script [scripts/verify_reproducible_audit.sh](scripts/verify_reproducible_audit.sh).
+- **Previously Shipped (`v3.6.0`–`v4.0.0`):** `NoblePQCProvider` JS FIPS 203/204 (`@noble/post-quantum`) + 4-SDK `ML-DSA-87` & `HKDF-SHA384` KAT parity, Go `NewPQCVault` (`crypto/mlkem`) + `circl` FIPS 204 `ML-DSA-44/65/87`, `AbirGuard` cryptographic profiles (`STANDARD`..`CNSA-2.0-INTEROP`), Space/NatSatCom (`state_file` persisted Merkle-OTS in Python & Rust), Energy Grid, Telecom SUCI-PQC, TESLA, `PqDoubleRatchet`, `govulncheck` + Syft SPDX SBOM CI gates, 12 research articles, [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md), and sanitized security test logs.
 
-## Next Milestones (`v4.1.0+`)
+## Next Milestones (`v4.2.0+`)
 
-1. **Hardware Drivers & Native Enclave FFI:** Implement native PKCS#11 HSM execution, native `tpm2-pytss` sealing, and real SGX DCAP / SEV-SNP FFI attestation.
-2. **FN-DSA Tracking:** Integrate FN-DSA parameter sets only after NIST finalizes FIPS 206.
-3. **Commission Independent Third-Party Cryptographic & Penetration Audit:** Engage an accredited external assessor to execute an independent review against [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) and publish signed external attestation.
+1. **FN-DSA Tracking:** Integrate FN-DSA parameter sets only after NIST finalizes FIPS 206.
+2. **Accredited Third-Party Audit & Hardware Lab Execution:** Engage an independent security assessor against [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) with live PKCS#11/TPM2/DCAP hardware testbeds, and configure PyPI / crates.io / npm / Docker Hub registry tokens for automated multi-registry publishing.

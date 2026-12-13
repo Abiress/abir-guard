@@ -1,4 +1,4 @@
-# Abir-Guard v4.0.0 — Open-Source Post-Quantum Cryptography & Infrastructure Security SDK
+# Abir-Guard v4.1.0 — Open-Source Post-Quantum Cryptography & Infrastructure Security SDK
 
 <p align="center">
   <strong>Abir Guard — Open-source post-quantum cryptographic security for AI agents, encrypted memory, application secrets and secure infrastructure.</strong>
@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/version-4.0.0-blue?style=for-the-badge&logo=github" alt="Version 4.0.0"></a>
+  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/version-4.1.0-blue?style=for-the-badge&logo=github" alt="Version 4.1.0"></a>
   <a href="https://pypi.org/project/abir-guard/"><img src="https://img.shields.io/pypi/v/abir-guard?style=for-the-badge&logo=pypi&logoColor=white&label=PyPI" alt="PyPI"></a>
   <a href="https://crates.io/crates/abir_guard"><img src="https://img.shields.io/crates/v/abir_guard?style=for-the-badge&logo=rust&logoColor=white&label=crates.io" alt="crates.io"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Python-3.10%2B-green?style=for-the-badge&logo=python" alt="Python 3.10+"></a>
@@ -29,7 +29,7 @@
 
 <p align="center">
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Rust-202%20lib%20%2B%202%20CLI%20passing-orange?style=flat-square&logo=rust" alt="Rust tests"></a>
-  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Python-208%20tests%20verified-yellow?style=flat-square&logo=python" alt="Python tests"></a>
+  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Python-210%20tests%20verified-yellow?style=flat-square&logo=python" alt="Python tests"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Go-21%20tests%20%2B%20Fuzz%20passing-cyan?style=flat-square&logo=go" alt="Go SDK"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Benchmarks-Reproducible%20v3.6.0-brightgreen?style=flat-square" alt="Benchmarks"></a>
 </p>
@@ -601,12 +601,12 @@ docker run -d --name abir-guard -p 9090:9090 \
 
 | Indicator | Current Verified State |
 |---|---|
-| **Latest Version** | `v4.0.0` (synchronized across Python, Rust, Go, JavaScript/TS, `Cargo.toml`, `pyproject.toml`, `CITATION.cff`) |
+| **Latest Version** | `v4.1.0` (synchronized across Python, Rust, Go, JavaScript/TS, `Cargo.toml`, `pyproject.toml`, `CITATION.cff`) |
 | **Latest Verified CI** | GitHub Actions workflow runs Python (`3.10`, `3.12`), Rust (`fmt`, `clippy`, `202` lib tests), Go (`1.25`, `-race` + fuzz, `govulncheck`), JS (`Node 22`, `@noble/post-quantum` + `npm audit` + `4-SDK` KATs), Doc Drift, Docker, `cargo audit`, `pip-audit`, CycloneDX + Syft SPDX SBOMs, `bandit`, and `detect-secrets` |
 | **Supported Languages** | Python `3.10+`, Rust `1.85+`, Go `1.25+` (`crypto/mlkem` + `circl` ML-DSA-44/65/87 + `NewPQCVault`), JavaScript / TypeScript (`NoblePQCProvider`, `abir_guard.d.ts`, Node.js `20.19+`) |
 | **Cryptographic Profiles** | `ABIR-GUARD-STANDARD`, `ABIR-GUARD-HYBRID`, `ABIR-GUARD-POST-QUANTUM`, `ABIR-GUARD-HIGH-ASSURANCE`, `ABIR-GUARD-CNSA-2.0-INTEROP` (`profiles.py`, `profiles.rs`) |
 | **NIST Standardized PQC Active** | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `SHA-2`, `SHA-3`, `SHAKE` (`hashing.py`, `hashing.rs`, `pqc_signatures.py`, `pqc_signatures.rs`, `sdk/go/pqc.go`, `sdk/go/mldsa.go`, `sdk/js/abir_guard.js`) |
-| **Local Assessment Suite (`2026-12-14`)** | Rust: `202 passed` (`cargo test --lib --release`) · Python: `207 passed, 1 skipped` (`208` total) · Go: `20 unit + 628,962 fuzz runs` (`-race`) · JS: passing (`4-SDK` KATs + `NoblePQCProvider`) · `cargo audit`: `0` CVEs · `pip-audit`: `0` CVEs · `npm audit`: `0` CVEs · `bandit -ll`: `0` Med/High |
+| **Local Assessment Suite (`2026-12-14`)** | Rust: `202 passed` (`cargo test --lib --release`) · Python: `209 passed, 1 skipped` (`210` total) · Go: `20 unit + 765,687 fuzz runs` (`-race`) · JS: passing (`4-SDK` KATs + `NoblePQCProvider`) · `cargo audit`: `0` CVEs · `pip-audit`: `0` CVEs · `npm audit`: `0` CVEs · `bandit -ll`: `0` Med/High |
 | **Evidence & Reports** | [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) · [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md) · [SECURITY_REMEDIATION_LOG.md](SECURITY_REMEDIATION_LOG.md) · [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) · [SECURITY_TEST_LOGS/](SECURITY_TEST_LOGS/) · [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md) |
 | **Independent External Audit** | **Not yet conducted** — no independent third-party penetration test or formal external cryptographic audit has taken place; [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) prepares the external assessor package |
 | **Certification & Endorsement Status** | **Uncertified** — implementing FIPS-standardized algorithms (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `AES-GCM`, `SHA-384/512`) does not constitute NIST CMVP validation or NSA CNSA 2.0 approval |
@@ -723,7 +723,7 @@ Original technical documentation grounded in implemented modules and NIST/CNSA 2
 
 ## Release Milestones
 
-See [ROADMAP.md](ROADMAP.md) for current `v4.0.0` deliverables and upcoming `v4.1.0+` engineering milestones.
+See [ROADMAP.md](ROADMAP.md) for current `v4.1.0` deliverables and upcoming `v4.2.0+` engineering milestones.
 
 ---
 

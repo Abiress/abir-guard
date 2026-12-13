@@ -32,22 +32,25 @@ Update version in both files:
 **pyproject.toml:**
 ```toml
 [project]
-version = "3.6.0"  # Update this
+version = "4.1.0"  # Update this
 ```
 
 **Cargo.toml:**
 ```toml
 [package]
-version = "3.6.0"  # Update this
+version = "4.1.0"  # Update this
 ```
 
 ### 2. Run Full Test & Audit Suite
 
 ```bash
-# Python lint, type check & tests
+# Reproducible local cross-language audit verification harness
+./scripts/verify_reproducible_audit.sh
+
+# Or run individual ecosystem gates:
 ruff check abir_guard/
 ruff format --check abir_guard/
-mypy abir_guard/ --ignore-missing-imports
+mypy abir_guard/ --ignore-missing-imports --no-site-packages
 python3 -m pytest tests/ -v
 pip-audit --skip-editable
 
@@ -57,11 +60,11 @@ cargo clippy -- -D warnings
 cargo test --lib --release
 cargo audit
 
-# Go SDK race tests
-cd sdk/go && go test -v -race ./...
+# Go SDK PQC, race & fuzz tests
+(cd sdk/go && go test -v -race ./... && go test -fuzz=FuzzDecryptDoesNotPanic -fuzztime=3s ./...)
 
-# JavaScript SDK tests
-node sdk/js/abir_guard_test.js
+# JavaScript / TypeScript SDK tests & npm audit
+(cd sdk/js && npm ci && npm test && npm audit --audit-level=high)
 ```
 
 ### 3. Build Packages
@@ -113,8 +116,8 @@ cargo publish
 
 ```bash
 # Tag the release (triggers tag-gated publish steps in CI/CD)
-git tag -a v3.6.0 -m "Release v3.6.0"
-git push origin v3.6.0
+git tag -a v4.1.0 -m "Release v4.1.0"
+git push origin v4.1.0
 ```
 
 ## Automated Publishing (GitHub Actions)

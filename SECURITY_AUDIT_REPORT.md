@@ -4,8 +4,8 @@
 **Creator & Project Lead:** Abir Maheshwari (Founder & Managing Director, AQDI)  
 **Assessment Type:** **(A) Automated Security Testing & (B) Internal Adversarial Security Assessment**  
 **Independent External Audit Status:** **Not conducted.** This report documents internal engineering tests only and is not an independent third-party penetration test, CMVP FIPS 140-3 laboratory validation, or NSA CNSA 2.0 certification. External auditor readiness is documented in [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md).  
-**Assessment Date (UTC):** 2026-12-13T23:22:16Z (`v4.0.0` release verification including `NoblePQCProvider` JS FIPS 203/204, 4-SDK KATs & `npm audit`)  
-**Target Version:** `v4.0.0` (`master`)
+**Assessment Date (UTC):** 2026-12-13T23:29:42Z (`v4.1.0` reproducible verification harness, PKCS#11 fail-closed HSM & TPM2 production factory)  
+**Target Version:** `v4.1.0` (`master`)
 
 ---
 
@@ -24,13 +24,13 @@ For threat boundaries, see [THREAT_MODEL.md](THREAT_MODEL.md). Raw sanitized log
 
 | Tool / Suite | Scope | Result | Sanitized Log |
 |---|---|---|---|
-| `pytest tests/ -v` | 208 Python tests (core, pentest, hardening, domain, KAT, Hypothesis, adversarial, hybrid + ML-DSA-87 KAT & persisted Merkle-OTS) | **207 passed, 1 skipped** (`test_fips_blocks_x25519_fallback` skipped when `pqcrypto` active) | [pytest_full.log](SECURITY_TEST_LOGS/pytest_full.log) |
+| `pytest tests/ -v` | 210 Python tests (core, pentest, hardening, hardware fail-closed, domain, KAT, Hypothesis, adversarial, hybrid + ML-DSA-87 KAT & persisted Merkle-OTS) | **209 passed, 1 skipped** (`test_fips_blocks_x25519_fallback` skipped when `pqcrypto` active) | [pytest_full.log](SECURITY_TEST_LOGS/pytest_full.log) |
 | `cargo test --lib --release` | 202 Rust library unit, KAT, ML-DSA-87 cross-SDK & persisted Merkle-OTS tests | **202 passed, 0 failed** | [cargo_test_release.log](SECURITY_TEST_LOGS/cargo_test_release.log) |
 | `cargo clippy -- -D warnings` | Rust static lint gate | **0 warnings / exit 0** | [cargo_clippy.log](SECURITY_TEST_LOGS/cargo_clippy.log) |
 | `cargo audit` | 136 Rust dependencies in `Cargo.lock` | **0 vulnerabilities / exit 0** | [cargo_audit.log](SECURITY_TEST_LOGS/cargo_audit.log) |
 | `pip-audit --skip-editable` | Python `.venv` packages | **0 vulnerabilities after upgrading dependencies** | [pip_audit.log](SECURITY_TEST_LOGS/pip_audit.log) |
 | `bandit -r abir_guard/ -ll` | Medium/High Python static security scan | **0 High, 0 Medium after remediation (5 justified `# nosec`)** | [bandit.log](SECURITY_TEST_LOGS/bandit.log) |
-| `go test -v -race ./...` + fuzz | 20 Go unit tests (`NewPQCVault`, `crypto/mlkem`, `circl` ML-DSA-44/65/87, interop, Vault) + `FuzzDecryptDoesNotPanic` | **21 test/fuzz passes, 628,962 fuzz runs / 0 panics** | [go_race_fuzz.log](SECURITY_TEST_LOGS/go_race_fuzz.log) |
+| `go test -v -race ./...` + fuzz | 20 Go unit tests (`NewPQCVault`, `crypto/mlkem`, `circl` ML-DSA-44/65/87, interop, Vault) + `FuzzDecryptDoesNotPanic` | **21 test/fuzz passes, 765,687 fuzz runs / 0 panics** | [go_race_fuzz.log](SECURITY_TEST_LOGS/go_race_fuzz.log) |
 | `cd sdk/js && npm test && npm audit` | JavaScript SDK (`NoblePQCProvider` FIPS 203/204 + 4-SDK KATs + `npm audit`) | **Passed (`js_phase5_ok`, 0 vulnerabilities)** | [js_sdk_test.log](SECURITY_TEST_LOGS/js_sdk_test.log) |
 | `ruff` + `mypy --no-site-packages` | Python formatting, lint, strict typing across 41–45 files | **0 errors / exit 0** | [mypy_ruff.log](SECURITY_TEST_LOGS/mypy_ruff.log) |
 

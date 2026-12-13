@@ -23,11 +23,38 @@ class HSMKeyStore:
     - macOS Keychain
     - Windows Credential Manager
     - Linux Secret Service
-    - TPM 2.0
+    - PKCS#11 HSM tokens (`backend="pkcs11"`, fail-closed without module/session)
+    - TPM 2.0 / Encrypted file fallback
     """
 
-    def __init__(self, backend: str = "auto"):
+    def __init__(
+        self,
+        backend: str = "auto",
+        pkcs11_module: Optional[str] = None,
+        token_label: Optional[str] = None,
+        user_pin: Optional[str] = None,
+        pkcs11_session: Any = None,
+    ):
+        self._pkcs11_module = pkcs11_module or os.environ.get("ABIR_GUARD_PKCS11_MODULE")
+        self._token_label = token_label or os.environ.get("ABIR_GUARD_PKCS11_TOKEN")
+        self._user_pin = user_pin or os.environ.get("ABIR_GUARD_PKCS11_PIN")
+        self._pkcs11_session = pkcs11_session
         self.backend = self._detect_backend(backend)
+        if self.backend == "pkcs11" and self._pkcs11_session is None:
+            self._validate_pkcs11_config()
+
+    def _validate_pkcs11_config(self) -> None:
+        import importlib.util
+
+        if importlib.util.find_spec("pkcs11") is None:
+            raise RuntimeError(
+                "PKCS#11 backend requires 'python-pkcs11' or an active PKCS#11 session; "
+                "failing closed with no silent file fallback."
+            )
+        if not self._pkcs11_module:
+            raise RuntimeError(
+                "PKCS#11 backend requires pkcs11_module path or ABIR_GUARD_PKCS11_MODULE."
+            )
 
     def _detect_backend(self, backend: str) -> str:
         """Detect available HSM backend"""
@@ -55,6 +82,8 @@ class HSMKeyStore:
             return self._store_credential(key_id, secret)
         elif self.backend == "file":
             return self._store_file(key_id, secret)
+        elif self.backend == "pkcs11":
+            return self._store_pkcs11(key_id, secret)
 
         return False
 
@@ -66,6 +95,8 @@ class HSMKeyStore:
             return self._retrieve_credential(key_id)
         elif self.backend == "file":
             return self._retrieve_file(key_id)
+        elif self.backend == "pkcs11":
+            return self._retrieve_pkcs11(key_id)
 
         return None
 
@@ -77,8 +108,61 @@ class HSMKeyStore:
             return self._delete_credential(key_id)
         elif self.backend == "file":
             return self._delete_file(key_id)
+        elif self.backend == "pkcs11":
+            return self._delete_pkcs11(key_id)
 
         return False
+
+    def _open_pkcs11_session(self) -> Tuple[Any, bool]:
+        """Return (session, should_close) for PKCS#11 token access."""
+        if self._pkcs11_session is not None:
+            return self._pkcs11_session, False
+        self._validate_pkcs11_config()
+        import pkcs11
+
+        lib = pkcs11.lib(self._pkcs11_module)
+        token = (
+            lib.get_token(token_label=self._token_label)
+            if self._token_label
+            else lib.get_tokens().__next__()
+        )
+        session = token.open(rw=True, user_pin=self._user_pin)
+        return session, True
+
+    def _store_pkcs11(self, key_id: str, secret: bytes) -> bool:
+        from . import validate_key_id
+
+        key_id = validate_key_id(key_id)
+        session, should_close = self._open_pkcs11_session()
+        try:
+            session.store_secret(key_id, secret)
+            return True
+        finally:
+            if should_close and hasattr(session, "close"):
+                session.close()
+
+    def _retrieve_pkcs11(self, key_id: str) -> Optional[bytes]:
+        from . import validate_key_id
+
+        key_id = validate_key_id(key_id)
+        session, should_close = self._open_pkcs11_session()
+        try:
+            val = session.retrieve_secret(key_id)
+            return bytes(val) if val is not None else None
+        finally:
+            if should_close and hasattr(session, "close"):
+                session.close()
+
+    def _delete_pkcs11(self, key_id: str) -> bool:
+        from . import validate_key_id
+
+        key_id = validate_key_id(key_id)
+        session, should_close = self._open_pkcs11_session()
+        try:
+            return bool(session.delete_secret(key_id))
+        finally:
+            if should_close and hasattr(session, "close"):
+                session.close()
 
     def _store_keychain(self, key_id: str, secret: bytes) -> bool:
         """Store in OS keyring (Keychain / SecretService) with AES-GCM file fallback."""

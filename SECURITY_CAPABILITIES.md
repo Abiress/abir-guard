@@ -1,7 +1,7 @@
 # Security Capabilities Classification Matrix
 
 **Organization:** Artificial Quantum Dyson Intelligence Private Limited ([AQDI](https://aqdi.world))  
-**Repository:** https://github.com/Abiress/abir-guard · **Version:** `v4.0.0`
+**Repository:** https://github.com/Abiress/abir-guard · **Version:** `v4.1.0`
 
 Classification levels follow strict engineering transparency:
 - `IMPLEMENTED AND TESTED` — Real cryptographic or protocol logic backed by automated tests in CI/local verification.
@@ -29,7 +29,7 @@ Classification levels follow strict engineering transparency:
 | Energy (`IEC 62351`, DER Blinding, Microgrid Quorum) | `energy_grid.py` | `energy_grid.rs` | — | — | **IMPLEMENTED AND TESTED** | Application/protocol layer; requires real RTU transport framing |
 | Telecom `SUCI-PQC`, `TESLA`, `PqDoubleRatchet` | `critical_domains.py` | `critical_domains.rs` | — | — | **IMPLEMENTED AND TESTED** | TESLA assumes bounded clock synchronization |
 | MCP JSON-RPC & HTTP Gateway | `__init__.py`, `mcp_http.py` | `mcp_gateway.rs` | — | `AbirGuardMCP` | **IMPLEMENTED AND TESTED** | Token auth required for non-local binds |
-| TPM 2.0 / YubiKey / Cloud KMS / Vault | `tpm2_seal.py`, `yubikey_integration.py`, `cloud_kms.py`, `hashicorp_vault.py` | — | — | — | **PROVIDER-DEPENDENT** / **IMPLEMENTED WITH LIMITATIONS** | Local software fallback used when hardware/CLI unavailable |
+| TPM 2.0 / YubiKey / PKCS#11 HSM / Cloud KMS / Vault | `tpm2_seal.py`, `yubikey_integration.py`, `abir_hsm.py`, `cloud_kms.py`, `hashicorp_vault.py` | — | — | — | **PROVIDER-DEPENDENT** / **IMPLEMENTED WITH LIMITATIONS** | `TPM2Sealer.production_factory()` and `HSMKeyStore(backend="pkcs11")` fail closed when hardware/module drivers are unavailable |
 | SGX / TrustZone / Apple SE TEEs | `hardware_enclave.py`, `native_enclave.py`, `secure_enclave_llm.py` | `confidential_computing/` | — | — | **SIMULATED** | Marked `is_simulated=True` / `IS_SIMULATED=true`; `SecureEnclaveLLM.production_factory()` fails closed unless `allow_simulated=True` |
 | BB84 Quantum Key Distribution | `qkd_network.py` | `qkd/` | — | — | **SIMULATED** | Marked `is_simulated=True` / `IS_SIMULATED=true`; `Bb84Network.production_factory()` fails closed without `allow_simulated=True` |
 | Blockchain Anchoring & ZK Compliance Proofs | `zk_compliance.py` | `blockchain/` | — | — | **SIMULATED** | Marked `is_simulated=True` / `IS_SIMULATED=true`; `ZkComplianceProver.production_factory()` fails closed without `allow_simulated=True` |

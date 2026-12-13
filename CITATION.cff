@@ -13,9 +13,9 @@ abstract: >
   primitives, per-message hybrid X25519/ML-KEM key establishment, AES-256-GCM / GCM-SIV and
   ChaCha20-Poly1305 AEAD envelopes, Shamir/VSS threshold secret sharing, and protocol suites for
   AI agent memory, MCP servers, satellite communications, and smart-grid telemetry across
-  Python, Rust, Go (stdlib crypto/mlkem), and JavaScript.
+  Python, Rust, Go (stdlib crypto/mlkem + circl ML-DSA), and JavaScript/TypeScript (@noble/post-quantum).
 license: MIT
-version: 4.0.0
+version: 4.1.0
 date-released: 2026-12-14
 url: "https://aqdi.world"
 repository-code: "https://github.com/Abiress/abir-guard"
@@ -24,12 +24,14 @@ keywords:
   - "AI agent security"
   - "AI agent memory encryption"
   - "ML-KEM-1024"
-  - "ML-DSA-65"
+  - "ML-DSA-87"
+  - "SLH-DSA"
   - "hybrid post-quantum cryptography"
   - "quantum-resistant encryption"
   - "quantum-safe key management"
   - "secure MCP server"
   - "LangChain"
   - "CrewAI"
+  - "CNSA-2.0"
   - "rust cryptography library"
   - "AQDI"

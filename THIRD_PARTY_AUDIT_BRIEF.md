@@ -3,7 +3,7 @@
 **Organization:** Artificial Quantum Dyson Intelligence Private Limited ([AQDI](https://aqdi.world)), India  
 **Project Creator:** Abir Maheshwari (Founder & Managing Director, AQDI)  
 **Repository:** https://github.com/Abiress/abir-guard  
-**Package Version:** `v4.0.0` (`master`)
+**Package Version:** `v4.1.0` (`master`)
 
 ---
 
@@ -43,7 +43,7 @@ External reviewers should cross-check all code behavior against [SECURITY_CAPABI
 
 ## 3. Auditor Reproducibility Checklist
 
-An independent assessor can reproduce the exact verification, KAT, fuzzing, and SAST baseline from a clean checkout:
+An independent assessor can execute the full automated verification harness directly with `./scripts/verify_reproducible_audit.sh`, or run each ecosystem gate manually from a clean checkout:
 
 ```bash
 # 1. Verify canonical 4-language FIPS 203/204 & HKDF KAT vectors

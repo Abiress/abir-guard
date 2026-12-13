@@ -1,4 +1,4 @@
-# Timestamp: 2026-12-13T23:22:16Z | Base Commit: c672f2d
+# Timestamp: 2026-12-13T23:29:42Z | Base Commit: de78209
 $ cd sdk/go && go test -v -race ./... && go test -fuzz=FuzzDecryptDoesNotPanic -fuzztime=3s ./...
 go version go1.26.8 linux/amd64
 === RUN   TestCrossLanguageVectorCompatibility
@@ -47,9 +47,9 @@ go version go1.26.8 linux/amd64
     --- PASS: FuzzDecryptDoesNotPanic/seed#0 (0.00s)
 PASS
 ok  	github.com/Abiress/abir-guard/sdk/go	(cached)
-fuzz: elapsed: 0s, gathering baseline coverage: 0/73 completed
-fuzz: elapsed: 0s, gathering baseline coverage: 73/73 completed, now fuzzing with 20 workers
-fuzz: elapsed: 3s, execs: 628962 (209618/sec), new interesting: 3 (total: 76)
-fuzz: elapsed: 4s, execs: 628962 (0/sec), new interesting: 3 (total: 76)
+fuzz: elapsed: 0s, gathering baseline coverage: 0/77 completed
+fuzz: elapsed: 0s, gathering baseline coverage: 77/77 completed, now fuzzing with 20 workers
+fuzz: elapsed: 3s, execs: 765687 (254863/sec), new interesting: 0 (total: 77)
+fuzz: elapsed: 4s, execs: 765687 (0/sec), new interesting: 0 (total: 77)
 PASS
-ok  	github.com/Abiress/abir-guard/sdk/go	4.041s
+ok  	github.com/Abiress/abir-guard/sdk/go	4.038s
