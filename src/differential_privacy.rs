@@ -17,12 +17,13 @@ impl LaplaceNoise {
         Self { epsilon }
     }
 
-    /// Generate a Laplace noise sample
+    /// Generate a Laplace noise sample (bounded away from Inf/NaN endpoints)
     pub fn sample(&self, sensitivity: f64) -> f64 {
         let scale = sensitivity / self.epsilon;
         let mut buf = [0u8; 8];
         getrandom::fill(&mut buf).expect("Failed to get random bytes");
-        let u: f64 = (u64::from_le_bytes(buf) as f64 / u64::MAX as f64) - 0.5;
+        let raw_u = (u64::from_le_bytes(buf) as f64 / u64::MAX as f64) - 0.5;
+        let u = raw_u.clamp(-0.499_999_999_999, 0.499_999_999_999);
         -scale * u.signum() * (1.0 - 2.0 * u.abs()).ln()
     }
 
@@ -99,9 +100,13 @@ impl SpectreMeltdownDefender {
 
     /// Inject random delay to defeat timing analysis
     pub fn inject_random_delay(min_us: u64, max_us: u64) {
+        if min_us > max_us {
+            return;
+        }
         let mut buf = [0u8; 8];
         getrandom::fill(&mut buf).expect("Failed to get random bytes");
-        let delay_us = u64::from_le_bytes(buf) % (max_us - min_us + 1) + min_us;
+        let span = (max_us as u128 - min_us as u128).saturating_add(1);
+        let delay_us = (u64::from_le_bytes(buf) as u128 % span + min_us as u128) as u64;
         std::thread::sleep(std::time::Duration::from_micros(delay_us));
     }
 

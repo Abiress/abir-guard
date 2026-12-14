@@ -166,6 +166,30 @@ fn get_mldsa_keys_path() -> PathBuf {
     home.join(VAULT_DIR).join(MLDSA_KEYS_FILE)
 }
 
+/// Return true if persistent ML-DSA key storage already exists on disk.
+pub fn mldsa_keys_exist() -> bool {
+    get_mldsa_keys_path().exists()
+}
+
+fn write_secure_0600(path: &PathBuf, blob: &[u8]) -> Result<(), String> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(path).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut f, blob).map_err(|e| e.to_string())?;
+    std::io::Write::flush(&mut f).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
 /// Encrypt data and persist the vault (saves new auto-generated keys)
 pub fn store_encrypted(
     vault: &Vault,
@@ -255,16 +279,17 @@ pub fn persist_mldsa_keys(
         })
         .collect();
 
-    let data = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
-    let (key, salt) = kdf::derive_key(passphrase, None);
+    let mut data = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
+    let (mut key, salt) = kdf::derive_key(passphrase, None);
     let encrypted = encrypt_data(&data, &key);
+    data.zeroize();
+    key.zeroize();
 
     let mut blob = Vec::with_capacity(kdf::SALT_LENGTH + encrypted.len());
     blob.extend_from_slice(&salt);
     blob.extend_from_slice(&encrypted);
 
-    fs::write(&keys_path, blob).map_err(|e| e.to_string())?;
-    Ok(())
+    write_secure_0600(&keys_path, &blob)
 }
 
 /// Load ML-DSA keypairs from disk

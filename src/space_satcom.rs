@@ -210,6 +210,9 @@ impl Gf256ErasureCodec {
 
         let shard_size = selected[0].payload.len();
         let original_len = selected[0].original_len;
+        if shard_size == 0 || original_len == 0 || original_len > k * shard_size {
+            return Err(SpaceSatComError::ShardMismatch);
+        }
         if selected
             .iter()
             .any(|s| s.payload.len() != shard_size || s.original_len != original_len)
@@ -362,7 +365,9 @@ impl SdlsFrameSealer {
             Some(s) => s,
             None => {
                 let cur = self.tx_seq;
-                self.tx_seq = self.tx_seq.saturating_add(1);
+                self.tx_seq = self.tx_seq.checked_add(1).ok_or_else(|| {
+                    SpaceSatComError::CryptoError("SDLS sequence exhausted".into())
+                })?;
                 cur
             }
         };
@@ -487,7 +492,18 @@ impl BeamHandoverManager {
     }
 
     fn ticket_payload(sat: &str, src: &str, dst: &str, epoch: u64, nonce_hex: &str) -> Vec<u8> {
-        format!("{sat}|{src}|{dst}|{epoch}|{nonce_hex}").into_bytes()
+        let mut out = Vec::new();
+        for s in [
+            sat.as_bytes(),
+            src.as_bytes(),
+            dst.as_bytes(),
+            nonce_hex.as_bytes(),
+        ] {
+            out.extend_from_slice(&(s.len() as u32).to_be_bytes());
+            out.extend_from_slice(s);
+        }
+        out.extend_from_slice(&epoch.to_be_bytes());
+        out
     }
 
     pub fn issue_handover(
@@ -730,11 +746,14 @@ impl MerkleOtsKeypair {
         };
         let payload = serde_json::to_vec(&state)
             .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let file_name = path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("merkle_state");
-        let tmp_path = path.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
+        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp_path =
+            path.with_file_name(format!(".{file_name}.{}.{}.tmp", std::process::id(), seq));
         let mut opts = OpenOptions::new();
         opts.write(true).create(true).truncate(true);
         #[cfg(unix)]
@@ -837,16 +856,29 @@ impl MerkleOtsKeypair {
         if sig.ots_blocks.len() != 68 {
             return false;
         }
+        if sig.auth_path.is_empty()
+            || sig.auth_path.len() > 10
+            || sig.leaf_index >= (1usize << sig.auth_path.len())
+        {
+            return false;
+        }
+        let Ok(leaf_u32) = u32::try_from(sig.leaf_index) else {
+            return false;
+        };
         let digits = Self::digest_nibbles(message);
         let mut h = Sha256::new();
         h.update(b"LEAF|");
-        h.update((sig.leaf_index as u32).to_be_bytes());
+        h.update(leaf_u32.to_be_bytes());
         for (c, &d) in digits.iter().enumerate() {
             let pk_c = Self::chain(&sig.ots_blocks[c], sig.leaf_index, c, d, W_STEPS - d);
             h.update(pk_c);
         }
         let mut node: [u8; 32] = h.finalize().into();
-        for &(sibling, sibling_is_right) in &sig.auth_path {
+        for (level, &(sibling, sibling_is_right)) in sig.auth_path.iter().enumerate() {
+            let expected_is_right = ((sig.leaf_index >> level) & 1) == 0;
+            if sibling_is_right != expected_is_right {
+                return false;
+            }
             let mut nh = Sha256::new();
             nh.update(b"NODE|");
             if sibling_is_right {
@@ -858,7 +890,11 @@ impl MerkleOtsKeypair {
             }
             node = nh.finalize().into();
         }
-        node == *expected_root
+        let diff = node
+            .iter()
+            .zip(expected_root.iter())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b));
+        diff == 0
     }
 }
 
@@ -978,5 +1014,20 @@ mod tests {
             MerkleOtsKeypair::new_with_state_file(2, &seed, &state_path),
             Err(SpaceSatComError::StateTampered(_))
         ));
+    }
+
+    #[test]
+    fn test_merkle_ots_rejects_aliased_index_and_bad_direction() {
+        let seed = [0x22u8; 32];
+        let mut kp = MerkleOtsKeypair::new(2, &seed).unwrap();
+        let mut sig = kp.sign(b"sat-payload").unwrap();
+        assert!(MerkleOtsKeypair::verify(b"sat-payload", &sig, &kp.root));
+
+        sig.auth_path[0].1 = !sig.auth_path[0].1;
+        assert!(!MerkleOtsKeypair::verify(b"sat-payload", &sig, &kp.root));
+
+        sig.auth_path[0].1 = !sig.auth_path[0].1;
+        sig.leaf_index = usize::MAX;
+        assert!(!MerkleOtsKeypair::verify(b"sat-payload", &sig, &kp.root));
     }
 }

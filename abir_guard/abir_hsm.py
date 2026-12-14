@@ -237,11 +237,16 @@ class HSMKeyStore:
             aes_key = self._derive_file_key(salt, key_id)
             ct = AESGCM(aes_key).encrypt(nonce, secret, key_id.encode("utf-8"))
 
-            key_path.write_bytes(b"AGH2" + salt + nonce + ct)
+            fd = os.open(
+                key_path,
+                os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+            )
             try:
-                os.chmod(key_path, 0o600)
-            except OSError:
-                pass
+                os.write(fd, b"AGH2" + salt + nonce + ct)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
             return True
         except Exception:
             return False
@@ -278,32 +283,29 @@ class HSMKeyStore:
             return False
 
     def _get_machine_id(self) -> bytes:
-        """Get machine-specific ID (or persisted per-user secret)."""
+        """Get or create a random 256-bit local HSM root secret (0o600), never /etc/machine-id."""
         secret_file = Path.home() / ".abir_guard" / ".hsm_root_key"
         try:
-            if secret_file.exists():
+            if secret_file.exists() and not secret_file.is_symlink():
                 raw = secret_file.read_bytes()
                 if len(raw) >= 32:
                     return raw
         except OSError:
             pass
 
-        if sys.platform == "linux":
-            try:
-                mid = Path("/etc/machine-id").read_bytes().strip()
-                if mid:
-                    return mid
-            except OSError:
-                pass
-
         try:
             secret_file.parent.mkdir(parents=True, exist_ok=True)
             generated = secrets.token_bytes(32)
-            secret_file.write_bytes(generated)
+            fd = os.open(
+                secret_file,
+                os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+            )
             try:
-                os.chmod(secret_file, 0o600)
-            except OSError:
-                pass
+                os.write(fd, generated)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
             return generated
         except OSError:
             return secrets.token_bytes(32)

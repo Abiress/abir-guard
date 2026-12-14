@@ -80,17 +80,17 @@ jobs:
           toolchain: stable
 
       - name: Verify package
-        run: cargo verify-package
+        run: cargo package --locked
 
       - name: Publish to crates.io
         env:
-          CRATES_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
         run: |
-          if [ -z "${CRATES_TOKEN:-}" ]; then
+          if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
             echo "CRATES_IO_TOKEN secret not configured in crates-io environment; skipping."
             exit 0
           fi
-          cargo publish --locked --token "${CRATES_TOKEN}"
+          cargo publish --locked
 
   publish-npm:
     if: ${{ github.event.inputs.publish_npm == 'true' }}
@@ -129,16 +129,22 @@ jobs:
     name: Verify Publication
     runs-on: ubuntu-latest
     needs: [publish-pypi, publish-crates]
-    if: always()
+    if: ${{ !failure() && !cancelled() }}
     steps:
       - name: Check PyPI package
+        env:
+          TAG_NAME: ${{ github.event.release.tag_name || '' }}
         run: |
           sleep 30
-          pip install abir-guard
+          VER="${TAG_NAME#v}"
+          if [ -n "${VER}" ]; then
+            pip install "abir-guard==${VER}"
+          else
+            pip install abir-guard
+          fi
           python -c "import abir_guard; print(f'abir-guard {abir_guard.VERSION} installed successfully')"
 
       - name: Check crates.io package
         run: |
-          sleep 300
+          sleep 60
           cargo search abir_guard | head -n 5
-        continue-on-error: true

@@ -53,14 +53,25 @@ class SignedAuditLog:
         try:
             from .pqc_signatures import PqcSigner
 
-            self._signer = PqcSigner("ML-DSA-87")
+            signer = PqcSigner("ML-DSA-87")
+        except Exception:
+            if require_pq:
+                raise
+            signer = None
+
+        if signer is not None:
+            self._signer = signer
             if self._key_file.exists():
                 key_data = json.loads(self._key_file.read_text(encoding="utf-8"))
-                self._public_key = base64.b64decode(key_data["public_key_b64"])
-                self._secret_key = base64.b64decode(key_data["secret_key_b64"])
+                self._public_key = base64.b64decode(key_data["public_key_b64"], validate=True)
+                self._secret_key = base64.b64decode(key_data["secret_key_b64"], validate=True)
             else:
                 self._public_key, self._secret_key = self._signer.generate_keypair()
-                fd = os.open(self._key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                fd = os.open(
+                    self._key_file,
+                    os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
+                    0o600,
+                )
                 try:
                     payload = json.dumps(
                         {
@@ -74,9 +85,8 @@ class SignedAuditLog:
                 finally:
                     os.close(fd)
             self._alg = "ML-DSA-87"
-        except Exception:
-            if require_pq:
-                raise
+        else:
+            self._signer = None
             if hmac_key is None or len(hmac_key) < 32:
                 raise ValueError("SignedAuditLog requires pqcrypto (ML-DSA-87) or >=32B hmac_key")
             self._secret_key = hmac_key

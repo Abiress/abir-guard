@@ -32,8 +32,10 @@ fn sample_gf251() -> u8 {
     }
 }
 
+use zeroize::{Zeroize, ZeroizeOnDrop};
+
 /// A single share: (x-coordinate, y-byte-array)
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Zeroize, ZeroizeOnDrop)]
 pub struct Share {
     pub index: u8,
     pub data: Vec<u8>,
@@ -108,45 +110,48 @@ pub fn split(secret: &[u8], threshold: usize, num_shares: usize) -> Vec<Share> {
 
                 share.data[elem_idx] = y as u8;
             }
+            coeffs.zeroize();
         }
     }
 
     shares
 }
 
-/// Reconstruct the secret from at least `threshold` shares using Lagrange interpolation.
-///
-/// # Panics
-/// - If `shares` is empty, contains duplicate or out-of-range (`0` or `>= 251`) indices,
-///   has mismatched share lengths, or has an odd encoded share length.
-pub fn reconstruct(shares: &[Share]) -> Vec<u8> {
-    assert!(!shares.is_empty(), "Need at least one share");
+/// Reconstruct the secret safely, validating threshold >= 2, GF(251) field bounds,
+/// and decoded byte range `0..=255` without silent truncation.
+pub fn try_reconstruct(shares: &[Share]) -> Result<Vec<u8>, String> {
+    if shares.len() < 2 {
+        return Err("Need at least two shares".to_string());
+    }
 
     let encoded_len = shares[0].data.len();
-    assert!(
-        encoded_len % 2 == 0,
-        "Invalid share data length {} (must be even base-251 pair count)",
-        encoded_len
-    );
+    if encoded_len % 2 != 0 {
+        return Err(format!(
+            "Invalid share data length {} (must be even base-251 pair count)",
+            encoded_len
+        ));
+    }
     let mut seen_indices = std::collections::HashSet::with_capacity(shares.len());
     for share in shares {
-        assert!(
-            share.index >= 1 && (share.index as u16) < PRIME,
-            "Invalid share index {} (must be in 1..250)",
-            share.index
-        );
-        assert!(
-            seen_indices.insert(share.index),
-            "Duplicate share index {}",
-            share.index
-        );
-        assert_eq!(
-            share.data.len(),
-            encoded_len,
-            "Mismatched share lengths ({} vs {})",
-            share.data.len(),
-            encoded_len
-        );
+        if share.index < 1 || (share.index as u16) >= PRIME {
+            return Err(format!(
+                "Invalid share index {} (must be in 1..250)",
+                share.index
+            ));
+        }
+        if !seen_indices.insert(share.index) {
+            return Err(format!("Duplicate share index {}", share.index));
+        }
+        if share.data.len() != encoded_len {
+            return Err(format!(
+                "Mismatched share lengths ({} vs {})",
+                share.data.len(),
+                encoded_len
+            ));
+        }
+        if let Some(&bad) = share.data.iter().find(|&&b| (b as u16) >= PRIME) {
+            return Err(format!("Invalid GF(251) element {} in share", bad));
+        }
     }
     let t = shares.len();
     let mut elements = vec![0u8; encoded_len];
@@ -178,10 +183,25 @@ pub fn reconstruct(shares: &[Share]) -> Vec<u8> {
         *elem_out = result as u8;
     }
 
-    elements
-        .chunks_exact(2)
-        .map(|pair| ((pair[0] as u16) * PRIME + (pair[1] as u16)) as u8)
-        .collect()
+    let mut out = Vec::with_capacity(encoded_len / 2);
+    for pair in elements.chunks_exact(2) {
+        let val = (pair[0] as u16) * PRIME + (pair[1] as u16);
+        if val > 255 {
+            elements.zeroize();
+            return Err("Corrupted share pair decodes outside byte range 0..=255".to_string());
+        }
+        out.push(val as u8);
+    }
+    elements.zeroize();
+    Ok(out)
+}
+
+/// Reconstruct the secret from at least `threshold` shares using Lagrange interpolation.
+///
+/// # Panics
+/// - If validation in [`try_reconstruct`] fails.
+pub fn reconstruct(shares: &[Share]) -> Vec<u8> {
+    try_reconstruct(shares).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// Encode shares to base64 strings for storage/transmission.
@@ -209,8 +229,14 @@ pub fn decode_shares(encoded: &[&str]) -> Result<Vec<Share>, String> {
             let index: u8 = parts[0]
                 .parse()
                 .map_err(|e| format!("Invalid index: {}", e))?;
+            if index < 1 || (index as u16) >= PRIME {
+                return Err(format!("Share index {} out of range 1..250", index));
+            }
             let data = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, parts[1])
                 .map_err(|e| format!("Invalid base64: {}", e))?;
+            if data.len() % 2 != 0 || data.iter().any(|&b| (b as u16) >= PRIME) {
+                return Err("Corrupted or out-of-field share payload".to_string());
+            }
             Ok(Share { index, data })
         })
         .collect()
@@ -255,9 +281,10 @@ mod tests {
         let secret = b"secret";
         let shares = split(secret, 3, 5);
 
-        // Only 2 shares (below threshold of 3) — should NOT match
-        let recovered = reconstruct(&[shares[0].clone(), shares[1].clone()]);
-        assert_ne!(recovered, secret.to_vec());
+        // Only 2 shares (below threshold of 3) — either errs on out-of-range pair or mismatches
+        if let Ok(recovered) = try_reconstruct(&[shares[0].clone(), shares[1].clone()]) {
+            assert_ne!(recovered, secret.to_vec());
+        }
     }
 
     #[test]
@@ -327,5 +354,27 @@ mod tests {
             let recovered = reconstruct(&[shares[0].clone(), shares[2].clone(), shares[4].clone()]);
             assert_eq!(recovered, key.to_vec());
         }
+    }
+
+    #[test]
+    fn test_try_reconstruct_rejects_single_share_and_out_of_range_bytes() {
+        let shares = split(b"abc", 2, 3);
+        assert!(try_reconstruct(&shares[..1]).is_err());
+
+        let mut bad_elem = shares.clone();
+        bad_elem[0].data[0] = 251;
+        assert!(try_reconstruct(&bad_elem[..2]).is_err());
+
+        let corrupted = vec![
+            Share {
+                index: 1,
+                data: vec![250, 0],
+            },
+            Share {
+                index: 2,
+                data: vec![250, 0],
+            },
+        ];
+        assert!(try_reconstruct(&corrupted).is_err());
     }
 }

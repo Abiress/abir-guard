@@ -94,14 +94,16 @@ pub fn verify_authenticated_share(
     if key.is_empty() {
         return Err(AdvancedSharingError::EmptyMacKey);
     }
-    let expected = compute_mac(
-        &auth_share.participant_id,
-        &auth_share.share_bytes,
-        auth_share.epoch,
-        context,
-        key,
-    );
-    if expected != auth_share.mac {
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
+    let pid = auth_share.participant_id.as_bytes();
+    mac.update(&(pid.len() as u32).to_le_bytes());
+    mac.update(pid);
+    mac.update(&(auth_share.share_bytes.len() as u32).to_le_bytes());
+    mac.update(&auth_share.share_bytes);
+    mac.update(&auth_share.epoch.to_le_bytes());
+    mac.update(&(context.len() as u32).to_le_bytes());
+    mac.update(context);
+    if mac.verify_slice(&auth_share.mac).is_err() {
         return Err(AdvancedSharingError::MacAuthenticationFailed);
     }
     Ok(())
@@ -115,9 +117,13 @@ fn compute_mac(
     key: &[u8],
 ) -> Vec<u8> {
     let mut mac = <HmacSha256 as Mac>::new_from_slice(key).expect("HMAC accepts any key length");
-    mac.update(participant_id.as_bytes());
+    let pid = participant_id.as_bytes();
+    mac.update(&(pid.len() as u32).to_le_bytes());
+    mac.update(pid);
+    mac.update(&(share_bytes.len() as u32).to_le_bytes());
     mac.update(share_bytes);
     mac.update(&epoch.to_le_bytes());
+    mac.update(&(context.len() as u32).to_le_bytes());
     mac.update(context);
     mac.finalize().into_bytes().to_vec()
 }
@@ -683,7 +689,8 @@ mod tests {
             refreshed[1].clone(),
             refreshed[2].clone(),
         ];
-        let mixed_recovered = crate::shamir::reconstruct(&mixed);
-        assert_ne!(mixed_recovered, secret);
+        if let Ok(mixed_recovered) = crate::shamir::try_reconstruct(&mixed) {
+            assert_ne!(mixed_recovered, secret);
+        }
     }
 }

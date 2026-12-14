@@ -189,9 +189,23 @@ class _McpGatewayCore:
     def authorize_and_rate_limit(
         self, headers: Dict[str, str], peer_ip: str
     ) -> Tuple[Optional[Tuple[int, List[Tuple[str, str]], bytes]], str, int]:
-        """Authorize & rate-limit BEFORE reading POST body."""
+        """Rate-limit IP before auth, then authorize and rate-limit per key."""
         client_ip = self.resolve_client_ip(peer_ip, headers)
         self._inc_metric("requests_total")
+
+        allowed, remaining = self.rate_limiter.is_allowed(client_ip)
+        if not allowed:
+            self._inc_metric("rate_limited_total")
+            self._record_audit("rate_limited", client_ip, False, "ip")
+            return (
+                self._json_response(
+                    429,
+                    {"error": "Rate limit exceeded"},
+                    extra_headers=[("Retry-After", str(RATE_WINDOW))],
+                ),
+                client_ip,
+                0,
+            )
 
         authed, key_bucket = self._authenticate(headers)
         if not authed:
@@ -199,9 +213,8 @@ class _McpGatewayCore:
             self._record_audit("auth_failed", client_ip, False)
             return self._json_response(401, {"error": "Unauthorized"}), client_ip, 0
 
-        allowed, remaining = self.rate_limiter.is_allowed(client_ip)
         key_allowed, key_rem = self.per_key_limiter.is_allowed(key_bucket)
-        if not (allowed and key_allowed):
+        if not key_allowed:
             self._inc_metric("rate_limited_total")
             self._record_audit("rate_limited", client_ip, False, key_bucket)
             return (
@@ -261,6 +274,15 @@ class _McpGatewayCore:
             ]
             return 200, hdrs, body
         if clean_path == "/audit":
+            allowed, _ = self.rate_limiter.is_allowed(client_ip)
+            if not allowed:
+                self._inc_metric("rate_limited_total")
+                self._record_audit("rate_limited", client_ip, False, "audit_ip")
+                return self._json_response(
+                    429,
+                    {"error": "Rate limit exceeded"},
+                    extra_headers=[("Retry-After", str(RATE_WINDOW))],
+                )
             authed, _ = self._authenticate(headers)
             if self._has_credentials_configured() and authed:
                 with self._lock:

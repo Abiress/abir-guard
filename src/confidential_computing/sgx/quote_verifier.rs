@@ -149,11 +149,11 @@ impl QuoteVerifier {
 
     /// Verify Intel signature on quote
     fn verify_signature(&self, quote: &Quote) -> Result<bool, EnclaveError> {
-        // In production, would:
-        // 1. Parse quote structure
-        // 2. Extract signature
-        // 3. Verify using Intel public key
-        // For now, return true if signature present
+        if !cfg!(any(feature = "sgx-simulator", debug_assertions, test)) {
+            return Err(EnclaveError::QuoteVerificationFailed(
+                "Real Intel DCAP/EPID cryptographic quote verification is not linked".to_string(),
+            ));
+        }
         Ok(!quote.signature.is_empty())
     }
 

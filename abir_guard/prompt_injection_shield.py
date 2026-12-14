@@ -67,10 +67,13 @@ class KeywordPromptScreen:
         return base64.b64encode(digest).decode("utf-8")
 
     def verify_prompt_signature(self, prompt: str, signature_b64: str, signing_key: bytes) -> bool:
-        if not signing_key:
+        if not signing_key or not isinstance(signature_b64, str):
             return False
         expected = self.sign_prompt(prompt, signing_key)
-        return hmac.compare_digest(expected, signature_b64)
+        try:
+            return hmac.compare_digest(expected.encode("utf-8"), signature_b64.encode("utf-8"))
+        except Exception:
+            return False
 
     def quarantine_prompt(self, prompt: str, quarantine_key: bytes) -> EncryptedPrompt:
         if len(quarantine_key) != 32:

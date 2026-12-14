@@ -60,22 +60,27 @@ impl RevocationList {
     pub fn new() -> Self {
         let mut key = vec![0u8; 32];
         getrandom::fill(&mut key).expect("Failed to get random key");
-        Self {
+        let mut list = Self {
             revocation_key: key,
             entries: Vec::new(),
             revoked_ids: HashMap::new(),
             signature: Vec::new(),
-        }
+        };
+        list.signature = list.compute_signature();
+        list
     }
 
     /// Create from a specific revocation key
     pub fn with_key(key: Vec<u8>) -> Self {
-        Self {
+        assert!(key.len() >= 16, "Revocation key must be at least 16 bytes");
+        let mut list = Self {
             revocation_key: key,
             entries: Vec::new(),
             revoked_ids: HashMap::new(),
             signature: Vec::new(),
-        }
+        };
+        list.signature = list.compute_signature();
+        list
     }
 
     fn compute_signature(&self) -> Vec<u8> {
@@ -140,9 +145,6 @@ impl RevocationList {
 
     /// Verify CRL integrity using constant-time HMAC-SHA256 verification.
     pub fn verify_integrity(&self) -> bool {
-        if self.entries.is_empty() && self.signature.is_empty() {
-            return true;
-        }
         if self.signature.is_empty() {
             return false;
         }
@@ -202,5 +204,11 @@ mod tests {
         // Regression: stripping signature on non-empty CRL must fail
         crl.signature.clear();
         assert!(!crl.verify_integrity());
+
+        // Regression: empty CRL must start signed and reject cleared signature
+        let mut empty_crl = RevocationList::new();
+        assert!(empty_crl.verify_integrity());
+        empty_crl.signature.clear();
+        assert!(!empty_crl.verify_integrity());
     }
 }

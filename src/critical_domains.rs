@@ -290,12 +290,15 @@ impl TelecomSuciPq {
         let nonce = BASE64
             .decode(&suci.nonce)
             .map_err(|e| CriticalDomainError::CryptoError(e.to_string()))?;
+        let nonce_arr: [u8; 12] = nonce.try_into().map_err(|_| {
+            CriticalDomainError::CryptoError("Invalid SUCI nonce length (expected 12 bytes)".into())
+        })?;
         let ct = BASE64
             .decode(&suci.ciphertext)
             .map_err(|e| CriticalDomainError::CryptoError(e.to_string()))?;
         let pt = cipher
             .decrypt(
-                AesNonce::from_slice(&nonce),
+                AesNonce::from_slice(&nonce_arr),
                 Payload {
                     msg: &ct,
                     aad: self.home_network_id.as_bytes(),
@@ -412,6 +415,10 @@ impl TeslaBroadcastAuth {
         disclosed_key: &[u8; 32],
         anchor: &[u8; 32],
     ) -> bool {
+        // Slot 0 holds the public anchor itself; bound slot to prevent CPU DoS.
+        if packet.slot == 0 || packet.slot > 1_000_000 {
+            return false;
+        }
         let mut cur = *disclosed_key;
         for _ in 0..packet.slot {
             let mut h = Sha256::new();
@@ -419,7 +426,11 @@ impl TeslaBroadcastAuth {
             h.update(cur);
             cur = h.finalize().into();
         }
-        if cur != *anchor {
+        let diff = cur
+            .iter()
+            .zip(anchor.iter())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b));
+        if diff != 0 {
             return false;
         }
         let Ok(mut mac) = <HmacSha256 as Mac>::new_from_slice(disclosed_key) else {
@@ -637,5 +648,34 @@ mod tests {
                 b"rtu-telemetry"
             );
         }
+    }
+
+    #[test]
+    fn test_tesla_slot_zero_anchor_forgery_and_max_slot_rejected() {
+        let tesla = TeslaBroadcastAuth::new(8, &[0x55u8; 32]).unwrap();
+        let mut mac = <HmacSha256 as Mac>::new_from_slice(&tesla.anchor).expect("HMAC key");
+        mac.update(&0u64.to_be_bytes());
+        mac.update(b"FORGED-SLOT-ZERO");
+        let forged_zero = TeslaPacket {
+            slot: 0,
+            payload: b"FORGED-SLOT-ZERO".to_vec(),
+            mac: mac.finalize().into_bytes().into(),
+        };
+        assert!(!TeslaBroadcastAuth::verify_disclosed(
+            &forged_zero,
+            &tesla.anchor,
+            &tesla.anchor
+        ));
+
+        let dos_pkt = TeslaPacket {
+            slot: usize::MAX,
+            payload: b"DOS".to_vec(),
+            mac: [0u8; 32],
+        };
+        assert!(!TeslaBroadcastAuth::verify_disclosed(
+            &dos_pkt,
+            &tesla.anchor,
+            &tesla.anchor
+        ));
     }
 }

@@ -46,9 +46,13 @@ class RevocationList:
     """
 
     def __init__(self, revocation_key: Optional[bytes] = None):
-        self._revocation_key = revocation_key or self._generate_key()
+        if revocation_key is not None and len(revocation_key) < 16:
+            raise ValueError("revocation_key must be at least 16 bytes")
+        self._revocation_key = (
+            revocation_key if revocation_key is not None else self._generate_key()
+        )
         self._entries: List[RevocationEntry] = []
-        self._signature: str = ""
+        self._signature: str = self._compute_signature()
 
     @staticmethod
     def _generate_key() -> bytes:
@@ -63,8 +67,6 @@ class RevocationList:
 
     def verify_integrity(self) -> bool:
         """Verify CRL hasn't been tampered with."""
-        if not self._entries and not self._signature:
-            return True
         if not self._signature:
             return False
         return hmac.compare_digest(self._signature, self._compute_signature())
@@ -114,9 +116,14 @@ class RevocationList:
     def load(cls, crl_json: str, revocation_key: bytes) -> "RevocationList":
         """Import CRL from JSON."""
         data = json.loads(crl_json)
+        if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+            raise ValueError("Invalid CRL format")
+        sig = data.get("signature")
+        if not isinstance(sig, str) or not sig:
+            raise ValueError("CRL integrity check failed — missing signature (tampering detected)")
         crl = cls(revocation_key)
         crl._entries = [RevocationEntry(**e) for e in data["entries"]]
-        crl._signature = data["signature"]
+        crl._signature = sig
         if not crl.verify_integrity():
             raise ValueError("CRL integrity check failed — tampering detected")
         return crl

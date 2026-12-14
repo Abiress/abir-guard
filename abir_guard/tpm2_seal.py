@@ -202,6 +202,10 @@ class TPM2Sealer:
             TPM2NotAvailable: If TPM is not available
             TPM2Error: If sealing fails
         """
+        if auth_value is not None:
+            raise TPM2Error(
+                "TPM object auth_value is not supported without wired hardware password auth"
+            )
         if not self.is_available():
             # Fallback: use software sealing with PCR simulation
             return self._software_seal(data, pcr_indices)
@@ -467,18 +471,23 @@ class TPM2Sealer:
             return self._sw_fallback_key
         key_path = Path.home() / ".abir_guard" / ".tpm_sw_key"
         try:
-            if key_path.exists():
+            if key_path.exists() and not key_path.is_symlink():
                 raw = key_path.read_bytes()
                 if len(raw) == 32:
                     self._sw_fallback_key = raw
                     return raw
             key_path.parent.mkdir(parents=True, exist_ok=True)
             key = secrets.token_bytes(32)
-            key_path.write_bytes(key)
+            fd = os.open(
+                key_path,
+                os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+            )
             try:
-                os.chmod(key_path, 0o600)
-            except OSError:
-                pass
+                os.write(fd, key)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
             self._sw_fallback_key = key
             return key
         except OSError:

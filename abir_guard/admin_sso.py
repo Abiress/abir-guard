@@ -43,8 +43,13 @@ class AdminSsoGuard:
 
     def assign_role(self, tenant_id: str, subject: str, role: Role) -> None:
         """Bind an RBAC Role to a subject strictly within `tenant_id`."""
+        if not tenant_id or not subject:
+            raise ValueError("tenant_id and subject must be non-empty")
         self.rbac.create_role(tenant_id, role)
         principal = Principal(user_id=subject, organization_id=tenant_id, workspace_id=tenant_id)
+        prev_role = self._assigned_roles.get((tenant_id, subject))
+        if prev_role is not None and prev_role.name != role.name:
+            self.rbac.unbind_role(principal, prev_role.name)
         self.rbac.bind_role(principal, role.name)
         self._assigned_roles[(tenant_id, subject)] = role
 
@@ -66,8 +71,19 @@ class AdminSsoGuard:
     def authenticate_saml(self, assertion_b64: str) -> Dict[str, Any]:
         if self.saml_verifier is None:
             raise AdminAccessDenied("SAML verifier not configured")
-        claims = self.saml_verifier(assertion_b64)
-        if not isinstance(claims, dict) or not claims.get("sub") or not claims.get("tenant_id"):
+        try:
+            claims = self.saml_verifier(assertion_b64)
+        except AdminAccessDenied:
+            raise
+        except Exception as exc:
+            raise AdminAccessDenied("Invalid SAML assertion") from exc
+        if (
+            not isinstance(claims, dict)
+            or not isinstance(claims.get("sub"), str)
+            or not claims.get("sub")
+            or not isinstance(claims.get("tenant_id"), str)
+            or not claims.get("tenant_id")
+        ):
             raise AdminAccessDenied("Invalid SAML assertion")
         return claims
 
@@ -79,9 +95,15 @@ class AdminSsoGuard:
         permission: Permission,
         auth_method: str = "oidc",
     ) -> AdminContext:
-        token_tenant = str(claims.get("tenant_id", ""))
-        subject = str(claims.get("sub", ""))
-        if not token_tenant or token_tenant != target_tenant_id:
+        raw_tenant = claims.get("tenant_id")
+        raw_subject = claims.get("sub")
+        if not isinstance(raw_tenant, str) or not raw_tenant:
+            raise AdminAccessDenied("Missing or invalid tenant_id claim")
+        if not isinstance(raw_subject, str) or not raw_subject:
+            raise AdminAccessDenied("Missing or invalid sub claim")
+        token_tenant = raw_tenant
+        subject = raw_subject
+        if token_tenant != target_tenant_id:
             raise AdminAccessDenied(
                 f"Cross-tenant admin access blocked: token tenant={token_tenant!r}, "
                 f"target={target_tenant_id!r}"

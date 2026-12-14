@@ -137,17 +137,22 @@ def _normalize_for_screen(text: str) -> str:
     return stripped.translate(_CONFUSABLE_MAP)
 
 
-def _iter_schema_strings(obj: Any) -> Iterable[str]:
-    if isinstance(obj, str):
-        yield obj
-    elif isinstance(obj, dict):
-        for k, v in obj.items():
-            if isinstance(k, str):
-                yield k
-            yield from _iter_schema_strings(v)
-    elif isinstance(obj, (list, tuple)):
-        for item in obj:
-            yield from _iter_schema_strings(item)
+def _iter_schema_strings(obj: Any, max_depth: int = 32) -> Iterable[str]:
+    stack: List[Tuple[Any, int]] = [(obj, 0)]
+    while stack:
+        cur, depth = stack.pop()
+        if isinstance(cur, str):
+            yield cur
+        elif depth >= max_depth:
+            raise ValueError(f"Schema nesting exceeds maximum safe depth ({max_depth})")
+        elif isinstance(cur, dict):
+            for k, v in cur.items():
+                if isinstance(k, str):
+                    yield k
+                stack.append((v, depth + 1))
+        elif isinstance(cur, (list, tuple)):
+            for item in cur:
+                stack.append((item, depth + 1))
 
 
 def screen_tool_description(

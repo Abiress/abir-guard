@@ -144,6 +144,15 @@ const {
   }
   assert.throws(() => shamirSplit(crypto.randomBytes(16), 1, 3), /Threshold/);
   assert.throws(() => shamirReconstruct([{ index: 1, data: Buffer.from([1, 2]) }, { index: 1, data: Buffer.from([1, 2]) }]), /Duplicate/);
+  assert.throws(() => shamirReconstruct([{ index: 1, data: Buffer.from([1, 2]) }]), /two shares/i);
+  assert.throws(() => shamirReconstruct([{ index: 1, data: Buffer.from([251, 0]) }, { index: 2, data: Buffer.from([1, 0]) }]), /GF\(251\)/);
+  assert.throws(() => decodeShares(['0x1:AAAA']), /Invalid share index/);
+  assert.throws(() => new (require('./abir_guard').AbirGuardMCP)({ host: 'api.example.com', port: 9090, https: false }), /HTTPS is required/);
+  assert.throws(
+    () => new (require('./abir_guard').PQCAdapter)({ requirePq: true, provider: { generateMlKemKeyPair: () => {} } }),
+    /missing:/i
+  );
+  assert.throws(() => new NoblePQCProvider({ kem: 'toString' }), /Unsupported Noble PQC/);
 
   console.log('js_phase5_ok');
 })().catch((err) => {

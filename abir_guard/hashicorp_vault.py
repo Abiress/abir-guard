@@ -72,12 +72,21 @@ class VaultTransitClient:
         req.add_header("Content-Type", "application/json")
         req.add_header("X-Vault-Token", self.config.token)
 
+        class _NoRedirectHandler(request.HTTPRedirectHandler):
+            def redirect_request(
+                self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+            ) -> None:
+                raise VaultTransitError("HTTP redirects are disallowed for Vault requests")
+
+        opener = request.build_opener(_NoRedirectHandler())
         try:
-            with request.urlopen(req, timeout=self.config.timeout_seconds) as resp:  # nosec B310
+            with opener.open(req, timeout=self.config.timeout_seconds) as resp:
                 raw = resp.read().decode("utf-8")
                 return cast(Dict[str, Any], json.loads(raw))
+        except VaultTransitError:
+            raise
         except Exception as exc:
-            raise VaultTransitError(f"Vault request failed: {exc}") from exc
+            raise VaultTransitError(f"Vault request failed: {type(exc).__name__}") from exc
 
     def _post_json(self, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
         return self._request_json("POST", path, body)
@@ -94,7 +103,7 @@ class VaultTransitClient:
         try:
             return cast(str, resp["data"]["ciphertext"])
         except Exception as exc:
-            raise VaultTransitError(f"Unexpected Vault encrypt response: {resp}") from exc
+            raise VaultTransitError("Unexpected Vault encrypt response structure") from exc
 
     def decrypt(self, key_name: str, ciphertext: str, context: Optional[bytes] = None) -> bytes:
         _validate_vault_segment(key_name, "key_name")
@@ -109,7 +118,7 @@ class VaultTransitClient:
             encoded = resp["data"]["plaintext"]
             return base64.b64decode(encoded)
         except Exception as exc:
-            raise VaultTransitError(f"Unexpected Vault decrypt response: {resp}") from exc
+            raise VaultTransitError("Unexpected Vault decrypt response structure") from exc
 
     def health(self) -> bool:
         url = f"{self.config.address.rstrip('/')}/v1/sys/health"
@@ -120,8 +129,16 @@ class VaultTransitClient:
             raise VaultTransitError(f"Disallowed Vault URL scheme: {parsed.scheme!r}")
         req = request.Request(url=url, method="GET")
         req.add_header("X-Vault-Token", self.config.token)
+
+        class _NoRedirectHandler(request.HTTPRedirectHandler):
+            def redirect_request(
+                self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+            ) -> None:
+                raise VaultTransitError("HTTP redirects disallowed")
+
+        opener = request.build_opener(_NoRedirectHandler())
         try:
-            with request.urlopen(req, timeout=self.config.timeout_seconds) as resp:  # nosec B310
+            with opener.open(req, timeout=self.config.timeout_seconds) as resp:
                 return cast(int, resp.status) in (200, 429, 472, 473)
         except error.HTTPError as exc:
             return exc.code in (429, 472, 473)

@@ -53,6 +53,9 @@ func gf251Inv(a uint8) (uint8, error) {
 // ShamirSplit splits arbitrary binary secrets (0..255 bytes) into numShares threshold shares
 // over GF(251) using fixed two-digit base-251 pairs matching src/shamir.rs.
 func ShamirSplit(secret []byte, threshold, numShares int) ([]ShamirShare, error) {
+	if len(secret) == 0 {
+		return nil, errors.New("secret cannot be empty")
+	}
 	if threshold < 2 {
 		return nil, errors.New("threshold must be >= 2")
 	}
@@ -73,6 +76,7 @@ func ShamirSplit(secret []byte, threshold, numShares int) ([]ShamirShare, error)
 	}
 
 	coeffs := make([]uint8, threshold)
+	defer clear(coeffs)
 	for byteIdx, b := range secret {
 		digits := [2]uint8{b / shamirPrime, b % shamirPrime}
 		for subIdx, digit := range digits {
@@ -109,12 +113,12 @@ func ShamirSplit(secret []byte, threshold, numShares int) ([]ShamirShare, error)
 
 // ShamirReconstruct reconstructs an arbitrary binary secret from at least t GF(251) shares.
 func ShamirReconstruct(shares []ShamirShare) ([]byte, error) {
-	if len(shares) == 0 {
-		return nil, errors.New("need at least one share")
+	if len(shares) < 2 {
+		return nil, errors.New("need at least two shares")
 	}
 	encodedLen := len(shares[0].Data)
-	if encodedLen%2 != 0 {
-		return nil, fmt.Errorf("invalid encoded share length %d (must be even)", encodedLen)
+	if encodedLen == 0 || encodedLen%2 != 0 {
+		return nil, fmt.Errorf("invalid encoded share length %d (must be positive and even)", encodedLen)
 	}
 	seen := make(map[uint8]struct{}, len(shares))
 	for _, s := range shares {
@@ -128,9 +132,15 @@ func ShamirReconstruct(shares []ShamirShare) ([]byte, error) {
 		if len(s.Data) != encodedLen {
 			return nil, fmt.Errorf("mismatched share length %d vs %d", len(s.Data), encodedLen)
 		}
+		for _, elem := range s.Data {
+			if elem >= shamirPrime {
+				return nil, fmt.Errorf("invalid GF(251) share element %d", elem)
+			}
+		}
 	}
 
 	elements := make([]uint8, encodedLen)
+	defer clear(elements)
 	for elemIdx := 0; elemIdx < encodedLen; elemIdx++ {
 		var result uint16
 		for i, si := range shares {

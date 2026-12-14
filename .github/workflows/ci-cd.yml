@@ -313,6 +313,7 @@ jobs:
 
   # ─── Docker Build ───
   build-docker:
+    needs: [test-python, test-rust, test-go, test-js, lint-python, security, doc-drift]
     runs-on: ubuntu-latest
     name: "Docker Build"
     permissions:
@@ -338,23 +339,21 @@ jobs:
         docker stop ag
 
     - name: Login to Docker Hub
-      if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && env.DOCKER_USERNAME != '' && env.DOCKER_PASSWORD != '' }}
-      env:
-        DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
-        DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+      if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && vars.ENABLE_DOCKERHUB_PUSH == 'true' }}
       uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # v3
       with:
         username: ${{ secrets.DOCKER_USERNAME }}
         password: ${{ secrets.DOCKER_PASSWORD }}
 
     - name: Push to Docker Hub
-      if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && env.DOCKER_USERNAME != '' && env.DOCKER_PASSWORD != '' }}
+      if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && vars.ENABLE_DOCKERHUB_PUSH == 'true' }}
       env:
         DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
-        DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
       run: |
-        docker push abir-guard:${{ github.sha }}
-        docker push abir-guard:latest
+        docker tag abir-guard:${{ github.sha }} "${DOCKER_USERNAME}/abir-guard:${{ github.sha }}"
+        docker tag abir-guard:latest "${DOCKER_USERNAME}/abir-guard:latest"
+        docker push "${DOCKER_USERNAME}/abir-guard:${{ github.sha }}"
+        docker push "${DOCKER_USERNAME}/abir-guard:latest"
 
     - name: Login to GitHub Container Registry (GHCR)
       if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) && vars.ENABLE_GHCR_PUSH == 'true' }}
@@ -366,11 +365,14 @@ jobs:
 
     - name: Push to GHCR
       if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) && vars.ENABLE_GHCR_PUSH == 'true' }}
+      env:
+        REF_NAME: ${{ github.ref_name }}
+        REF: ${{ github.ref }}
       run: |
         IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
-        docker tag abir-guard:${{ github.sha }} "${IMAGE}:${{ github.ref_name }}"
-        docker push "${IMAGE}:${{ github.ref_name }}"
-        if [ "${{ github.ref }}" = "refs/heads/master" ] || [ "${{ github.ref }}" = "refs/heads/main" ] || [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+        docker tag abir-guard:${{ github.sha }} "${IMAGE}:${REF_NAME}"
+        docker push "${IMAGE}:${REF_NAME}"
+        if [ "${REF}" = "refs/heads/master" ] || [ "${REF}" = "refs/heads/main" ] || [[ "${REF}" == refs/tags/v* ]]; then
           docker tag abir-guard:${{ github.sha }} "${IMAGE}:latest"
           docker push "${IMAGE}:latest"
         fi

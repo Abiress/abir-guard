@@ -104,8 +104,13 @@ impl SealedStorage {
         plaintext: &[u8],
         pcr_policy: PcrPolicy,
     ) -> Result<SealedDataBlob, EnclaveError> {
-        // In production, this would use sgx_seal_data()
-        // For now, placeholder that creates a valid sealed blob structure
+        if !cfg!(any(feature = "sgx-simulator", debug_assertions, test)) {
+            return Err(EnclaveError::SealedStorageError(
+                "SGX hardware sealing driver is not linked; refusing unencrypted mock storage"
+                    .to_string(),
+            ));
+        }
+        // Simulator placeholder only (debug/test/sgx-simulator builds)
 
         let nonce = vec![0u8; SealedDataBlob::NONCE_SIZE];
         let ciphertext = plaintext.to_vec(); // Would be encrypted in production
@@ -133,6 +138,11 @@ impl SealedStorage {
     /// - Current PCR values don't match policy
     /// - Authentication tag is invalid (tampering detected)
     pub fn unseal(&self, blob: &SealedDataBlob) -> Result<Vec<u8>, EnclaveError> {
+        if !cfg!(any(feature = "sgx-simulator", debug_assertions, test)) {
+            return Err(EnclaveError::SealedStorageError(
+                "SGX hardware unsealing driver is not linked".to_string(),
+            ));
+        }
         // Check PCR policy
         if !self.current_pcr.matches_policy(&blob.pcr_policy) {
             return Err(EnclaveError::SealedStorageError(

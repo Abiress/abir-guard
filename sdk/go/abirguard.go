@@ -163,7 +163,7 @@ func (v *Vault) generateKeypairLocked(keyID string) (*KeyPair, error) {
 			CreatedAt: time.Now(),
 		}
 		v.log("keygen", keyID, true, fmt.Sprintf("pqc_hybrid_v%d", ver))
-		return kp, nil
+		return &KeyPair{PublicKey: kp.PublicKey, SecretKey: kp.SecretKey}, nil
 	}
 
 	ecdhPriv, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -190,7 +190,11 @@ func (v *Vault) generateKeypairLocked(keyID string) (*KeyPair, error) {
 	}
 
 	v.log("keygen", keyID, true, "")
-	return kp, nil
+	return &KeyPair{
+		PublicKey: kp.PublicKey,
+		SecretKey: kp.SecretKey,
+		SharedKey: append([]byte(nil), sharedSecret...),
+	}, nil
 }
 
 // Encrypt encrypts plaintext with the specified key.
@@ -325,15 +329,19 @@ func (v *Vault) Decrypt(keyID string, ct *Ciphertext) ([]byte, error) {
 			return nil, fmt.Errorf("invalid x25519_eph_pk: %w", err)
 		}
 		ver := ct.KeyVersion
+		var hkp *HybridKeyPair
 		if ver == 0 {
 			ver = v.activeVersion[keyID]
-		}
-		var hkp *HybridKeyPair
-		if vers, hasVers := v.hybridVersions[keyID]; hasVers {
-			hkp = vers[ver]
-		}
-		if hkp == nil {
-			hkp = v.hybridKeys[keyID]
+			if vers, hasVers := v.hybridVersions[keyID]; hasVers {
+				hkp = vers[ver]
+			}
+			if hkp == nil {
+				hkp = v.hybridKeys[keyID]
+			}
+		} else {
+			if vers, hasVers := v.hybridVersions[keyID]; hasVers {
+				hkp = vers[ver]
+			}
 		}
 		if hkp == nil {
 			return nil, fmt.Errorf("no hybrid key version %d for %s", ver, keyID)
@@ -438,6 +446,9 @@ func (v *Vault) RotateKey(keyID string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 
+	if v.isRevoked(keyID) {
+		return fmt.Errorf("key %s is revoked and cannot be rotated", keyID)
+	}
 	if _, ok := v.keypairs[keyID]; !ok {
 		return fmt.Errorf("key %s not found", keyID)
 	}
@@ -478,11 +489,27 @@ func (v *Vault) ListKeys() []string {
 	return keys
 }
 
-// RemoveKeypair deletes a keypair from the vault.
+// RemoveKeypair deletes a keypair from the vault and wipes retained secrets.
 func (v *Vault) RemoveKeypair(keyID string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 
+	if sk, ok := v.secretKeys[keyID]; ok {
+		clear(sk)
+	}
+	if kp, ok := v.keypairs[keyID]; ok && kp != nil {
+		clear(kp.SharedKey)
+	}
+	for _, hkp := range v.hybridVersions[keyID] {
+		if hkp != nil {
+			clear(hkp.MLKemSeed)
+			clear(hkp.X25519SK)
+		}
+	}
+	if hkp, ok := v.hybridKeys[keyID]; ok && hkp != nil {
+		clear(hkp.MLKemSeed)
+		clear(hkp.X25519SK)
+	}
 	delete(v.keypairs, keyID)
 	delete(v.secretKeys, keyID)
 	delete(v.hybridKeys, keyID)

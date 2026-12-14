@@ -22,6 +22,7 @@ import hashlib
 import hmac
 import secrets
 import struct
+import threading
 import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
@@ -71,6 +72,7 @@ class Iec62351SubstationGuard:
         self.max_age_ms = max_age_ms
         self._tx_seq = 0
         self._last_rx_seq = 0
+        self._lock = threading.RLock()
         self._aead_key = HKDF(
             algorithm=hashes.SHA256(),
             length=32,
@@ -88,11 +90,12 @@ class Iec62351SubstationGuard:
     ) -> SubstationFrame:
         if role not in _VALID_ROLES:
             raise ValueError(f"Unsupported grid role: {role}")
-        seq = self._tx_seq + 1 if sequence is None else sequence
-        if seq <= 0:
-            raise ValueError("sequence must be positive")
-        if sequence is None:
-            self._tx_seq = seq
+        with self._lock:
+            seq = self._tx_seq + 1 if sequence is None else sequence
+            if seq <= 0:
+                raise ValueError("sequence must be positive")
+            if sequence is None:
+                self._tx_seq = seq
         ts = int(time.time() * 1000) if timestamp_ms is None else timestamp_ms
         nonce = secrets.token_bytes(12)
         frame = SubstationFrame(
@@ -115,16 +118,16 @@ class Iec62351SubstationGuard:
         current_ms = int(time.time() * 1000) if now_ms is None else now_ms
         if abs(current_ms - frame.timestamp_ms) > self.max_age_ms:
             raise ValueError("Substation frame expired outside freshness window")
-        if frame.sequence <= self._last_rx_seq:
-            raise ValueError("Substation replay detected: non-monotonic sequence")
-
-        nonce = base64.b64decode(frame.nonce)
-        ct = base64.b64decode(frame.ciphertext)
+        nonce = base64.b64decode(frame.nonce, validate=True)
+        ct = base64.b64decode(frame.ciphertext, validate=True)
         if len(nonce) != 12:
             raise ValueError("Invalid ChaCha20-Poly1305 nonce length")
-        plaintext = ChaCha20Poly1305(self._aead_key).decrypt(nonce, ct, frame.aad())
-        self._last_rx_seq = frame.sequence
-        return bytes(plaintext)
+        with self._lock:
+            if frame.sequence <= self._last_rx_seq:
+                raise ValueError("Substation replay detected: non-monotonic sequence")
+            plaintext = ChaCha20Poly1305(self._aead_key).decrypt(nonce, ct, frame.aad())
+            self._last_rx_seq = frame.sequence
+            return bytes(plaintext)
 
 
 @dataclass
@@ -151,6 +154,13 @@ class DerPrivateAggregator:
         self.feeder_id = feeder_id
         self._seed = cluster_seed
         self.meter_ids = sorted(meter_ids)
+        self._commit_key = HKDF(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=b"Abir-Guard-DER-Commit-2026",
+            info=feeder_id.encode("utf-8"),
+            backend=default_backend(),
+        ).derive(cluster_seed)
 
     def _pair_mask(self, m_a: str, m_b: str, epoch: int) -> int:
         lo, hi = (m_a, m_b) if m_a < m_b else (m_b, m_a)
@@ -175,6 +185,15 @@ class DerPrivateAggregator:
                 mask = (mask - pair) % _RING_MOD
         return mask
 
+    def _commitment_payload(self, epoch: int, meter_id: str, blinded_value: int) -> bytes:
+        parts = (
+            self.feeder_id.encode("utf-8"),
+            struct.pack("!Q", epoch & 0xFFFFFFFFFFFFFFFF),
+            meter_id.encode("utf-8"),
+            struct.pack("!Q", blinded_value),
+        )
+        return b"".join(struct.pack("!I", len(p)) + p for p in parts)
+
     def blind_reading(self, meter_id: str, reading_wh: int, epoch: int) -> BlindedMeterReport:
         if meter_id not in self.meter_ids:
             raise ValueError(f"Unknown meter_id: {meter_id}")
@@ -182,8 +201,10 @@ class DerPrivateAggregator:
             raise ValueError("reading_wh out of valid 48-bit telemetry range")
         mask = self._total_mask(meter_id, epoch)
         blinded = (reading_wh + mask) % _RING_MOD
-        commit = hashlib.sha256(
-            f"{self.feeder_id}|{epoch}|{meter_id}|{blinded}".encode("utf-8")
+        commit = hmac.new(
+            self._commit_key,
+            self._commitment_payload(epoch, meter_id, blinded),
+            hashlib.sha256,
         ).hexdigest()
         return BlindedMeterReport(
             meter_id=meter_id,
@@ -203,10 +224,20 @@ class DerPrivateAggregator:
                 raise ValueError("Report feeder/epoch mismatch")
             if r.meter_id not in self.meter_ids or r.meter_id in seen:
                 raise ValueError(f"Invalid or duplicate meter report: {r.meter_id}")
-            expected_commit = hashlib.sha256(
-                f"{self.feeder_id}|{epoch}|{r.meter_id}|{r.blinded_value}".encode("utf-8")
+            if not (0 <= r.blinded_value < _RING_MOD):
+                raise ValueError(f"Tampered report blinded_value for {r.meter_id}")
+            expected_commit = hmac.new(
+                self._commit_key,
+                self._commitment_payload(epoch, r.meter_id, r.blinded_value),
+                hashlib.sha256,
             ).hexdigest()
-            if not hmac.compare_digest(r.commitment, expected_commit):
+            try:
+                commit_ok = hmac.compare_digest(
+                    r.commitment.encode("utf-8"), expected_commit.encode("utf-8")
+                )
+            except Exception:
+                commit_ok = False
+            if not commit_ok:
                 raise ValueError(f"Tampered report commitment for {r.meter_id}")
             seen.add(r.meter_id)
             total = (total + r.blinded_value) % _RING_MOD
@@ -237,10 +268,17 @@ class MicrogridQuorumGuard:
         self.threshold = threshold
         self._operator_keys = dict(operator_keys)
         self._consumed_epochs: set[Tuple[str, int]] = set()
+        self._lock = threading.RLock()
 
     @staticmethod
     def _canonical_msg(substation_id: str, command: str, frequency_mhz: int, epoch: int) -> bytes:
-        return f"MICROGRID|{substation_id}|{command}|{frequency_mhz}|{epoch}".encode("utf-8")
+        parts = (
+            b"MICROGRID",
+            substation_id.encode("utf-8"),
+            command.encode("utf-8"),
+            struct.pack("!qQ", frequency_mhz, epoch),
+        )
+        return b"".join(struct.pack("!I", len(p)) + p for p in parts)
 
     def sign_approval(
         self,
@@ -271,26 +309,31 @@ class MicrogridQuorumGuard:
         epoch: int,
         approvals: List[DispatchApproval],
     ) -> bool:
-        if (substation_id, epoch) in self._consumed_epochs:
-            raise ValueError("Dispatch epoch already executed (replay blocked)")
-        msg = self._canonical_msg(substation_id, command, frequency_mhz, epoch)
-        valid_ops = set()
-        for app in approvals:
-            if (
-                app.substation_id != substation_id
-                or app.command != command
-                or app.frequency_mhz != frequency_mhz
-                or app.epoch != epoch
-            ):
-                continue
-            key = self._operator_keys.get(app.operator_id)
-            if key is None:
-                continue
-            expected = hmac.new(key, msg, hashlib.sha256).hexdigest()
-            if hmac.compare_digest(app.mac, expected):
-                valid_ops.add(app.operator_id)
+        with self._lock:
+            if (substation_id, epoch) in self._consumed_epochs:
+                raise ValueError("Dispatch epoch already executed (replay blocked)")
+            msg = self._canonical_msg(substation_id, command, frequency_mhz, epoch)
+            valid_ops = set()
+            for app in approvals:
+                if (
+                    app.substation_id != substation_id
+                    or app.command != command
+                    or app.frequency_mhz != frequency_mhz
+                    or app.epoch != epoch
+                ):
+                    continue
+                key = self._operator_keys.get(app.operator_id)
+                if key is None:
+                    continue
+                expected = hmac.new(key, msg, hashlib.sha256).hexdigest()
+                try:
+                    mac_ok = hmac.compare_digest(app.mac.encode("utf-8"), expected.encode("utf-8"))
+                except Exception:
+                    mac_ok = False
+                if mac_ok:
+                    valid_ops.add(app.operator_id)
 
-        if len(valid_ops) < self.threshold:
-            return False
-        self._consumed_epochs.add((substation_id, epoch))
-        return True
+            if len(valid_ops) < self.threshold:
+                return False
+            self._consumed_epochs.add((substation_id, epoch))
+            return True

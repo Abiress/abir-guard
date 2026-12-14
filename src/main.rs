@@ -151,9 +151,18 @@ fn main() {
                     std::process::exit(1);
                 }
             };
-            let ct =
-                persistent_vault::store_encrypted(&vault, &key_id, data.as_bytes(), &passphrase)
-                    .expect("Encryption failed (key may not exist - run 'init' first)");
+            let ct = match persistent_vault::store_encrypted(
+                &vault,
+                &key_id,
+                data.as_bytes(),
+                &passphrase,
+            ) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("Encryption failed: {}", e);
+                    std::process::exit(1);
+                }
+            };
             println!("Ciphertext: {}", ct.ciphertext);
             println!("Nonce: {}", ct.nonce);
         }
@@ -295,7 +304,13 @@ fn main() {
                 }
             };
 
-            let recovered = shamir::reconstruct(&shares_result);
+            let recovered = match shamir::try_reconstruct(&shares_result) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("Failed to reconstruct secret: {}", e);
+                    std::process::exit(1);
+                }
+            };
             match String::from_utf8(recovered.clone()) {
                 Ok(s) => println!("{}", s),
                 Err(_) => {
@@ -333,8 +348,20 @@ fn main() {
                 }
 
                 let passphrase = get_passphrase(&cli);
-                let mut all_keys =
-                    persistent_vault::load_mldsa_keys(&passphrase).unwrap_or_default();
+                let mut all_keys = if persistent_vault::mldsa_keys_exist() {
+                    match persistent_vault::load_mldsa_keys(&passphrase) {
+                        Ok(k) => k,
+                        Err(e) => {
+                            eprintln!(
+                                "Refusing to overwrite existing ML-DSA vault ({}); check passphrase",
+                                e
+                            );
+                            std::process::exit(1);
+                        }
+                    }
+                } else {
+                    Vec::new()
+                };
                 all_keys.retain(|(existing_id, _)| existing_id != id);
                 all_keys.push((id.clone(), keypair.clone()));
                 match persistent_vault::persist_mldsa_keys(&all_keys, &passphrase) {
@@ -411,7 +438,13 @@ fn main() {
             }
 
             let data_bytes = data.clone().into_bytes();
-            let sig_bytes = BASE64.decode(signature).expect("Invalid base64 signature");
+            let sig_bytes = match BASE64.decode(signature) {
+                Ok(b) => b,
+                Err(e) => {
+                    eprintln!("Invalid base64 signature: {}", e);
+                    std::process::exit(1);
+                }
+            };
             let passphrase = get_passphrase(&cli);
 
             match persistent_vault::verify_with_vault(key_id, &data_bytes, &sig_bytes, &passphrase)

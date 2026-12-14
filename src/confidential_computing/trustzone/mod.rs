@@ -106,6 +106,11 @@ impl TrustZoneEnclave {
 
     /// Seal bytes using TrustZone-backed key material.
     pub fn seal_data(&self, plaintext: &[u8]) -> Result<SealedData, TrustZoneError> {
+        if !cfg!(any(feature = "sgx-simulator", debug_assertions, test)) {
+            return Err(TrustZoneError::OperationFailed(
+                "Real ARM TrustZone OP-TEE sealing hardware is not linked".to_string(),
+            ));
+        }
         if !self.initialized {
             return Err(TrustZoneError::InvalidState(
                 "TrustZone session is not initialized".to_string(),

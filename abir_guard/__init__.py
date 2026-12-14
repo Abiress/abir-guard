@@ -609,11 +609,12 @@ class Vault:
 
         self._crl = RevocationList()
 
-        # Initialize attestation verifier and compute baseline proof
+        # Initialize attestation verifier and compute baseline proof with per-vault HMAC key
         from .attestation import AttestationVerifier, IntegrityProof
 
-        self._attestation_verifier = AttestationVerifier()
-        self._integrity_proof = IntegrityProof()
+        attestation_hmac_key = secrets.token_bytes(32)
+        self._attestation_verifier = AttestationVerifier(hmac_key=attestation_hmac_key)
+        self._integrity_proof = IntegrityProof(hmac_key=attestation_hmac_key)
         challenge = self._attestation_verifier.generate_challenge()
         self._integrity_proof.compute(challenge)
 
@@ -676,7 +677,10 @@ class Vault:
         if challenge is None:
             challenge = self._attestation_verifier.generate_challenge()
         self._integrity_proof.compute(challenge)
-        return self._attestation_verifier.verify_proof(self._integrity_proof.to_dict())
+        ok = self._attestation_verifier.verify_proof(self._integrity_proof.to_dict())
+        if ok and hasattr(self._attestation_verifier, "generate_challenge"):
+            self._integrity_proof.compute(self._attestation_verifier.generate_challenge())
+        return ok
 
     def revoke_key(
         self, key_id: str, reason: str = "compromised", revoked_by: str = "vault"
@@ -699,6 +703,9 @@ class Vault:
         with self._lock:
             canary_id = f"__canary_{secrets.token_hex(8)}"
             kp, sk = self.encryptor.generate_keypair()
+            self._key_versions.setdefault(canary_id, {})[1] = sk
+            self._kem_secret_versions.setdefault(canary_id, {})[1] = base64.b64decode(kp.secret_key)
+            self._active_version[canary_id] = 1
             self.keypairs[canary_id] = kp
             self.secret_keys[canary_id] = sk
             self._canary_ids.add(canary_id)
@@ -725,14 +732,16 @@ class Vault:
     def store(self, key_id: str, plaintext: bytes) -> Ciphertext:
         """Encrypt and store data"""
         with self._lock:
-            key_id = validate_key_id(key_id)
+            is_canary = key_id in self._canary_ids
+            if not is_canary:
+                key_id = validate_key_id(key_id)
             validate_data_size(plaintext)
 
             if self._crl.is_revoked(key_id):
                 self.audit.log("encrypt", key_id, False, "Key is revoked")
                 raise ValueError(f"Key '{key_id}' has been revoked")
 
-            if key_id in self._canary_ids:
+            if is_canary:
                 self._canary_breached = True
                 self.audit.log(
                     "canary_access", key_id, False, "Attempted to store data in canary key"
@@ -788,7 +797,9 @@ class Vault:
     def retrieve(self, key_id: str, ciphertext: Ciphertext) -> bytes:
         """Decrypt and retrieve data"""
         with self._lock:
-            key_id = validate_key_id(key_id)
+            is_canary = key_id in self._canary_ids
+            if not is_canary:
+                key_id = validate_key_id(key_id)
 
             if self._crl.is_revoked(key_id):
                 self.audit.log("decrypt", key_id, False, "Key is revoked")
@@ -833,7 +844,7 @@ class Vault:
                 )
 
             # Refresh aging (valid) attestation challenge so >300s uptime never self-DoSes,
-            # while never masking tampered proofs or failing verify_proof checks.
+            # while verifying single-use challenge strictly before re-arming for the next call.
             if self._attestation_verifier:
                 if (
                     self._integrity_proof.verify()
@@ -848,6 +859,9 @@ class Vault:
                         "attestation_failed", key_id, False, "Runtime integrity check failed"
                     )
                     raise ValueError("Runtime integrity check failed — possible tampering detected")
+                if hasattr(self._attestation_verifier, "generate_challenge"):
+                    next_challenge = self._attestation_verifier.generate_challenge()
+                    self._integrity_proof.compute(next_challenge)
 
             # Use FIPS mode if enabled
             if self.fips_mode and self._fips_encryptor:
@@ -1023,12 +1037,9 @@ class McpServer:
             return {"integrity_ok": result}
 
         elif method == "fips_mode":
-            enable = params.get("enable", False)
-            if enable:
-                self.vault.enable_fips_mode()
-            else:
-                self.vault.disable_fips_mode()
-            return {"fips_mode": self.vault.fips_mode}
+            raise PermissionError(
+                "fips_mode cannot be mutated dynamically via untrusted MCP JSON-RPC"
+            )
 
         else:
             raise ValueError(f"Unknown method: {method}")
@@ -1163,7 +1174,8 @@ def demo() -> None:
     print(f"[+] Decrypted: {plaintext.decode()}")
 
     # Verify round trip
-    assert plaintext == secret_data
+    if plaintext != secret_data:
+        raise RuntimeError("Vault round-trip self-check failed")
     print("[+] Round-trip verified!")
 
     # Canary test

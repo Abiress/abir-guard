@@ -219,6 +219,7 @@ impl McpServer {
             .get("key_id")
             .and_then(|v| v.as_str())
             .ok_or(McpError::invalid_params("key_id required"))?;
+        validate_mcp_key_id(key_id)?;
 
         self.vault.remove_keypair(key_id);
 
@@ -229,7 +230,10 @@ impl McpServer {
     }
 
     fn handle_clear_cache(&self, _req: &McpRequest) -> Result<serde_json::Value, McpError> {
-        Ok(serde_json::json!({ "cleared": true }))
+        Ok(serde_json::json!({
+            "cleared": false,
+            "reason": "Zero-copy Vault stores no plaintext key cache"
+        }))
     }
 
     fn handle_info(&self, _req: &McpRequest) -> Result<serde_json::Value, McpError> {
@@ -316,5 +320,13 @@ mod tests {
             params: serde_json::json!({"key_id": "../etc/passwd"}),
         });
         assert!(resp.error.is_some());
+
+        let del_resp = server.handle(McpRequest {
+            jsonrpc: "2.0".to_string(),
+            id: Some(serde_json::json!(2)),
+            method: "delete_key".to_string(),
+            params: serde_json::json!({"key_id": "__system_reserved"}),
+        });
+        assert!(del_resp.error.is_some());
     }
 }

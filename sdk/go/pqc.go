@@ -195,10 +195,14 @@ func HybridDecapsulate(kp *HybridKeyPair, ct *HybridCiphertext, context []byte) 
 	if kp == nil || ct == nil {
 		return nil, errors.New("nil hybrid keypair or ciphertext")
 	}
+	if len(kp.MLKemPK) != mlkem.EncapsulationKeySize1024 || len(kp.X25519PK) != 32 {
+		return nil, errors.New("invalid recipient hybrid public keys")
+	}
 	mlSS, err := DecapsulateMLKEM1024(kp.MLKemSeed, ct.MLKemCT)
 	if err != nil {
 		return nil, err
 	}
+	defer clear(mlSS)
 	xPriv, err := ecdh.X25519().NewPrivateKey(kp.X25519SK)
 	if err != nil {
 		return nil, fmt.Errorf("invalid X25519 private key: %w", err)
@@ -211,6 +215,7 @@ func HybridDecapsulate(kp *HybridKeyPair, ct *HybridCiphertext, context []byte) 
 	if err != nil {
 		return nil, fmt.Errorf("x25519 exchange: %w", err)
 	}
+	defer clear(xSS)
 	return DeriveTranscriptKey(
 		mlSS,
 		xSS,

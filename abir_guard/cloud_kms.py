@@ -165,12 +165,16 @@ class CloudKmsEnvelope:
         else:
             raise KmsError(f"Unsupported KMS provider: {provider}")
 
+    def _effective_aad(self, aad: Optional[bytes]) -> bytes:
+        prefix = f"abir-kms|{self.provider}|{self.key_id}|".encode("utf-8")
+        return prefix + (aad or b"")
+
     def encrypt(self, plaintext: bytes, aad: Optional[bytes] = None) -> EnvelopeCiphertext:
         dek = secrets.token_bytes(32)
         nonce = secrets.token_bytes(12)
 
         cipher = AESGCM(dek)
-        ct = cipher.encrypt(nonce, plaintext, aad)
+        ct = cipher.encrypt(nonce, plaintext, self._effective_aad(aad))
         wrapped = self._backend.wrap_key(dek)
 
         return EnvelopeCiphertext(
@@ -195,4 +199,4 @@ class CloudKmsEnvelope:
 
         dek = self._backend.unwrap_key(wrapped)
         cipher = AESGCM(dek)
-        return cast(bytes, cipher.decrypt(nonce, ct, aad))
+        return cast(bytes, cipher.decrypt(nonce, ct, self._effective_aad(aad)))

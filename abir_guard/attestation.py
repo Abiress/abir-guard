@@ -21,11 +21,12 @@ It is NOT remote attestation and provides NO hardware root of trust.
 
 import hashlib
 import hmac
+import math
 import os
 import secrets
 import sys
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 class AttestationError(Exception):
@@ -39,7 +40,7 @@ class IntegrityProof:
     Cryptographic proof of runtime integrity.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, hmac_key: Optional[bytes] = None) -> None:
         self.timestamp = time.time()
         self.challenge = ""
         self.binary_hash = ""
@@ -47,8 +48,14 @@ class IntegrityProof:
         self.memory_canary = ""
         self.process_id = os.getpid()
         self.signature = ""
+        self._hmac_key = hmac_key
 
-    def compute(self, challenge: str, expected_binary_hash: str = "") -> None:
+    def compute(
+        self,
+        challenge: str,
+        expected_binary_hash: str = "",
+        hmac_key: Optional[bytes] = None,
+    ) -> None:
         """Compute integrity proof and refresh timestamp."""
         self.timestamp = time.time()
         self.challenge = challenge
@@ -62,12 +69,20 @@ class IntegrityProof:
         # Memory canary value
         self.memory_canary = secrets.token_hex(16)
 
-        # Sign the proof
+        if hmac_key is not None:
+            self._hmac_key = hmac_key
+
+        # Sign the proof (keyed HMAC-SHA3-256 when hmac_key is supplied)
         proof_data = (
             f"{self.timestamp}:{self.challenge}:{self.binary_hash}:"
             f"{self.environment_hash}:{self.memory_canary}:{self.process_id}"
         )
-        self.signature = hashlib.sha3_256(proof_data.encode()).hexdigest()
+        if self._hmac_key is not None:
+            self.signature = hmac.new(
+                self._hmac_key, proof_data.encode("utf-8"), hashlib.sha3_256
+            ).hexdigest()
+        else:
+            self.signature = hashlib.sha3_256(proof_data.encode("utf-8")).hexdigest()
 
         # Optionally verify against expected binary hash
         if expected_binary_hash and self.binary_hash != expected_binary_hash:
@@ -77,18 +92,26 @@ class IntegrityProof:
                 f"Got: {self.binary_hash[:16]}..."
             )
 
-    def verify(self, expected_binary_hash: str = "") -> bool:
+    def verify(self, expected_binary_hash: str = "", hmac_key: Optional[bytes] = None) -> bool:
         """Verify the integrity proof."""
+        if not isinstance(self.signature, str) or not self.signature:
+            return False
         if expected_binary_hash and self.binary_hash != expected_binary_hash:
             return False
 
-        # Verify signature
+        key = hmac_key if hmac_key is not None else self._hmac_key
         proof_data = (
             f"{self.timestamp}:{self.challenge}:{self.binary_hash}:"
             f"{self.environment_hash}:{self.memory_canary}:{self.process_id}"
         )
-        expected_sig = hashlib.sha3_256(proof_data.encode()).hexdigest()
-        return hmac.compare_digest(self.signature, expected_sig)
+        if key is not None:
+            expected_sig = hmac.new(key, proof_data.encode("utf-8"), hashlib.sha3_256).hexdigest()
+        else:
+            expected_sig = hashlib.sha3_256(proof_data.encode("utf-8")).hexdigest()
+        try:
+            return hmac.compare_digest(self.signature.encode("utf-8"), expected_sig.encode("utf-8"))
+        except Exception:
+            return False
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -153,9 +176,12 @@ class AttestationVerifier:
     validates incoming proofs against them.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, hmac_key: Optional[bytes] = None) -> None:
+        if hmac_key is not None and len(hmac_key) < 16:
+            raise ValueError("hmac_key must be at least 16 bytes")
         self._known_hashes: Dict[str, str] = {}
         self._challenges: Dict[str, float] = {}
+        self._hmac_key: Optional[bytes] = hmac_key
 
     def register_binary(self, name: str, sha256_hash: str) -> None:
         """Register a known-good binary hash."""
@@ -187,21 +213,31 @@ class AttestationVerifier:
         """
         Verify an attestation proof.
 
-        Returns True if the proof is valid and binary matches.
+        Returns True if the proof is valid, single-use challenge matches, and binary matches.
         """
-        proof = IntegrityProof()
+        if not isinstance(proof_dict, dict):
+            return False
+        proof = IntegrityProof(hmac_key=self._hmac_key)
         for key, value in proof_dict.items():
             if key in self._ALLOWED_PROOF_FIELDS:
                 setattr(proof, key, value)
 
-        # Verify signature
-        if not proof.verify():
+        # Reject non-numeric, bool, NaN, or Inf timestamps before arithmetic
+        if (
+            isinstance(proof.timestamp, bool)
+            or not isinstance(proof.timestamp, (int, float))
+            or not math.isfinite(proof.timestamp)
+        ):
             return False
 
-        # Verify binary hash
+        # Verify signature (keyed HMAC when verifier is keyed)
+        if not proof.verify(hmac_key=self._hmac_key):
+            return False
+
+        # Verify binary hash (fail closed if expected_binary is unregistered)
         if expected_binary:
             expected_hash = self._known_hashes.get(expected_binary)
-            if expected_hash and proof.binary_hash != expected_hash:
+            if not expected_hash or proof.binary_hash != expected_hash:
                 return False
 
         # Verify timestamp freshness (reject future-dated or expired proofs > 5 minutes)
@@ -209,13 +245,12 @@ class AttestationVerifier:
         if abs(now - proof.timestamp) > 300:
             return False
 
-        # Verify challenge freshness (within 5 minutes)
-        if self._challenges:
-            if proof.challenge not in self._challenges:
-                return False
-            challenge_time = self._challenges[proof.challenge]
-            if now - challenge_time > 300:
-                return False
+        # Fail closed on missing or reused challenge (single-use consumption)
+        if not self._challenges or not isinstance(proof.challenge, str):
+            return False
+        challenge_time = self._challenges.pop(proof.challenge, None)
+        if challenge_time is None or (now - challenge_time > 300):
+            return False
 
         return True
 

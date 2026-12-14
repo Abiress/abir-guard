@@ -156,9 +156,15 @@ class AuthValidator:
     def validate(self, provided_key: Optional[str]) -> bool:
         if not self._valid_keys:
             return True  # No keys configured = open (warn in production)
-        if not provided_key:
+        if not isinstance(provided_key, str) or not provided_key:
             return False
-        return any(hmac.compare_digest(provided_key, k) for k in self._valid_keys)
+        try:
+            provided_bytes = provided_key.encode("utf-8")
+            return any(
+                hmac.compare_digest(provided_bytes, k.encode("utf-8")) for k in self._valid_keys
+            )
+        except Exception:
+            return False
 
 
 _REDACT_PATTERNS = (
@@ -208,7 +214,8 @@ class OAuth21TokenValidator:
         return base64.urlsafe_b64decode(segment + pad)
 
     def _verify_hs256_jwt(self, token: str) -> Optional[Dict[str, Any]]:
-        assert self.hs256_secret is not None
+        if self.hs256_secret is None:
+            return None
         parts = token.split(".")
         if len(parts) != 3:
             return None
@@ -316,7 +323,8 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         real_ip = self.client_address[0]
         trusted: Set[str] = getattr(self.server, "trusted_proxy_ips", set())
         if trusted and real_ip in trusted:
-            forwarded = self.headers.get("X-Forwarded-For", "")
+            forwarded_list = self.headers.get_all("X-Forwarded-For") or []
+            forwarded = ",".join(forwarded_list)
             if forwarded:
                 parts = [p.strip() for p in forwarded.split(",") if p.strip()]
                 for candidate in reversed(parts):
@@ -398,17 +406,10 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         return False, ""
 
     def do_POST(self) -> None:
-        """Handle POST requests with auth, per-IP and per-key rate limits, body size checks."""
+        """Handle POST requests with pre-auth IP rate limits, auth, per-key limits, size checks."""
         client_ip = self._get_client_ip()
         remaining = 0
         self._inc_metric("requests_total")
-
-        authed, principal_bucket = self._authenticate()
-        if not authed:
-            self._inc_metric("auth_failures_total")
-            self._log_audit("auth_failure", client_ip, False)
-            self._send_error_json(401, {"error": {"code": 401, "message": "Unauthorized"}})
-            return
 
         if self.rate_limiter:
             allowed, remaining = self.rate_limiter.is_allowed(client_ip)
@@ -421,6 +422,13 @@ class McpHttpHandler(BaseHTTPRequestHandler):
                     extra={"Retry-After": str(RATE_WINDOW)},
                 )
                 return
+
+        authed, principal_bucket = self._authenticate()
+        if not authed:
+            self._inc_metric("auth_failures_total")
+            self._log_audit("auth_failure", client_ip, False)
+            self._send_error_json(401, {"error": {"code": 401, "message": "Unauthorized"}})
+            return
 
         if self.per_key_rate_limiter and principal_bucket != "anonymous":
             key_allowed, key_remaining = self.per_key_rate_limiter.is_allowed(principal_bucket)
@@ -435,9 +443,10 @@ class McpHttpHandler(BaseHTTPRequestHandler):
                 return
             remaining = min(remaining, key_remaining) if self.rate_limiter else key_remaining
 
-        if self.headers.get("Transfer-Encoding", "").lower().strip() == "chunked":
+        te_values = ",".join(self.headers.get_all("Transfer-Encoding") or []).lower()
+        if te_values and te_values.strip() != "identity":
             self._send_error_json(
-                400, {"error": {"code": 400, "message": "Chunked encoding unsupported"}}
+                400, {"error": {"code": 400, "message": "Transfer-Encoding unsupported"}}
             )
             return
 
@@ -555,6 +564,17 @@ class McpHttpHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
         elif path == "/audit":
+            if self.rate_limiter:
+                allowed, _ = self.rate_limiter.is_allowed(client_ip)
+                if not allowed:
+                    self._inc_metric("rate_limited_total")
+                    self._log_audit("rate_limit_exceeded", client_ip, False, "audit_ip")
+                    self._send_error_json(
+                        429,
+                        {"error": {"code": 429, "message": "Rate limit exceeded"}},
+                        extra={"Retry-After": str(RATE_WINDOW)},
+                    )
+                    return
             has_cred = (
                 (self.auth is not None and bool(self.auth._valid_keys))
                 or (self.oauth2_validator is not None)

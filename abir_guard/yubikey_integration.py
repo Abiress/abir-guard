@@ -103,9 +103,9 @@ class YubiKeyManager:
         Initialize YubiKey manager.
 
         Args:
-            pin: YubiKey PIN for PIV operations (default: 123456)
+            pin: Explicit YubiKey PIN for PIV operations (never hardcoded).
         """
-        self.pin = pin or "123456"
+        self.pin: Optional[str] = pin
         self._fido2_available = False
         self._piv_available = False
         self._devices: List[YubiKeyDeviceInfo] = []
@@ -201,7 +201,11 @@ class YubiKeyManager:
 
             slot, key_type = slot_map[algorithm]
 
-            # Generate key in PIV slot (requires PIN)
+            # Generate key in PIV slot (requires explicit PIN)
+            if not self.pin:
+                raise YubiKeyNotConfiguredError(
+                    "YubiKey PIN must be explicitly provided for PIV operations"
+                )
             piv.authenticate(self.pin)
             piv.generate_key(slot, key_type, pin_policy="once")
 
@@ -350,7 +354,11 @@ class YubiKeyManager:
             device = connect_to_device()
             piv = PivController(device)
 
-            # Authenticate with PIN
+            # Authenticate with explicit PIN
+            if not self.pin:
+                raise YubiKeyNotConfiguredError(
+                    "YubiKey PIN must be explicitly provided for PIV signing"
+                )
             piv.authenticate(self.pin)
 
             # Sign data using PIV slot (requires touch confirmation)
@@ -383,7 +391,7 @@ class YubiKeyManager:
 
         try:
             from cryptography.hazmat.primitives import hashes
-            from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+            from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
             from ykman.device import connect_to_device
             from ykman.piv import SLOT, PivController
 
@@ -393,10 +401,14 @@ class YubiKeyManager:
             # Get public key from YubiKey
             pub_key = piv.get_certificate(SLOT.AUTHENTICATION).public_key()
 
-            # Verify signature
+            # Verify signature (fail closed on unsupported key types)
             try:
-                if isinstance(pub_key, ec.EllipticCurvePublicKey):
+                if isinstance(pub_key, ed25519.Ed25519PublicKey):
+                    pub_key.verify(signature, data)
+                    return True
+                elif isinstance(pub_key, ec.EllipticCurvePublicKey):
                     pub_key.verify(signature, data, ec.ECDSA(hashes.SHA256()))
+                    return True
                 elif isinstance(pub_key, rsa.RSAPublicKey):
                     pub_key.verify(
                         signature,
@@ -406,7 +418,9 @@ class YubiKeyManager:
                         ),
                         hashes.SHA256(),
                     )
-                return True
+                    return True
+                else:
+                    return False
             except Exception:
                 return False
             finally:
@@ -471,20 +485,17 @@ class YubiKeyManager:
 
     def require_touch(self, timeout: int = 15) -> bool:
         """
-        Require user touch confirmation on YubiKey.
+        Require physical user touch confirmation on YubiKey.
 
-        Args:
-            timeout: Timeout in seconds
-
-        Returns:
-            True if user touched, False if timeout
+        Fails closed with NotImplementedError unless hardware CTAP2/PIV touch polling is wired.
         """
         if not self.is_available():
             return False
 
-        # In real implementation, this would poll the YubiKey for touch
-        # For now, simulate touch requirement
-        return True
+        raise NotImplementedError(
+            "Physical YubiKey touch verification requires hardware CTAP2/PIV "
+            "polling and is not implemented"
+        )
 
     def change_pin(self, old_pin: str, new_pin: str) -> None:
         """

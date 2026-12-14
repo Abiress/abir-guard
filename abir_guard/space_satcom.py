@@ -26,6 +26,7 @@ import json
 import os
 import secrets
 import struct
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Protocol, Tuple, Union, cast, runtime_checkable
@@ -279,12 +280,22 @@ class SdlsFrame:
     ciphertext: str
 
     def aad(self) -> bytes:
+        if not (0 <= self.spacecraft_id <= 0xFFFF):
+            raise ValueError("spacecraft_id must fit in unsigned 16-bit integer (0..65535)")
+        if not (0 <= self.vcid <= 0xFF):
+            raise ValueError("vcid must fit in unsigned 8-bit integer (0..255)")
+        if not (0 <= self.spi <= 0xFFFFFFFF):
+            raise ValueError("spi must fit in unsigned 32-bit integer")
+        if not (0 <= self.sequence <= 0xFFFFFFFFFFFFFFFF):
+            raise ValueError("sequence must fit in unsigned 64-bit integer")
+        if self.frame_type not in _VALID_FRAME_TYPES:
+            raise ValueError(f"Unsupported CCSDS frame_type: {self.frame_type}")
         return struct.pack(
             "!HBIQ",
-            self.spacecraft_id & 0xFFFF,
-            self.vcid & 0xFF,
-            self.spi & 0xFFFFFFFF,
-            self.sequence & 0xFFFFFFFFFFFFFFFF,
+            self.spacecraft_id,
+            self.vcid,
+            self.spi,
+            self.sequence,
         ) + self.frame_type.encode("ascii")
 
 
@@ -303,6 +314,7 @@ class SdlsSpaceFrameSeal:
             raise ValueError("spi must be non-negative")
         self.spi = spi
         self._tx_seq = 0
+        self._lock = threading.RLock()
         self._rx_window = _ReplayWindow(width=replay_window_size)
         self._key = HKDF(
             algorithm=hashes.SHA256(),
@@ -322,13 +334,16 @@ class SdlsSpaceFrameSeal:
     ) -> SdlsFrame:
         if frame_type not in _VALID_FRAME_TYPES:
             raise ValueError(f"Unsupported CCSDS frame_type: {frame_type}")
-        if sequence is None:
-            seq = self._tx_seq
-            self._tx_seq += 1
-        else:
-            if sequence < 0:
-                raise ValueError("Sequence number must be non-negative")
-            seq = sequence
+        with self._lock:
+            if sequence is None:
+                if self._tx_seq > 0xFFFFFFFFFFFFFFFF:
+                    raise OverflowError("SDLS 64-bit sequence space exhausted")
+                seq = self._tx_seq
+                self._tx_seq += 1
+            else:
+                if not (0 <= sequence <= 0xFFFFFFFFFFFFFFFF):
+                    raise ValueError("Sequence number must fit in unsigned 64-bit integer")
+                seq = sequence
 
         nonce = struct.pack("!II", self.spi & 0xFFFFFFFF, (seq >> 32) & 0xFFFFFFFF) + struct.pack(
             "!I", seq & 0xFFFFFFFF
@@ -358,14 +373,18 @@ class SdlsSpaceFrameSeal:
             raise ValueError(f"SPI mismatch: expected {self.spi}, got {frame.spi}")
         if frame.frame_type not in _VALID_FRAME_TYPES:
             raise ValueError(f"Unsupported CCSDS frame_type: {frame.frame_type}")
-        nonce = base64.b64decode(frame.nonce)
-        ct = base64.b64decode(frame.ciphertext)
+        if not (0 <= frame.sequence <= 0xFFFFFFFFFFFFFFFF):
+            raise ValueError("Sequence number out of 64-bit unsigned range")
+        aad = frame.aad()
+        nonce = base64.b64decode(frame.nonce, validate=True)
+        ct = base64.b64decode(frame.ciphertext, validate=True)
         if len(nonce) != 12:
             raise ValueError("Invalid SDLS nonce length")
         aes = AESGCM(self._key)
-        plaintext = aes.decrypt(nonce, ct, frame.aad())
-        # Advance replay window only after AEAD tag verification succeeds
-        self._rx_window.check_and_advance(frame.sequence)
+        plaintext = aes.decrypt(nonce, ct, aad)
+        # Advance replay window only after AEAD tag verification succeeds (thread-safe)
+        with self._lock:
+            self._rx_window.check_and_advance(frame.sequence)
         return bytes(plaintext)
 
 
@@ -390,37 +409,50 @@ class NatSatComBeamHandover:
         self._root_key = constellation_root_key
         self._auth_key = auth_key
         self._beam_epochs: Dict[str, int] = {}
+        self._lock = threading.RLock()
 
     def _ticket_payload(self, sat_id: str, src: str, dst: str, epoch: int, nonce_hex: str) -> bytes:
-        return f"{sat_id}|{src}|{dst}|{epoch}|{nonce_hex}".encode("utf-8")
+        parts = (
+            sat_id.encode("utf-8"),
+            src.encode("utf-8"),
+            dst.encode("utf-8"),
+            struct.pack("!Q", epoch),
+            nonce_hex.encode("utf-8"),
+        )
+        return b"".join(struct.pack("!I", len(p)) + p for p in parts)
 
     def issue_handover(
         self, satellite_id: str, source_beam: str, target_beam: str, epoch: int
     ) -> Tuple[BeamHandoverTicket, bytes]:
         if not satellite_id or not source_beam or not target_beam:
             raise ValueError("satellite_id and beam IDs must be non-empty")
-        last_epoch = self._beam_epochs.get(satellite_id, 0)
-        if epoch <= last_epoch:
-            raise ValueError(
-                f"Non-monotonic beam epoch for {satellite_id}: {epoch} <= {last_epoch}"
-            )
-        self._beam_epochs[satellite_id] = epoch
+        if epoch <= 0 or epoch > 0xFFFFFFFFFFFFFFFF:
+            raise ValueError("epoch must be in unsigned 64-bit positive range")
+        with self._lock:
+            last_epoch = self._beam_epochs.get(satellite_id, 0)
+            if epoch <= last_epoch:
+                raise ValueError(
+                    f"Non-monotonic beam epoch for {satellite_id}: {epoch} <= {last_epoch}"
+                )
+            self._beam_epochs[satellite_id] = epoch
 
-        nonce_hex = secrets.token_hex(16)
-        payload = self._ticket_payload(satellite_id, source_beam, target_beam, epoch, nonce_hex)
-        mac = hmac.new(self._auth_key, payload, hashlib.sha256).hexdigest()
-        ticket = BeamHandoverTicket(
-            satellite_id=satellite_id,
-            source_beam=source_beam,
-            target_beam=target_beam,
-            epoch=epoch,
-            handover_nonce=nonce_hex,
-            mac=mac,
-        )
-        beam_key = self.derive_beam_key(ticket)
-        return ticket, beam_key
+            nonce_hex = secrets.token_hex(16)
+            payload = self._ticket_payload(satellite_id, source_beam, target_beam, epoch, nonce_hex)
+            mac = hmac.new(self._auth_key, payload, hashlib.sha256).hexdigest()
+            ticket = BeamHandoverTicket(
+                satellite_id=satellite_id,
+                source_beam=source_beam,
+                target_beam=target_beam,
+                epoch=epoch,
+                handover_nonce=nonce_hex,
+                mac=mac,
+            )
+            beam_key = self.derive_beam_key(ticket)
+            return ticket, beam_key
 
     def derive_beam_key(self, ticket: BeamHandoverTicket) -> bytes:
+        if ticket.epoch <= 0 or ticket.epoch > 0xFFFFFFFFFFFFFFFF:
+            raise ValueError("Invalid beam handover epoch")
         payload = self._ticket_payload(
             ticket.satellite_id,
             ticket.source_beam,
@@ -429,7 +461,11 @@ class NatSatComBeamHandover:
             ticket.handover_nonce,
         )
         expected_mac = hmac.new(self._auth_key, payload, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(ticket.mac, expected_mac):
+        try:
+            mac_ok = hmac.compare_digest(ticket.mac.encode("utf-8"), expected_mac.encode("utf-8"))
+        except Exception:
+            mac_ok = False
+        if not mac_ok:
             raise ValueError("Invalid beam handover ticket MAC")
         return cast(
             bytes,
@@ -496,6 +532,7 @@ class MerkleOtsSigner:
         if len(self._seed) < 16:
             raise ValueError("master_seed must be at least 16 bytes")
         self._next_leaf = 0
+        self._lock = threading.RLock()
         self._state_file: Optional[Path] = Path(state_file) if state_file is not None else None
         self._counter_hook: Optional[MonotonicCounterHook] = counter_hook
         self._leaf_hashes: List[bytes] = []
@@ -622,14 +659,15 @@ class MerkleOtsSigner:
         return nibbles
 
     def sign(self, message: bytes) -> MerkleOtsSignature:
-        if self._next_leaf >= self.capacity:
-            raise RuntimeError("Merkle OTS key exhausted; provision a new tree root")
-        leaf_idx = self._next_leaf
-        next_val = leaf_idx + 1
-        self._next_leaf = next_val
-        if self._counter_hook is not None:
-            self._counter_hook.advance_counter(self.root.hex(), next_val)
-        self._persist_state()
+        with self._lock:
+            if self._next_leaf >= self.capacity:
+                raise RuntimeError("Merkle OTS key exhausted; provision a new tree root")
+            leaf_idx = self._next_leaf
+            next_val = leaf_idx + 1
+            self._next_leaf = next_val
+            if self._counter_hook is not None:
+                self._counter_hook.advance_counter(self.root.hex(), next_val)
+            self._persist_state()
 
         digits = self._digest_nibbles(message)
         sig_blocks = []
@@ -650,14 +688,26 @@ class MerkleOtsSigner:
 
     @classmethod
     def verify(cls, message: bytes, sig: MerkleOtsSignature, expected_root: bytes) -> bool:
+        if len(expected_root) != 32:
+            return False
         if len(sig.ots_blocks) != 68:
+            return False
+        if not (1 <= len(sig.auth_path) <= 10):
+            return False
+        if (
+            isinstance(sig.leaf_index, bool)
+            or not isinstance(sig.leaf_index, int)
+            or not (0 <= sig.leaf_index < (1 << len(sig.auth_path)))
+        ):
             return False
         digits = cls._digest_nibbles(message)
         recovered_pks: List[bytes] = []
         for c, d in enumerate(digits):
             try:
-                sig_c = base64.b64decode(sig.ots_blocks[c])
+                sig_c = base64.b64decode(sig.ots_blocks[c], validate=True)
             except Exception:
+                return False
+            if len(sig_c) != 32:
                 return False
             pk_c = cls._chain(sig_c, sig.leaf_index, c, d, cls._W_STEPS - d)
             recovered_pks.append(pk_c)
@@ -665,10 +715,15 @@ class MerkleOtsSigner:
         node = hashlib.sha256(
             b"LEAF|" + struct.pack("!I", sig.leaf_index) + b"".join(recovered_pks)
         ).digest()
-        for sibling_hex, sibling_is_right in sig.auth_path:
+        for level, (sibling_hex, sibling_is_right) in enumerate(sig.auth_path):
+            expected_is_right = ((sig.leaf_index >> level) & 1) == 0
+            if sibling_is_right is not expected_is_right:
+                return False
             try:
                 sibling = bytes.fromhex(sibling_hex)
             except ValueError:
+                return False
+            if len(sibling) != 32:
                 return False
             if sibling_is_right:
                 node = hashlib.sha256(b"NODE|" + node + sibling).digest()

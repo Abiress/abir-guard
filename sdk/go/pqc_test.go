@@ -192,3 +192,57 @@ func TestMLDSA44And65And87Signatures(t *testing.T) {
 		t.Fatal("VerifyMLDSA87 accepted malformed short signature")
 	}
 }
+
+func TestVaultDefensiveCopyAndRevocationRotationAndShamirBounds(t *testing.T) {
+	v := NewVault()
+	kp, err := v.GenerateKeypair("go-agent")
+	if err != nil {
+		t.Fatalf("GenerateKeypair: %v", err)
+	}
+	if len(kp.SharedKey) > 0 {
+		kp.SharedKey[0] ^= 0xFF
+	}
+	ct, err := v.Encrypt("go-agent", []byte("vault-intact"))
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	pt, err := v.Decrypt("go-agent", ct)
+	if err != nil || string(pt) != "vault-intact" {
+		t.Fatalf("External SharedKey mutation corrupted vault: err=%v pt=%q", err, pt)
+	}
+
+	if err := v.RevokeKey("go-agent", "compromised", "test", ""); err != nil {
+		t.Fatalf("RevokeKey: %v", err)
+	}
+	if err := v.RotateKey("go-agent"); err == nil {
+		t.Fatal("RotateKey must reject revoked key")
+	}
+
+	pqv := NewPQCVault()
+	if _, err := pqv.GenerateKeypair("pq-v"); err != nil {
+		t.Fatalf("PQ GenerateKeypair: %v", err)
+	}
+	pqCt, err := pqv.Encrypt("pq-v", []byte("hi"))
+	if err != nil {
+		t.Fatalf("PQ Encrypt: %v", err)
+	}
+	pqCt.KeyVersion = 999
+	if _, err := pqv.Decrypt("pq-v", pqCt); err == nil {
+		t.Fatal("Decrypt must fail closed on unknown non-zero KeyVersion")
+	}
+
+	if _, err := ShamirSplit(nil, 2, 3); err == nil {
+		t.Fatal("ShamirSplit must reject empty secret")
+	}
+	shares, err := ShamirSplit([]byte("sec"), 2, 3)
+	if err != nil {
+		t.Fatalf("ShamirSplit: %v", err)
+	}
+	if _, err := ShamirReconstruct(shares[:1]); err == nil {
+		t.Fatal("ShamirReconstruct must reject single share")
+	}
+	shares[0].Data[0] = 251
+	if _, err := ShamirReconstruct(shares[:2]); err == nil {
+		t.Fatal("ShamirReconstruct must reject GF(251) element >= 251")
+	}
+}

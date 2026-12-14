@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha384;
 use sha3::Sha3_256;
 use std::sync::Mutex;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 const DOMAIN: &[u8] = b"Abir-Guard-Hybrid-2026";
 const HANDSHAKE_TIMEOUT_MS: u128 = 200; // Security Watchdog threshold
@@ -129,18 +129,24 @@ impl MlKem1024Kem {
     pub fn decapsulate(&self, ciphertext: &[u8], secret_key_b64: &str) -> Result<Vec<u8>, String> {
         let start = std::time::Instant::now();
 
-        let sk_bytes = BASE64.decode(secret_key_b64).map_err(|e| e.to_string())?;
-        let seed: Seed = sk_bytes
-            .as_slice()
-            .try_into()
-            .map_err(|_| "Invalid secret key length")?;
+        let mut sk_bytes = BASE64.decode(secret_key_b64).map_err(|e| e.to_string())?;
+        let mut seed: Seed = match sk_bytes.as_slice().try_into() {
+            Ok(s) => s,
+            Err(_) => {
+                sk_bytes.zeroize();
+                return Err("Invalid secret key length".to_string());
+            }
+        };
+        sk_bytes.zeroize();
         let dk = DecapsulationKey1024::from_seed(seed);
+        seed.zeroize();
 
         let ct: ml_kem::ml_kem_1024::Ciphertext = ciphertext
             .try_into()
             .map_err(|_| "Invalid ciphertext length")?;
         let ss: SharedKey = dk.decapsulate(&ct);
         let ss_bytes: &[u8] = ss.as_ref();
+        let ss_vec = ss_bytes.to_vec();
 
         let elapsed = start.elapsed().as_millis();
         if elapsed > HANDSHAKE_TIMEOUT_MS {
@@ -150,7 +156,7 @@ impl MlKem1024Kem {
             ));
         }
 
-        Ok(ss_bytes.to_vec())
+        Ok(ss_vec)
     }
 }
 
@@ -325,20 +331,17 @@ impl HybridEncryptor {
         let start = std::time::Instant::now();
 
         let hkdf = Hkdf::<Sha3_256>::new(Some(DOMAIN), secret);
-        let mut key = [0u8; 32];
-        hkdf.expand(b"aes-key", &mut key).expect("HKDF expand");
+        let mut key = Zeroizing::new([0u8; 32]);
+        hkdf.expand(b"aes-key", &mut *key).expect("HKDF expand");
 
-        let cipher = Aes256Gcm::new_from_slice(&key).expect("Valid key");
+        let cipher = Aes256Gcm::new_from_slice(&*key).expect("Valid key");
         let mut nonce_bytes = [0u8; 12];
         getrandom::fill(&mut nonce_bytes).expect("Failed to get random nonce");
         let nonce = Nonce::from_slice(&nonce_bytes);
 
         let ciphertext = cipher.encrypt(nonce, plaintext).expect("Encrypt");
 
-        // Zeroize the AES key after use
-        key.zeroize();
-
-        // Experimental latency check: log anomaly rather than panicking and poisoning Vault Mutex
+        // Security Watchdog: log anomaly rather than panicking and poisoning Vault Mutex
         let elapsed = start.elapsed().as_millis();
         if elapsed > HANDSHAKE_TIMEOUT_MS {
             eprintln!(
@@ -358,13 +361,12 @@ impl HybridEncryptor {
         let start = std::time::Instant::now();
 
         let hkdf = Hkdf::<Sha3_256>::new(Some(DOMAIN), secret);
-        let mut key = [0u8; 32];
-        hkdf.expand(b"aes-key", &mut key).expect("HKDF expand");
+        let mut key = Zeroizing::new([0u8; 32]);
+        hkdf.expand(b"aes-key", &mut *key).expect("HKDF expand");
 
-        let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| e.to_string())?;
+        let cipher = Aes256Gcm::new_from_slice(&*key).map_err(|e| e.to_string())?;
         let nonce_bytes = BASE64.decode(&ct.nonce).map_err(|e| e.to_string())?;
         if nonce_bytes.len() != 12 {
-            key.zeroize();
             return Err(format!(
                 "Invalid nonce length: expected 12 bytes, got {}",
                 nonce_bytes.len()
@@ -373,16 +375,12 @@ impl HybridEncryptor {
         let nonce = Nonce::from_slice(&nonce_bytes);
         let ciphertext = BASE64.decode(&ct.ciphertext).map_err(|e| e.to_string())?;
         if ciphertext.len() < 16 {
-            key.zeroize();
             return Err("Invalid ciphertext: too short for GCM authentication tag".to_string());
         }
 
         let plaintext = cipher
             .decrypt(nonce, ciphertext.as_ref())
             .map_err(|e| e.to_string())?;
-
-        // Zeroize the AES key after use
-        key.zeroize();
 
         // Security Watchdog: detect side-channel timing attacks
         let elapsed = start.elapsed().as_millis();
@@ -422,7 +420,15 @@ impl Vault {
 
     pub fn generate_keypair(&self, key_id: &str) -> (String, String) {
         let (kp, sk) = self.encryptor.generate_keypair();
-        let mut keys = self.keys.lock().unwrap();
+        let mut keys = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+        for (id, old_kp, old_sk) in keys.iter_mut() {
+            if id == key_id {
+                old_kp.public_key.zeroize();
+                old_kp.secret_key.zeroize();
+                old_sk.zeroize();
+            }
+        }
+        keys.retain(|(id, _, _)| id != key_id);
         keys.push((key_id.to_string(), kp.clone(), sk));
         (kp.public_key, kp.secret_key)
     }
@@ -430,9 +436,9 @@ impl Vault {
     pub fn store(&self, key_id: &[u8], plaintext: &[u8]) -> Result<Ciphertext, String> {
         let key_id_str = String::from_utf8(key_id.to_vec()).map_err(|e| e.to_string())?;
 
-        let sk;
+        let mut sk;
         {
-            let mut keys = self.keys.lock().unwrap();
+            let mut keys = self.keys.lock().unwrap_or_else(|e| e.into_inner());
             match keys.iter().find(|(id, _, _)| id.as_bytes() == key_id) {
                 Some((_, _, stored_sk)) => sk = stored_sk.clone(),
                 None => {
@@ -444,11 +450,13 @@ impl Vault {
             }
         }
 
-        Ok(self.encryptor.encrypt(plaintext, &sk))
+        let ct = self.encryptor.encrypt(plaintext, &sk);
+        sk.zeroize();
+        Ok(ct)
     }
 
     pub fn retrieve(&self, key_id: &[u8], ct: &Ciphertext) -> Result<Vec<u8>, String> {
-        let keys = self.keys.lock().unwrap();
+        let keys = self.keys.lock().unwrap_or_else(|e| e.into_inner());
         let (_, _, sk) = keys
             .iter()
             .find(|(id, _, _)| id.as_bytes() == key_id)
@@ -458,12 +466,12 @@ impl Vault {
     }
 
     pub fn list_keypairs(&self) -> Vec<String> {
-        let keys = self.keys.lock().unwrap();
+        let keys = self.keys.lock().unwrap_or_else(|e| e.into_inner());
         keys.iter().map(|(id, _, _)| id.clone()).collect()
     }
 
     pub fn remove_keypair(&self, key_id: &str) {
-        let mut keys = self.keys.lock().unwrap();
+        let mut keys = self.keys.lock().unwrap_or_else(|e| e.into_inner());
         for (id, kp, sk) in keys.iter_mut() {
             if id == key_id {
                 kp.public_key.zeroize();
@@ -476,7 +484,7 @@ impl Vault {
 
     /// Get all key material for persistence (returns vec of (key_id, public_key_b64, secret_key_b64))
     pub fn export_keys(&self) -> Vec<(String, String, String)> {
-        let keys = self.keys.lock().unwrap();
+        let keys = self.keys.lock().unwrap_or_else(|e| e.into_inner());
         keys.iter()
             .map(|(id, kp, _sk)| (id.clone(), kp.public_key.clone(), kp.secret_key.clone()))
             .collect()
@@ -494,8 +502,14 @@ impl Vault {
             public_key: public_key.to_string(),
             secret_key: secret_key_b64.to_string(),
         };
-        let mut keys = self.keys.lock().unwrap();
-        // Replace if exists, otherwise add
+        let mut keys = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+        for (id, old_kp, old_sk) in keys.iter_mut() {
+            if id == key_id {
+                old_kp.public_key.zeroize();
+                old_kp.secret_key.zeroize();
+                old_sk.zeroize();
+            }
+        }
         keys.retain(|(id, _, _)| id != key_id);
         keys.push((key_id.to_string(), kp, sk));
         Ok(())
@@ -661,5 +675,23 @@ mod tests {
             hex::encode(out),
             "7a716d03047300822b4ed647751085b8da7f0c550e8aaa38205c1d476f6f013f"
         );
+    }
+
+    #[test]
+    fn test_vault_generate_keypair_replaces_existing_key_without_shadowing() {
+        let vault = Vault::new();
+        let (pk1, _) = vault.generate_keypair("agent-rot");
+        let (pk2, _) = vault.generate_keypair("agent-rot");
+        assert_ne!(pk1, pk2);
+        assert_eq!(
+            vault
+                .list_keypairs()
+                .iter()
+                .filter(|k| k.as_str() == "agent-rot")
+                .count(),
+            1
+        );
+        let ct = vault.store(b"agent-rot", b"fresh-msg").unwrap();
+        assert_eq!(vault.retrieve(b"agent-rot", &ct).unwrap(), b"fresh-msg");
     }
 }

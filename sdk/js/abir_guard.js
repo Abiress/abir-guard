@@ -41,7 +41,14 @@ function toB64(bytes) {
 }
 
 function fromB64(value) {
-  return Buffer.from(value, 'base64');
+  if (typeof value !== 'string') {
+    throw new Error('Base64 value must be a string');
+  }
+  const clean = value.trim();
+  if (clean.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) {
+    throw new Error('Invalid strict Base64 encoding');
+  }
+  return Buffer.from(clean, 'base64');
 }
 
 function timingSafeEquals(a, b) {
@@ -58,18 +65,34 @@ class PQCAdapter {
     this.provider = options.provider || null;
     this.mode = options.mode || 'auto';
     this.requirePq = options.requirePq !== undefined ? options.requirePq : true;
-    if (this.requirePq && !this.provider) {
-      throw new Error(
-        'ML-KEM/ML-DSA provider required in strict mode. ' +
-        'Set requirePq: false to allow simulated (non-quantum-safe) fallback, ' +
-        'or inject a real provider via options.provider.'
-      );
+    const requiredMethods = [
+      'generateMlKemKeyPair',
+      'encapsulate',
+      'decapsulate',
+      'generateMlDsaKeyPair',
+      'sign',
+      'verify',
+    ];
+    if (this.requirePq) {
+      const missing = !this.provider
+        ? requiredMethods
+        : requiredMethods.filter((m) => typeof this.provider[m] !== 'function');
+      if (missing.length > 0) {
+        throw new Error(
+          `ML-KEM/ML-DSA provider required in strict mode (missing: ${missing.join(', ')}). ` +
+          'Set requirePq: false to allow simulated (non-quantum-safe) fallback, ' +
+          'or inject a complete provider via options.provider.'
+        );
+      }
     }
   }
 
   async generateMlKemKeyPair() {
-    if (this.provider && this.provider.generateMlKemKeyPair) {
+    if (this.provider && typeof this.provider.generateMlKemKeyPair === 'function') {
       return this.provider.generateMlKemKeyPair();
+    }
+    if (this.requirePq) {
+      throw new Error('Strict PQ mode forbids classical X25519 keygen fallback');
     }
 
     // Simulated asymmetric X25519 fallback (NOT post-quantum; publicKey !== secretKey).
@@ -83,8 +106,11 @@ class PQCAdapter {
   }
 
   async encapsulate(publicKeyB64) {
-    if (this.provider && this.provider.encapsulate) {
+    if (this.provider && typeof this.provider.encapsulate === 'function') {
       return this.provider.encapsulate(publicKeyB64);
+    }
+    if (this.requirePq) {
+      throw new Error('Strict PQ mode forbids classical X25519 encapsulate fallback');
     }
 
     const recipientPub = crypto.createPublicKey({
@@ -106,8 +132,11 @@ class PQCAdapter {
   }
 
   async decapsulate(ciphertextB64, secretKeyB64) {
-    if (this.provider && this.provider.decapsulate) {
+    if (this.provider && typeof this.provider.decapsulate === 'function') {
       return this.provider.decapsulate(ciphertextB64, secretKeyB64);
+    }
+    if (this.requirePq) {
+      throw new Error('Strict PQ mode forbids classical X25519 decapsulate fallback');
     }
 
     const ephPub = crypto.createPublicKey({
@@ -132,8 +161,11 @@ class PQCAdapter {
   }
 
   async generateMlDsaKeyPair() {
-    if (this.provider && this.provider.generateMlDsaKeyPair) {
+    if (this.provider && typeof this.provider.generateMlDsaKeyPair === 'function') {
       return this.provider.generateMlDsaKeyPair();
+    }
+    if (this.requirePq) {
+      throw new Error('Strict PQ mode forbids classical Ed25519 keygen fallback');
     }
 
     // Simulated asymmetric Ed25519 fallback (NOT post-quantum; publicKey !== secretKey).
@@ -147,8 +179,11 @@ class PQCAdapter {
   }
 
   async sign(data, secretKeyB64) {
-    if (this.provider && this.provider.sign) {
+    if (this.provider && typeof this.provider.sign === 'function') {
       return this.provider.sign(data, secretKeyB64);
+    }
+    if (this.requirePq) {
+      throw new Error('Strict PQ mode forbids classical Ed25519 signing fallback');
     }
 
     const privateKey = crypto.createPrivateKey({
@@ -165,8 +200,11 @@ class PQCAdapter {
   }
 
   async verify(data, signatureB64, publicKeyB64) {
-    if (this.provider && this.provider.verify) {
+    if (this.provider && typeof this.provider.verify === 'function') {
       return this.provider.verify(data, signatureB64, publicKeyB64);
+    }
+    if (this.requirePq) {
+      throw new Error('Strict PQ mode forbids classical Ed25519 verify fallback');
     }
 
     try {
@@ -203,10 +241,13 @@ class NoblePQCProvider {
         `@noble/post-quantum is required for NoblePQCProvider (run npm install in sdk/js): ${err.message}`
       );
     }
-    if (!kemMod[kemLevel] || !dsaMod[dsaLevel]) {
+    if (
+      !Object.prototype.hasOwnProperty.call(kemMod, kemLevel)
+      || !Object.prototype.hasOwnProperty.call(dsaMod, dsaLevel)
+    ) {
       throw new Error(`Unsupported Noble PQC parameters: kem=${kemLevel}, dsa=${dsaLevel}`);
     }
-    if (!slhMod[slhDsaLevel]) {
+    if (!Object.prototype.hasOwnProperty.call(slhMod, slhDsaLevel)) {
       throw new Error(`Unsupported Noble SLH-DSA parameter: slhDsa=${slhDsaLevel}`);
     }
     this.kemAlg = kemLevel.toUpperCase().replace('_', '-');
@@ -419,9 +460,9 @@ class AbirGuard {
       throw new Error(`No key found for ${keyId}`);
     }
 
-    const nonce = Buffer.from(encrypted.nonce, 'base64');
-    const ciphertext = Buffer.from(encrypted.ciphertext, 'base64');
-    const authTag = Buffer.from(encrypted.authTag, 'base64');
+    const nonce = fromB64(encrypted.nonce);
+    const ciphertext = fromB64(encrypted.ciphertext);
+    const authTag = fromB64(encrypted.authTag);
     if (nonce.length !== NONCE_LENGTH) {
       throw new Error(`Invalid nonce length: expected ${NONCE_LENGTH}, got ${nonce.length}`);
     }
@@ -458,6 +499,12 @@ class AbirGuard {
    * Rotate key (kill switch)
    */
   async rotateKey(keyId) {
+    validateKeyId(keyId);
+    const old = this.keys.get(keyId);
+    if (old) {
+      if (Buffer.isBuffer(old.secret)) old.secret.fill(0);
+      if (Buffer.isBuffer(old.privateKey)) old.privateKey.fill(0);
+    }
     this.keys.delete(keyId);
     this.cache.delete(keyId);
     return this.generateKeyPair(keyId);
@@ -474,6 +521,12 @@ class AbirGuard {
    * Delete key
    */
   async deleteKey(keyId) {
+    validateKeyId(keyId);
+    const old = this.keys.get(keyId);
+    if (old) {
+      if (Buffer.isBuffer(old.secret)) old.secret.fill(0);
+      if (Buffer.isBuffer(old.privateKey)) old.privateKey.fill(0);
+    }
     this.keys.delete(keyId);
     this.cache.delete(keyId);
   }
@@ -532,15 +585,32 @@ class AbirGuardBrowserExtension {
  */
 class AbirGuardMCP {
   constructor(portOrOptions = 9090, apiKey = null) {
+    const loopbackHosts = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
     if (typeof portOrOptions === 'object' && portOrOptions !== null) {
-      const host = portOrOptions.host || 'localhost';
-      const port = portOrOptions.port || 9090;
-      const scheme = portOrOptions.https ? 'https' : 'http';
+      const host = String(portOrOptions.host || 'localhost');
+      if (/[\s/?#@]/.test(host) || !host) {
+        throw new Error('Invalid MCP host');
+      }
+      const port = Number(portOrOptions.port || 9090);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error('Invalid MCP port');
+      }
+      const useHttps = portOrOptions.https !== undefined
+        ? Boolean(portOrOptions.https)
+        : !loopbackHosts.has(host.toLowerCase());
+      if (!useHttps && !loopbackHosts.has(host.toLowerCase()) && !portOrOptions.allowInsecureHttp) {
+        throw new Error('HTTPS is required for non-loopback MCP hosts');
+      }
+      const scheme = useHttps ? 'https' : 'http';
       this.port = port;
       this.apiKey = portOrOptions.apiKey || null;
       this.url = `${scheme}://${host}:${port}`;
     } else {
-      this.port = portOrOptions;
+      const port = Number(portOrOptions);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error('Invalid MCP port');
+      }
+      this.port = port;
       this.apiKey = apiKey;
       this.url = `http://localhost:${this.port}`;
     }
@@ -561,7 +631,9 @@ class AbirGuardMCP {
         params
       })
     });
-
+    if (!response.ok) {
+      throw new Error(`MCP HTTP error ${response.status}`);
+    }
     return response.json();
   }
 
@@ -573,8 +645,11 @@ class AbirGuardMCP {
     return this.request('encrypt', { key_id: keyId, data });
   }
 
-  async decrypt(keyId, ciphertext) {
-    return this.request('decrypt', { key_id: keyId, ciphertext });
+  async decrypt(keyId, nonceOrObj, ciphertext, authTag) {
+    const payload = (typeof nonceOrObj === 'object' && nonceOrObj !== null)
+      ? { key_id: keyId, ciphertext: nonceOrObj }
+      : { key_id: keyId, ciphertext: { nonce: nonceOrObj, ciphertext, auth_tag: authTag } };
+    return this.request('decrypt', payload);
   }
 }
 
@@ -676,9 +751,17 @@ function shamirSplit(secret, threshold, numShares) {
  * Reconstruct arbitrary binary secret from GF(251) base-251 pair shares matching src/shamir.rs.
  */
 function shamirReconstruct(shares) {
-  if (!Array.isArray(shares) || shares.length === 0) throw new Error('Need at least one share');
-  const encodedLen = shares[0].data.length;
-  if (encodedLen % 2 !== 0) throw new Error('Invalid share data length (must be even base-251 pairs)');
+  if (!Array.isArray(shares) || shares.length < 2) {
+    throw new Error('Need at least two shares');
+  }
+  const firstData = shares[0] && shares[0].data;
+  if (!(Buffer.isBuffer(firstData) || firstData instanceof Uint8Array)) {
+    throw new Error('Share data must be a Buffer or Uint8Array');
+  }
+  const encodedLen = firstData.length;
+  if (encodedLen === 0 || encodedLen % 2 !== 0) {
+    throw new Error('Invalid share data length (must be positive even base-251 pairs)');
+  }
   const seen = new Set();
   for (const s of shares) {
     if (!Number.isInteger(s.index) || s.index < 1 || s.index >= SHAMIR_PRIME) {
@@ -686,36 +769,48 @@ function shamirReconstruct(shares) {
     }
     if (seen.has(s.index)) throw new Error(`Duplicate share index ${s.index}`);
     seen.add(s.index);
+    if (!(Buffer.isBuffer(s.data) || s.data instanceof Uint8Array)) {
+      throw new Error('Share data must be a Buffer or Uint8Array');
+    }
     if (s.data.length !== encodedLen) throw new Error('Mismatched share lengths');
+    for (let k = 0; k < s.data.length; k += 1) {
+      if (s.data[k] >= SHAMIR_PRIME) {
+        throw new Error(`Invalid GF(251) share element ${s.data[k]}`);
+      }
+    }
   }
 
   const elements = Buffer.alloc(encodedLen);
-  for (let elemIdx = 0; elemIdx < encodedLen; elemIdx += 1) {
-    let result = 0;
-    for (let i = 0; i < shares.length; i += 1) {
-      const xi = shares[i].index;
-      const yi = shares[i].data[elemIdx];
-      let num = 1;
-      let den = 1;
-      for (let j = 0; j < shares.length; j += 1) {
-        if (i === j) continue;
-        const xj = shares[j].index;
-        num = (num * ((SHAMIR_PRIME - xj) % SHAMIR_PRIME)) % SHAMIR_PRIME;
-        den = (den * ((xi + SHAMIR_PRIME - xj) % SHAMIR_PRIME)) % SHAMIR_PRIME;
+  try {
+    for (let elemIdx = 0; elemIdx < encodedLen; elemIdx += 1) {
+      let result = 0;
+      for (let i = 0; i < shares.length; i += 1) {
+        const xi = shares[i].index;
+        const yi = shares[i].data[elemIdx];
+        let num = 1;
+        let den = 1;
+        for (let j = 0; j < shares.length; j += 1) {
+          if (i === j) continue;
+          const xj = shares[j].index;
+          num = (num * ((SHAMIR_PRIME - xj) % SHAMIR_PRIME)) % SHAMIR_PRIME;
+          den = (den * ((xi + SHAMIR_PRIME - xj) % SHAMIR_PRIME)) % SHAMIR_PRIME;
+        }
+        const lagrange = (num * _gf251Inv(den)) % SHAMIR_PRIME;
+        result = (result + lagrange * yi) % SHAMIR_PRIME;
       }
-      const lagrange = (num * _gf251Inv(den)) % SHAMIR_PRIME;
-      result = (result + lagrange * yi) % SHAMIR_PRIME;
+      elements[elemIdx] = result;
     }
-    elements[elemIdx] = result;
-  }
 
-  const out = Buffer.alloc(encodedLen / 2);
-  for (let i = 0; i < out.length; i += 1) {
-    const val = elements[i * 2] * SHAMIR_PRIME + elements[i * 2 + 1];
-    if (val > 255) throw new Error('Decoded byte out of 0..255 range');
-    out[i] = val;
+    const out = Buffer.alloc(encodedLen / 2);
+    for (let i = 0; i < out.length; i += 1) {
+      const val = elements[i * 2] * SHAMIR_PRIME + elements[i * 2 + 1];
+      if (val > 255) throw new Error('Decoded byte out of 0..255 range');
+      out[i] = val;
+    }
+    return out;
+  } finally {
+    elements.fill(0);
   }
-  return out;
 }
 
 function encodeShares(shares) {
@@ -724,13 +819,18 @@ function encodeShares(shares) {
 
 function decodeShares(encoded) {
   return encoded.map((entry) => {
+    if (typeof entry !== 'string') throw new Error('Encoded share must be a string');
     const pos = entry.indexOf(':');
     if (pos <= 0) throw new Error(`Invalid encoded share format: ${entry}`);
-    const index = Number(entry.slice(0, pos));
-    if (!Number.isInteger(index) || index < 1 || index >= SHAMIR_PRIME) {
-      throw new Error(`Invalid share index: ${entry.slice(0, pos)}`);
+    const indexPart = entry.slice(0, pos);
+    if (!/^[1-9]\d*$/.test(indexPart)) {
+      throw new Error(`Invalid share index: ${indexPart}`);
     }
-    return { index, data: Buffer.from(entry.slice(pos + 1), 'base64') };
+    const index = Number(indexPart);
+    if (!Number.isInteger(index) || index < 1 || index >= SHAMIR_PRIME) {
+      throw new Error(`Invalid share index: ${indexPart}`);
+    }
+    return { index, data: fromB64(entry.slice(pos + 1)) };
   });
 }
 

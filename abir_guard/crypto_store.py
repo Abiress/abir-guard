@@ -196,14 +196,19 @@ class EncryptedVault:
         data = json.dumps(self._keys, indent=2).encode("utf-8")
         encrypted = encrypt_blob(data, master_key)
 
-        # Write salt-prefixed file: b"AGV2"(4) + salt(16) + encrypted_blob
-        KEYS_FILE.write_bytes(b"AGV2" + self._salt + encrypted)
-
-        # Set restrictive permissions (owner read/write only)
+        # Write salt-prefixed file atomically with 0o600 owner-only permissions from creation
+        tmp_path = KEYS_FILE.with_name(f".{KEYS_FILE.name}.{secrets.token_hex(6)}.tmp")
+        fd = os.open(
+            tmp_path,
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+        )
         try:
-            os.chmod(KEYS_FILE, 0o600)
-        except OSError:
-            pass  # Best effort on non-POSIX systems
+            os.write(fd, b"AGV2" + self._salt + encrypted)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp_path, KEYS_FILE)
 
     def load(self) -> bool:
         """Load and decrypt keys from disk. Returns True if successful."""

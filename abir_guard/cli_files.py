@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import re
 import secrets
 from pathlib import Path
@@ -20,6 +21,22 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 FILE_ENVELOPE_MAGIC = "ABIR-FILE-V1"
 LOCAL_VAULT_FILE = "vault_config.json"
+MAX_FILE_BYTES = 50 * 1024 * 1024  # 50 MiB defensive limit
+
+
+def _write_secure_0600(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(
+        path,
+        os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
+        0o600,
+    )
+    try:
+        os.write(fd, data)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
 
 SECRET_LEAK_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("Private Key Block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")),
@@ -79,7 +96,7 @@ def init_local_vault(vault_dir: str | Path, passphrase: str) -> Dict[str, str]:
         "wrapped_rec_b64": base64.b64encode(wrapped_rec).decode("ascii"),
     }
     cfg_path = root / LOCAL_VAULT_FILE
-    cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    _write_secure_0600(cfg_path, (json.dumps(cfg, indent=2) + "\n").encode("utf-8"))
     return {
         "vault_file": str(cfg_path),
         "recovery_key": recovery_key,
@@ -96,10 +113,16 @@ def protect_file(
     passphrase: str,
     *,
     use_pq: bool = True,
+    require_pq: bool = False,
 ) -> Dict[str, str]:
     """Encrypt any file (.env, MCP JSON, credentials) with Argon2id + optional ML-KEM + AES-GCM."""
     src = Path(input_path)
     dst = Path(output_path)
+    if src.is_symlink() or dst.is_symlink():
+        raise ValueError("Refusing to operate on symbolic link path")
+    size = src.stat().st_size
+    if size > MAX_FILE_BYTES:
+        raise ValueError(f"Input file exceeds {MAX_FILE_BYTES} byte limit")
     plaintext = src.read_bytes()
 
     salt = secrets.token_bytes(16)
@@ -114,7 +137,7 @@ def protect_file(
         try:
             from .ml_kem import HybridKem
 
-            kem = HybridKem(require_pq=False)
+            kem = HybridKem(require_pq=require_pq)
             if kem.is_quantum_safe:
                 pk, sk = kem.keygen()
                 kem_ct, shared = kem.encapsulate(pk)
@@ -127,8 +150,11 @@ def protect_file(
                     "wrap_nonce_b64": base64.b64encode(wrap_nonce).decode("ascii"),
                     "wrapped_sk_b64": base64.b64encode(wrapped_sk).decode("ascii"),
                 }
+            elif require_pq:
+                raise RuntimeError("require_pq=True but no ML-KEM backend is available")
         except Exception:
-            pass
+            if require_pq:
+                raise
 
     header = {
         "magic": FILE_ENVELOPE_MAGIC,
@@ -141,7 +167,7 @@ def protect_file(
     aad = json.dumps(header, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ct = AESGCM(cek).encrypt(nonce, plaintext, aad)
     envelope = {**header, "ciphertext_b64": base64.b64encode(ct).decode("ascii")}
-    dst.write_text(json.dumps(envelope, indent=2) + "\n", encoding="utf-8")
+    _write_secure_0600(dst, (json.dumps(envelope, indent=2) + "\n").encode("utf-8"))
     return {
         "output": str(dst),
         "mode": kem_mode,
@@ -153,6 +179,10 @@ def unprotect_file(input_path: str | Path, output_path: str | Path, passphrase: 
     """Decrypt a file protected by `protect_file()` after verifying AAD and AES-GCM tag."""
     src = Path(input_path)
     dst = Path(output_path)
+    if src.is_symlink() or dst.is_symlink():
+        raise ValueError("Refusing to operate on symbolic link path")
+    if src.stat().st_size > MAX_FILE_BYTES * 2:
+        raise ValueError("Encrypted envelope exceeds safe size limit")
     envelope = json.loads(src.read_text(encoding="utf-8"))
     if envelope.get("magic") != FILE_ENVELOPE_MAGIC:
         raise ValueError("Unrecognized protected file format")
@@ -175,7 +205,7 @@ def unprotect_file(input_path: str | Path, output_path: str | Path, passphrase: 
         cek = kem.decapsulate(kem_ct, sk)
 
     plaintext = AESGCM(cek).decrypt(nonce, base64.b64decode(ct_b64), aad)
-    dst.write_bytes(plaintext)
+    _write_secure_0600(dst, plaintext)
     return dst
 
 

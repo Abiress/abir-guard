@@ -26,6 +26,7 @@ Hybrid mode combines both: ML-KEM + X25519 secrets hashed together via SHA-256.
 import importlib
 import logging
 import os
+import threading
 import time
 import warnings
 from typing import Any, Dict, Optional, Tuple, cast
@@ -86,6 +87,7 @@ class MLKEM1024:
         """
         self._backend: Optional[str] = None
         self._kem: Any = None
+        self._lock = threading.RLock()
         self._require_pq = require_pq
         self._warn_on_fallback = warn_on_fallback
         self._available = self._init_backend()
@@ -145,48 +147,52 @@ class MLKEM1024:
         )
 
     def keygen(self) -> Tuple[bytes, bytes]:
-        if self._backend == "x25519" and MLKEM1024._FIPS_MODE:
-            from .fips_mode import FIPSModeError
+        with self._lock:
+            if self._backend == "x25519" and MLKEM1024._FIPS_MODE:
+                from .fips_mode import FIPSModeError
 
-            raise FIPSModeError(
-                "X25519 fallback blocked in FIPS mode. Install pqcrypto or liboqs for ML-KEM-1024."
-            )
-        if self._backend == "pqcrypto":
-            pk, sk = self._kem["keygen"]()
-            return cast(bytes, pk), cast(bytes, sk)
-        elif self._backend == "liboqs":
-            pk = self._kem.generate_keypair()
-            sk = self._kem.export_secret_key()
-            return cast(bytes, pk), cast(bytes, sk)
-        return self._x25519_keygen()
+                raise FIPSModeError(
+                    "X25519 fallback blocked in FIPS mode. "
+                    "Install pqcrypto or liboqs for ML-KEM-1024."
+                )
+            if self._backend == "pqcrypto":
+                pk, sk = self._kem["keygen"]()
+                return cast(bytes, pk), cast(bytes, sk)
+            elif self._backend == "liboqs":
+                pk = self._kem.generate_keypair()
+                sk = self._kem.export_secret_key()
+                return cast(bytes, pk), cast(bytes, sk)
+            return self._x25519_keygen()
 
     def encapsulate(self, public_key: bytes) -> Tuple[bytes, bytes]:
         """Encapsulate with security watchdog"""
-        if self._backend == "x25519" and MLKEM1024._FIPS_MODE:
-            from .fips_mode import FIPSModeError
+        with self._lock:
+            if self._backend == "x25519" and MLKEM1024._FIPS_MODE:
+                from .fips_mode import FIPSModeError
 
-            raise FIPSModeError(
-                "X25519 fallback blocked in FIPS mode. Install pqcrypto or liboqs for ML-KEM-1024."
-            )
-        start_time = time.perf_counter()
+                raise FIPSModeError(
+                    "X25519 fallback blocked in FIPS mode. "
+                    "Install pqcrypto or liboqs for ML-KEM-1024."
+                )
+            start_time = time.perf_counter()
 
-        if self._backend == "pqcrypto":
-            ct, ss = self._kem["encrypt"](public_key)
-        elif self._backend == "liboqs":
-            ct = self._kem.encapsulate(public_key)
-            ss = self._kem.export_shared_secret()
-        else:
-            ct, ss = self._x25519_encapsulate(public_key)
+            if self._backend == "pqcrypto":
+                ct, ss = self._kem["encrypt"](public_key)
+            elif self._backend == "liboqs":
+                ct = self._kem.encapsulate(public_key)
+                ss = self._kem.export_shared_secret()
+            else:
+                ct, ss = self._x25519_encapsulate(public_key)
 
-        elapsed = time.perf_counter() - start_time
+            elapsed = time.perf_counter() - start_time
 
-        if elapsed > HANDSHAKE_TIMEOUT:
-            raise SecurityException(
-                f"Latency Anomaly: {elapsed:.3f}s (expected <{HANDSHAKE_TIMEOUT}s). "
-                "Potential entropy injection attack."
-            )
+            if elapsed > HANDSHAKE_TIMEOUT:
+                raise SecurityException(
+                    f"Latency Anomaly: {elapsed:.3f}s (expected <{HANDSHAKE_TIMEOUT}s). "
+                    "Potential entropy injection attack."
+                )
 
-        return ct, ss
+            return ct, ss
 
     def encapsulate_secure(self, public_key: bytes) -> Tuple[bytes, bytes]:
         """Deprecated - use encapsulate() with watchdog"""
@@ -194,29 +200,31 @@ class MLKEM1024:
 
     def decapsulate(self, ciphertext: bytes, secret_key: bytes) -> bytes:
         """Decapsulate with security watchdog."""
-        if self._backend == "x25519" and MLKEM1024._FIPS_MODE:
-            from .fips_mode import FIPSModeError
+        with self._lock:
+            if self._backend == "x25519" and MLKEM1024._FIPS_MODE:
+                from .fips_mode import FIPSModeError
 
-            raise FIPSModeError(
-                "X25519 fallback blocked in FIPS mode. Install pqcrypto or liboqs for ML-KEM-1024."
-            )
-        start_time = time.perf_counter()
+                raise FIPSModeError(
+                    "X25519 fallback blocked in FIPS mode. "
+                    "Install pqcrypto or liboqs for ML-KEM-1024."
+                )
+            start_time = time.perf_counter()
 
-        if self._backend == "pqcrypto":
-            ss = cast(bytes, self._kem["decrypt"](secret_key, ciphertext))
-        elif self._backend == "liboqs":
-            ss = cast(bytes, self._kem.decapsulate(ciphertext, secret_key))
-        else:
-            ss = self._x25519_decapsulate(ciphertext, secret_key)
+            if self._backend == "pqcrypto":
+                ss = cast(bytes, self._kem["decrypt"](secret_key, ciphertext))
+            elif self._backend == "liboqs":
+                ss = cast(bytes, self._kem.decapsulate(ciphertext, secret_key))
+            else:
+                ss = self._x25519_decapsulate(ciphertext, secret_key)
 
-        elapsed = time.perf_counter() - start_time
-        if elapsed > HANDSHAKE_TIMEOUT:
-            raise SecurityException(
-                f"Latency Anomaly: {elapsed:.3f}s (expected <{HANDSHAKE_TIMEOUT}s). "
-                "Potential side-channel attack."
-            )
+            elapsed = time.perf_counter() - start_time
+            if elapsed > HANDSHAKE_TIMEOUT:
+                raise SecurityException(
+                    f"Latency Anomaly: {elapsed:.3f}s (expected <{HANDSHAKE_TIMEOUT}s). "
+                    "Potential side-channel attack."
+                )
 
-        return ss
+            return ss
 
     def _x25519_keygen(self) -> Tuple[bytes, bytes]:
         """X25519 key generation — real ECDH keypair"""
