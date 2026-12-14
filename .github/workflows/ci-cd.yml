@@ -357,15 +357,15 @@ jobs:
         docker push abir-guard:latest
 
     - name: Login to GitHub Container Registry (GHCR)
-      if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) }}
+      if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) && vars.ENABLE_GHCR_PUSH == 'true' }}
       uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # v3
       with:
         registry: ghcr.io
         username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
+        password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
 
     - name: Push to GHCR
-      if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) }}
+      if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) && vars.ENABLE_GHCR_PUSH == 'true' }}
       run: |
         IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
         docker tag abir-guard:${{ github.sha }} "${IMAGE}:${{ github.ref_name }}"
