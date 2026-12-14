@@ -97,15 +97,17 @@ jobs:
 
       - name: Publish status & badges ONLY to dedicated `badges` branch
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin badges || true
           if git show-ref --verify --quiet refs/remotes/origin/badges; then
-            git checkout -B badges origin/badges
+            git worktree add -B badges /tmp/badges_wt origin/badges
+            cd /tmp/badges_wt
           else
+            git reset --hard HEAD
             git checkout --orphan badges
             git rm -rf . >/dev/null 2>&1 || true
           fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           mkdir -p badges docs
           cp /tmp/badges_out/*.json badges/
           cp /tmp/TEST_STATUS.md docs/TEST_STATUS.md
