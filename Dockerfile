@@ -31,11 +31,4 @@ VOLUME ["/data"]
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:9090/health')" || exit 1
 
-ENTRYPOINT ["python", "-c", "\
-    from abir_guard.mcp_http import McpHttpServer;\
-    import os;\
-    api_key = os.environ.get('ABIR_GUARD_API_KEY');\
-    allow_unauth = os.environ.get('ABIR_GUARD_ALLOW_UNAUTHENTICATED', '').lower() in ('1', 'true');\
-    server = McpHttpServer(port=9090, public=True, api_key=api_key, allow_insecure_public=allow_unauth);\
-    server.start(blocking=True)\
-    "]
+ENTRYPOINT ["python", "-c", "import os; from abir_guard.mcp_http import McpHttpServer; api_key = os.environ.get('ABIR_GUARD_API_KEY'); allow_unauth = os.environ.get('ABIR_GUARD_ALLOW_UNAUTHENTICATED', '').lower() in ('1', 'true'); McpHttpServer(port=9090, public=True, api_key=api_key, allow_insecure_public=allow_unauth).start(blocking=True)"]

@@ -97,6 +97,7 @@ jobs:
     - name: Install Rust toolchain
       uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # stable
       with:
+        toolchain: stable
         components: clippy, rustfmt
 
     - name: Check formatting
@@ -250,6 +251,8 @@ jobs:
 
     - name: Install Rust
       uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # stable
+      with:
+        toolchain: stable
 
     - name: Cache Rust dependencies
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2
@@ -326,8 +329,8 @@ jobs:
     - name: Test Docker container (authenticated startup)
       run: |
         docker run -d --name ag -p 9090:9090 -e ABIR_GUARD_API_KEY="ci-smoke-token" abir-guard:${{ github.sha }}
-        sleep 4
-        curl -sf http://127.0.0.1:9090/health
+        sleep 3
+        curl -sf http://127.0.0.1:9090/health || (docker logs ag; exit 1)
         docker stop ag
 
     - name: Login to Docker Hub

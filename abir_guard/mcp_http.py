@@ -655,9 +655,10 @@ class McpHttpServer:
             scheme = "http"
 
         self.server = server
-        thread = Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.thread = thread
+        if not blocking:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            self.thread = thread
 
         print(f"MCP HTTP server running on {scheme}://{self.host}:{self.port}")
         print(f"Health check: {scheme}://{self.host}:{self.port}/health")
