@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import importlib
 from dataclasses import dataclass
-from typing import Any, Dict, Tuple, cast
+from typing import Any, Dict, Tuple
 
 from .ml_kem import SecurityException
 
@@ -37,6 +37,7 @@ class SignatureSpec:
     security_category: int
     cnsa2_compatible: bool
     stateless: bool = True
+    pqcrypto_v1_module: str = ""
 
 
 SIGNATURE_SPECS: Dict[str, SignatureSpec] = {
@@ -44,22 +45,58 @@ SIGNATURE_SPECS: Dict[str, SignatureSpec] = {
     "ML-DSA-65": SignatureSpec("ML-DSA-65", "NIST FIPS 204", "pqcrypto.sign.ml_dsa_65", 3, False),
     "ML-DSA-87": SignatureSpec("ML-DSA-87", "NIST FIPS 204", "pqcrypto.sign.ml_dsa_87", 5, True),
     "SLH-DSA-SHA2-128F": SignatureSpec(
-        "SLH-DSA-SHA2-128f", "NIST FIPS 205", "pqcrypto.sign.sphincs_sha2_128f_simple", 1, False
+        "SLH-DSA-SHA2-128f",
+        "NIST FIPS 205",
+        "pqcrypto.sign.sphincs_sha2_128f_simple",
+        1,
+        False,
+        True,
+        "pqcrypto.sign.slh_dsa_sha2_128f",
     ),
     "SLH-DSA-SHA2-128S": SignatureSpec(
-        "SLH-DSA-SHA2-128s", "NIST FIPS 205", "pqcrypto.sign.sphincs_sha2_128s_simple", 1, False
+        "SLH-DSA-SHA2-128s",
+        "NIST FIPS 205",
+        "pqcrypto.sign.sphincs_sha2_128s_simple",
+        1,
+        False,
+        True,
+        "pqcrypto.sign.slh_dsa_sha2_128s",
     ),
     "SLH-DSA-SHA2-192F": SignatureSpec(
-        "SLH-DSA-SHA2-192f", "NIST FIPS 205", "pqcrypto.sign.sphincs_sha2_192f_simple", 3, False
+        "SLH-DSA-SHA2-192f",
+        "NIST FIPS 205",
+        "pqcrypto.sign.sphincs_sha2_192f_simple",
+        3,
+        False,
+        True,
+        "pqcrypto.sign.slh_dsa_sha2_192f",
     ),
     "SLH-DSA-SHA2-256F": SignatureSpec(
-        "SLH-DSA-SHA2-256f", "NIST FIPS 205", "pqcrypto.sign.sphincs_sha2_256f_simple", 5, False
+        "SLH-DSA-SHA2-256f",
+        "NIST FIPS 205",
+        "pqcrypto.sign.sphincs_sha2_256f_simple",
+        5,
+        False,
+        True,
+        "pqcrypto.sign.slh_dsa_sha2_256f",
     ),
     "SLH-DSA-SHAKE-128F": SignatureSpec(
-        "SLH-DSA-SHAKE-128f", "NIST FIPS 205", "pqcrypto.sign.sphincs_shake_128f_simple", 1, False
+        "SLH-DSA-SHAKE-128f",
+        "NIST FIPS 205",
+        "pqcrypto.sign.sphincs_shake_128f_simple",
+        1,
+        False,
+        True,
+        "pqcrypto.sign.slh_dsa_shake_128f",
     ),
     "SLH-DSA-SHAKE-256F": SignatureSpec(
-        "SLH-DSA-SHAKE-256f", "NIST FIPS 205", "pqcrypto.sign.sphincs_shake_256f_simple", 5, False
+        "SLH-DSA-SHAKE-256f",
+        "NIST FIPS 205",
+        "pqcrypto.sign.sphincs_shake_256f_simple",
+        5,
+        False,
+        True,
+        "pqcrypto.sign.slh_dsa_shake_256f",
     ),
 }
 
@@ -77,30 +114,49 @@ class PqcSigner:
 
     def __init__(self, algorithm: str = "ML-DSA-87") -> None:
         self.spec = get_signature_spec(algorithm)
-        try:
-            self._mod: Any = importlib.import_module(self.spec.pqcrypto_module)
-        except ImportError as exc:
+        candidates = [self.spec.pqcrypto_module]
+        if self.spec.pqcrypto_v1_module:
+            candidates.append(self.spec.pqcrypto_v1_module)
+
+        loaded: Any = None
+        last_exc: Exception | None = None
+        for mod_name in candidates:
+            try:
+                loaded = importlib.import_module(mod_name)
+                break
+            except ImportError as exc:
+                last_exc = exc
+
+        if loaded is None:
             raise PqcSignatureError(
                 f"{self.spec.algorithm} requires 'pqcrypto' ({self.spec.pqcrypto_module}); "
                 "failing closed with no silent classical downgrade."
-            ) from exc
+            ) from last_exc
+
+        self._mod: Any = loaded
+        self._is_v1 = hasattr(self._mod, "keygen") and not hasattr(self._mod, "generate_keypair")
 
     def generate_keypair(self) -> Tuple[bytes, bytes]:
         """Return (public_key, secret_key)."""
-        pk, sk = self._mod.generate_keypair()
-        return cast(bytes, pk), cast(bytes, sk)
+        keygen_fn = self._mod.keygen if self._is_v1 else self._mod.generate_keypair
+        pk, sk = keygen_fn()
+        return bytes(pk), bytes(sk)
 
     def sign(self, message: bytes, secret_key: bytes) -> bytes:
         """Sign message using secret_key."""
         if not secret_key:
             raise ValueError("secret_key cannot be empty")
-        return cast(bytes, self._mod.sign(secret_key, message))
+        return bytes(self._mod.sign(secret_key, message))
 
     def verify(self, message: bytes, signature: bytes, public_key: bytes) -> bool:
         """Verify signature over message using public_key. Returns bool (False on invalid sig)."""
         if not signature or not public_key:
             return False
         try:
-            return bool(self._mod.verify(public_key, message, signature))
+            res = self._mod.verify(public_key, message, signature)
+            if res is None:
+                # pqcrypto >=1.0 raises InvalidSignatureError on failure and returns None on success
+                return self._is_v1
+            return bool(res)
         except Exception:
             return False

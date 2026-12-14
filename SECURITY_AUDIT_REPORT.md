@@ -46,7 +46,7 @@ Details, reproduction context, and verification status are tracked in [SECURITY_
 | `AG-INT-02` | Medium | `abir_guard/hashicorp_vault.py` | Bandit `B310` flagged `urllib.request.urlopen` without local URL scheme enforcement inside `_request_json()`/`health()`. Added explicit `urllib.parse.urlparse` scheme allow-list (`https`/`http` gated on `allow_http`) before opening connections. | **Fixed & Retested** |
 | `AG-INT-03` | Medium (Dep) | Python environment (`cryptography`, `urllib3`, `pip`, `black`) | `pip-audit` identified CVEs in `cryptography 48.0.0`, `urllib3 2.7.0`, `pip 26.1.1`, `certifi 2026.4.22`, `idna 3.14`, and `black 26.3.1`. Upgraded venv to `cryptography 51.0.1` and raised `pyproject.toml` minimum to `cryptography>=50.0.0`. | **Fixed & Retested** |
 | `AG-INT-04` | Low | `abir_guard/critical_domains.py`, `abir_guard/crypto_store.py` | Runtime `assert` statements (`B101`) can be stripped under `python -O`. Replaced with explicit `ValueError` guards. | **Fixed & Retested** |
-| `AG-INT-05` | Prior `v3.4`–`v3.5` | `Vault`, `MLKEM1024`, `mcp_gateway.rs`, `revocation.rs`, Go/JS SDKs | Prior internal audit items (key rotation retention, fail-closed attestation, cross-SDK HKDF/CRLF fixes, FIPS decapsulation/keygen guards, 200 ms watchdog on `decapsulate`) fixed and regression-tested. | **Fixed & Retested** |
+| `AG-INT-05` | Prior `v3.4`–`v4.2.1` | `Vault`, `MLKEM1024`, `PqcSigner`, `mcp_gateway.rs`, `revocation.rs`, Go/JS SDKs | Fixed key rotation retention, fail-closed attestation, cross-SDK HKDF/CRLF, FIPS decapsulation/keygen guards, 200 ms watchdog on `decapsulate`, `pqcrypto 0.4.x` + `1.0.x` KEM/DSA/SLH-DSA calling conventions, and once-per-process classical `Vault()` `FutureWarning`. | **Fixed & Retested** |
 
 ---
 

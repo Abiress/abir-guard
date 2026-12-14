@@ -24,11 +24,12 @@ Hybrid mode combines both: ML-KEM + X25519 secrets hashed together via SHA-256.
 """
 
 import hashlib
+import importlib
 import logging
 import os
 import time
 import warnings
-from typing import Any, Optional, Tuple, cast
+from typing import Any, Dict, Optional, Tuple, cast
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
@@ -36,6 +37,27 @@ from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 HANDSHAKE_TIMEOUT = 0.2  # 200ms watchdog
+
+
+def _load_pqcrypto_kem(module_name: str) -> Optional[Dict[str, Any]]:
+    """Load a pqcrypto ML-KEM module across 0.4.x and 1.0.x calling conventions."""
+    try:
+        mod = importlib.import_module(module_name)
+    except ImportError:
+        return None
+    if all(hasattr(mod, attr) for attr in ("generate_keypair", "encrypt", "decrypt")):
+        return {
+            "keygen": mod.generate_keypair,
+            "encrypt": mod.encrypt,
+            "decrypt": mod.decrypt,
+        }
+    if all(hasattr(mod, attr) for attr in ("keygen", "encaps", "decaps")):
+        return {
+            "keygen": lambda m=mod: tuple(bytes(x) for x in m.keygen()),
+            "encrypt": lambda pk, m=mod: tuple(bytes(x) for x in m.encaps(pk)),
+            "decrypt": lambda sk, ct, m=mod: bytes(m.decaps(sk, ct)),
+        }
+    return None
 
 
 class SecurityException(Exception):
@@ -83,18 +105,11 @@ class MLKEM1024:
             )
 
     def _init_backend(self) -> bool:
-        try:
-            from pqcrypto.kem.ml_kem_1024 import decrypt, encrypt, generate_keypair
-
-            self._kem = {
-                "keygen": generate_keypair,
-                "encrypt": encrypt,
-                "decrypt": decrypt,
-            }
+        kem_adapter = _load_pqcrypto_kem("pqcrypto.kem.ml_kem_1024")
+        if kem_adapter is not None:
+            self._kem = kem_adapter
             self._backend = "pqcrypto"
             return True
-        except ImportError:
-            pass
 
         try:
             from liboqs import Kem
@@ -402,20 +417,12 @@ class MlKemParameterized(MLKEM1024):
         super().__init__(require_pq=require_pq, warn_on_fallback=warn_on_fallback)
 
     def _init_backend(self) -> bool:
-        import importlib
-
         pq_mod_name, oqs_name = self._MOD_MAP[self.level]
-        try:
-            mod = importlib.import_module(pq_mod_name)
-            self._kem = {
-                "keygen": mod.generate_keypair,
-                "encrypt": mod.encrypt,
-                "decrypt": mod.decrypt,
-            }
+        kem_adapter = _load_pqcrypto_kem(pq_mod_name)
+        if kem_adapter is not None:
+            self._kem = kem_adapter
             self._backend = "pqcrypto"
             return True
-        except ImportError:
-            pass
 
         try:
             from liboqs import Kem
