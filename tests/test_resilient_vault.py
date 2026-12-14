@@ -301,3 +301,20 @@ def test_remote_service_custodian_adapter() -> None:
     assert rv.reveal(rec, _collect_releases(rv, 2)) == b"service-secret"
     rv.destroy_epoch(1)
     assert not remote_store
+
+
+def test_resilient_vault_fails_closed_without_pq_library(monkeypatch: pytest.MonkeyPatch) -> None:
+    import abir_guard.ml_kem as ml_kem_mod
+    from abir_guard.ml_kem import SecurityException
+
+    monkeypatch.setattr(ml_kem_mod, "_load_pqcrypto_kem", lambda *_a, **_kw: None)
+    orig_import = __import__
+
+    def _no_oqs(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "liboqs" or name.startswith("pqcrypto"):
+            raise ImportError(f"blocked for fail-closed test: {name}")
+        return orig_import(name, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.__import__", _no_oqs)
+    with pytest.raises(SecurityException):
+        ResilientVault(n=3, t=2, approval_hook=ALLOW_ALL)

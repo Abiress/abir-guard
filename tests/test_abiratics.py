@@ -217,3 +217,17 @@ def test_abiratics_cli_json_and_html_outputs(tmp_path: Path, capsys) -> None:
     assert cli_main(["exposure", "--epoch-days", "30", "--rho", "0.2", "--format", "json"]) == 0
     out_exp = json.loads(capsys.readouterr().out)
     assert 0.08 < out_exp["breach_prob_per_epoch"] < 0.09
+
+
+def test_abir_guard_main_dispatches_abiratics(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    import sys
+
+    import abir_guard
+
+    monkeypatch.setattr(sys, "argv", ["abir-guard", "abiratics", "asl", "--format", "json"])
+    with pytest.raises(SystemExit) as exc_info:
+        abir_guard.main()
+    assert exc_info.value.code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["level"] == 0
+    assert payload["hybrid_rule"] == "min"
