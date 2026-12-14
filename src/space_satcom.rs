@@ -2390,9 +2390,9 @@ impl XmssKeypair {
         }
 
         let mut auth_path = Vec::with_capacity(self.height);
-        for lvl in 0..self.height {
+        for (lvl, layer) in self.layers.iter().enumerate().take(self.height) {
             let sib_idx = ((idx >> lvl) ^ 1) as usize;
-            auth_path.push(self.layers[lvl][sib_idx]);
+            auth_path.push(layer[sib_idx]);
         }
         Ok(XmssSignature {
             oid: self.oid,
