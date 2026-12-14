@@ -320,10 +320,16 @@ def test_vault_fips_per_message_kem_profile_kdf_and_v1_rotation() -> None:
     assert ct_fips.kem_ciphertext is not None
     assert vf.retrieve("k-fips", ct_fips) == b"fips-ephemeral"
 
-    vh = Vault(profile="ABIR-GUARD-HYBRID")
-    assert vh.encryptor.kdf_hash == "sha384"
-    ct_h = vh.store("kh", b"hybrid-sha384")
-    assert vh.retrieve("kh", ct_h) == b"hybrid-sha384"
+    if HybridKem(require_pq=False).is_quantum_safe:
+        vh = Vault(profile="ABIR-GUARD-HYBRID")
+        assert vh.encryptor.kdf_hash == "sha384"
+        ct_h = vh.store("kh", b"hybrid-sha384")
+        assert vh.retrieve("kh", ct_h) == b"hybrid-sha384"
+    else:
+        from abir_guard.ml_kem import SecurityException
+
+        with pytest.raises(SecurityException):
+            Vault(profile="ABIR-GUARD-HYBRID")
 
     # HybridKem wires derive_transcript_key cleanly
     hk = HybridKem(require_pq=False)
