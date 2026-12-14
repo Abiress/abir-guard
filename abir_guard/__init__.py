@@ -36,7 +36,7 @@ from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-VERSION = "4.3.0"
+VERSION = "4.3.1"
 DOMAIN = b"Abir-Guard-Hybrid-2026"
 
 # Input validation constants
@@ -1594,5 +1594,19 @@ def __getattr__(name: str) -> Any:
         return {
             "SignedAuditLog": SignedAuditLog,
             "verify_signed_audit_file": verify_signed_audit_file,
+        }[name]
+    elif name in {"create_asgi_app", "create_wsgi_app", "asgi_app_from_env", "wsgi_app_from_env"}:
+        from .mcp_asgi import (
+            asgi_app_from_env,
+            create_asgi_app,
+            create_wsgi_app,
+            wsgi_app_from_env,
+        )
+
+        return {
+            "create_asgi_app": create_asgi_app,
+            "create_wsgi_app": create_wsgi_app,
+            "asgi_app_from_env": asgi_app_from_env,
+            "wsgi_app_from_env": wsgi_app_from_env,
         }[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

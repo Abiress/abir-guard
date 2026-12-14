@@ -5,9 +5,10 @@
 
 ---
 
-## Released (`v4.3.0`)
+## Released (`v4.3.0` – `v4.3.1`)
 
-- **Hybrid Default & MCP/Supply-Chain/Readiness Milestone:** Promoted `Vault()` and `McpServer()` default to **Hybrid `ML-KEM-1024 + X25519` (`use_pq=True`)** with classical public-key HKDF binding and zero-downtime `migrate_ciphertext()`; added signed MCP tool manifests (`ToolManifestRegistry`), description Unicode screening, `SecretBroker` capability tokens, `ServerPolicyEnforcer`, `StdioSandboxRunner`, mandatory HTTP auth with mTLS/OAuth2.1/per-key rate limits/`/metrics`, append-only ML-DSA signed JSONL audit log + CEF/OTLP SIEM exporters, SHA-pinned CI workflows with SLSA provenance + CycloneDX CBOM, `abir-guard scan` / `init` / `protect-file` / `unprotect-file` / `scan-secrets` CLIs, corporate `AdminSsoGuard`, and compliance/air-gapped guides.
+- **Production ASGI/WSGI Gateway, JS/Go Parity & Packaging (`v4.3.1`):** Added dependency-free PEP 3333 WSGI & ASGI 3.0 gateway (`mcp_asgi.py` for `uvicorn`/`gunicorn`), JS FIPS 205 `SLH-DSA` + `GF(251)` base-251 Shamir (`abir_guard.js`), Go `GF(251)` base-251 Shamir (`sdk/go/shamir.go`), end-to-end MCP agent example (`examples/mcp_agent_end_to_end.py`), anchored `Cargo.toml` packaging, and GHCR container publishing (`ghcr.io/abiress/abir-guard`).
+- **Hybrid Default & MCP/Supply-Chain/Readiness Milestone (`v4.3.0`):** Promoted `Vault()` and `McpServer()` default to **Hybrid `ML-KEM-1024 + X25519` (`use_pq=True`)** with classical public-key HKDF binding and zero-downtime `migrate_ciphertext()`; added signed MCP tool manifests (`ToolManifestRegistry`), description Unicode screening, `SecretBroker` capability tokens, `ServerPolicyEnforcer`, `StdioSandboxRunner`, mandatory HTTP auth with mTLS/OAuth2.1/per-key rate limits/`/metrics`, append-only ML-DSA signed JSONL audit log + CEF/OTLP SIEM exporters, SHA-pinned CI workflows with SLSA provenance + CycloneDX CBOM, `abir-guard scan` / `init` / `protect-file` / `unprotect-file` / `scan-secrets` CLIs, corporate `AdminSsoGuard`, and compliance/air-gapped guides.
 - **Previously Shipped (`v3.6.0`–`v4.2.2`):** `mcp_http` `ThreadingHTTPServer`/timeout/concurrency/`/audit` closure, `shamir.rs` binary base-251 pairs, `Vault` `v2` AAD metadata binding, `KeywordPromptScreen` honest naming + TPR/FPR benchmark, `pqcrypto 0.4.x`+`1.0.x` dual compat, `HSMKeyStore(backend="pkcs11")` + `TPM2Sealer.production_factory`, `./scripts/verify_reproducible_audit.sh`, 4-SDK `ML-DSA-87` & `HKDF-SHA384` KAT parity, and [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md).
 
 ## Next Milestones

@@ -4,8 +4,8 @@
 **Creator & Project Lead:** Abir Maheshwari (Founder & Managing Director, AQDI)  
 **Assessment Type:** **(A) Automated Security Testing & (B) Internal Adversarial Security Assessment**  
 **Independent External Audit Status:** **Not conducted.** This report documents internal engineering tests only and is not an independent third-party penetration test, CMVP FIPS 140-3 laboratory validation, or NSA CNSA 2.0 certification. External auditor readiness is documented in [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md).  
-**Assessment Date (UTC):** 2026-12-14T00:48:00Z (`v4.3.0` Hybrid default, classical X25519-v2 key-bound HKDF, `MonotonicCounterHook`, `KeywordPromptScreen` eval, P1 MCP manifest signing/screening/broker/policy/STDIO/OAuth2.1/mTLS/per-key rate limits/signed SIEM audit log, CBOM scanner, admin SSO, file CLI)  
-**Target Version:** `v4.3.0` (`master`)
+**Assessment Date (UTC):** 2026-12-14T01:34:51Z (`v4.3.1` production `mcp_asgi.py` ASGI/WSGI gateway, JS FIPS 205 `SLH-DSA` + `GF(251)` Shamir, Go `GF(251)` Shamir, `examples/mcp_agent_end_to_end.py`, GHCR container CI, anchored `Cargo.toml` packaging)  
+**Target Version:** `v4.3.1` (`master`)
 
 ---
 

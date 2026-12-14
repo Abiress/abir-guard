@@ -52,7 +52,7 @@ Abir-Guard is a quantum-resistant encryption vault for AI agent memory. It imple
 │         │              │ Engine     │             │          │
 │         │              └─────┬──────┘             │          │
 │         │              ┌─────┴──────┐             │          │
-│         │              │ Phase 3    │             │          │
+│         │              │ Runtime    │             │          │
 │         │              │ Security   │             │          │
 │         │              │ CRL/Attest │             │          │
 │         │              └────────────┘             │          │

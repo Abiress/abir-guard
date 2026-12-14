@@ -15,6 +15,11 @@ on:
         required: true
         default: true
         type: boolean
+      publish_npm:
+        description: 'Publish @aqdi/abir-guard to npm'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -80,6 +85,35 @@ jobs:
         run: cargo publish --locked --token "${CRATES_TOKEN}"
         env:
           CRATES_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
+
+  publish-npm:
+    if: ${{ github.event.inputs.publish_npm == 'true' }}
+    name: Publish @aqdi/abir-guard to npm
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@aqdi/abir-guard
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install, test, and publish with provenance
+        working-directory: sdk/js
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NODE_AUTH_TOKEN }}
+        run: |
+          npm ci
+          npm test
+          npm publish --access public --provenance
 
   verify-publication:
     name: Verify Publication

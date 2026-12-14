@@ -1,6 +1,6 @@
 [package]
 name = "abir_guard"
-version = "4.3.0"
+version = "4.3.1"
 edition = "2021"
 rust-version = "1.85"
 description = "Abir-Guard: Quantum-Resilient Agentic Vault for AI Agent Memory with NIST-standard Post-Quantum Cryptography"
@@ -23,10 +23,10 @@ categories = [
     "command-line-utilities",
 ]
 include = [
-    "src/**/*.rs",
-    "Cargo.toml",
-    "LICENSE",
-    "README.md",
+    "/src/**/*.rs",
+    "/Cargo.toml",
+    "/LICENSE",
+    "/README.md",
 ]
 
 [dependencies]

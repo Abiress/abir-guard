@@ -61,14 +61,15 @@ jobs:
         python examples/secure_mcp_agent.py
         python examples/secure_crewai_agent.py
         python examples/space_and_energy_domains.py
+        python examples/mcp_agent_end_to_end.py
 
     - name: Assert test count
       run: |
         COUNT=$(grep -oP '\b\d+(?= passed)' /tmp/pytest_out.txt | tail -1)
         if [ "${{ matrix.pqc-mode }}" = "with-pqc" ]; then
-          EXPECTED=227
+          EXPECTED=230
         else
-          EXPECTED=228
+          EXPECTED=231
         fi
         echo "Python (${{ matrix.pqc-mode }}): $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" -lt "$EXPECTED" ]; then
@@ -144,7 +145,7 @@ jobs:
     - name: Assert test count
       run: |
         COUNT=$(go test -v ./... 2>&1 | grep -c "^--- PASS")
-        EXPECTED=21
+        EXPECTED=23
         echo "Go: $COUNT passed (expected >= $EXPECTED)"
         if [ "$COUNT" -lt "$EXPECTED" ]; then
           echo "FAIL: Go test count regression"
@@ -314,6 +315,9 @@ jobs:
   build-docker:
     runs-on: ubuntu-latest
     name: "Docker Build"
+    permissions:
+      contents: read
+      packages: write
 
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -351,6 +355,25 @@ jobs:
       run: |
         docker push abir-guard:${{ github.sha }}
         docker push abir-guard:latest
+
+    - name: Login to GitHub Container Registry (GHCR)
+      if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) }}
+      uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # v3
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Push to GHCR
+      if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) }}
+      run: |
+        IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+        docker tag abir-guard:${{ github.sha }} "${IMAGE}:${{ github.ref_name }}"
+        docker push "${IMAGE}:${{ github.ref_name }}"
+        if [ "${{ github.ref }}" = "refs/heads/master" ] || [ "${{ github.ref }}" = "refs/heads/main" ] || [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+          docker tag abir-guard:${{ github.sha }} "${IMAGE}:latest"
+          docker push "${IMAGE}:latest"
+        fi
 
   # ─── Release & Provenance ───
   release:

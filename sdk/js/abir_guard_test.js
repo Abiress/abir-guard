@@ -1,6 +1,14 @@
 const assert = require('assert');
 const crypto = require('crypto');
-const { AbirGuard, NoblePQCProvider, deriveTranscriptKey } = require('./abir_guard');
+const {
+  AbirGuard,
+  NoblePQCProvider,
+  deriveTranscriptKey,
+  shamirSplit,
+  shamirReconstruct,
+  encodeShares,
+  decodeShares,
+} = require('./abir_guard');
 
 (async () => {
   // Strict mode throws when no provider is supplied
@@ -111,6 +119,31 @@ const { AbirGuard, NoblePQCProvider, deriveTranscriptKey } = require('./abir_gua
     await pqSdk.mlDsaVerify('tampered-js', dsaVec.sig_b64, dsaVec.pk_b64),
     false
   );
+
+  // NIST FIPS 205 SLH-DSA sign/verify via @noble/post-quantum
+  const slhProvider = new NoblePQCProvider({ slhDsa: 'slh_dsa_sha2_128f' });
+  const slhKeys = await slhProvider.generateSlhDsaKeyPair();
+  assert.strictEqual(slhKeys.simulated, false);
+  const slhSig = await slhProvider.slhDsaSign('slh-dsa-fips205-msg', slhKeys.secretKey);
+  assert.strictEqual(
+    await slhProvider.slhDsaVerify('slh-dsa-fips205-msg', slhSig.signature, slhKeys.publicKey),
+    true
+  );
+  assert.strictEqual(
+    await slhProvider.slhDsaVerify('tampered', slhSig.signature, slhKeys.publicKey),
+    false
+  );
+
+  // GF(251) base-251 Shamir Secret Sharing over arbitrary 0..255 binary 32-byte keys
+  for (let round = 0; round < 50; round += 1) {
+    const keyBytes = crypto.randomBytes(32);
+    const shares = shamirSplit(keyBytes, 3, 5);
+    const encoded = encodeShares([shares[0], shares[2], shares[4]]);
+    const recovered = shamirReconstruct(decodeShares(encoded));
+    assert.strictEqual(recovered.equals(keyBytes), true);
+  }
+  assert.throws(() => shamirSplit(crypto.randomBytes(16), 1, 3), /Threshold/);
+  assert.throws(() => shamirReconstruct([{ index: 1, data: Buffer.from([1, 2]) }, { index: 1, data: Buffer.from([1, 2]) }]), /Duplicate/);
 
   console.log('js_phase5_ok');
 })().catch((err) => {

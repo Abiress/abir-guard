@@ -4,6 +4,16 @@ All notable changes to Abir-Guard are documented in this file. The format is bas
 
 ---
 
+## [4.3.1] - 2026-12-14
+
+### Added & Changed (ASGI/WSGI Gateway, JS/Go Parity & Release Hygiene)
+
+- **Production ASGI 3.0 & WSGI Gateway (`abir_guard/mcp_asgi.py`):** Added zero-dependency `create_asgi_app`, `create_wsgi_app`, `asgi_app_from_env`, and `wsgi_app_from_env` sharing identical mandatory auth, OAuth 2.1, per-IP/per-key rate limits, closed `/audit`, `/health`, `/ready`, `/metrics`, and JSON-RPC error guards for `uvicorn` / `gunicorn` deployments.
+- **Cross-Language Parity (`sdk/js/abir_guard.js`, `sdk/js/abir_guard.d.ts`, `sdk/go/shamir.go`):** Added NIST FIPS 205 `SLH-DSA` (`generateSlhDsaKeyPair`, `slhDsaSign`, `slhDsaVerify`) and binary-safe base-251 `GF(251)` Shamir secret sharing (`shamirSplit` / `shamirReconstruct`) in JS, plus `ShamirSplit` / `ShamirReconstruct` in Go matching `src/shamir.rs`.
+- **End-to-End Agent Pipeline Example & CI/Registry Polish (`examples/mcp_agent_end_to_end.py`, `Cargo.toml`, `.github/workflows/`):** Added runnable `Vault` + `ToolManifestRegistry` + `SecretBroker` + WSGI + `SignedAuditLog` example wired into CI, anchored `Cargo.toml` `include` paths so `cargo publish --locked --dry-run` works cleanly inside local checkouts, added GHCR (`ghcr.io/abiress/abir-guard`) pushing to `ci-cd.yml` and optional `publish_npm` with provenance to `publish.yml`, and scrubbed stale audit wording (`THIRD_PARTY_AUDIT_BRIEF.md`, `THREAT_MODEL.md`).
+
+---
+
 ## [4.3.0] - 2026-12-14
 
 ### Added & Changed (P0–P2 Government, Corporate & MCP Readiness)

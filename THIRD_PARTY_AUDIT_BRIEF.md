@@ -3,14 +3,14 @@
 **Organization:** Artificial Quantum Dyson Intelligence Private Limited ([AQDI](https://aqdi.world)), India  
 **Project Creator:** Abir Maheshwari (Founder & Managing Director, AQDI)  
 **Repository:** https://github.com/Abiress/abir-guard  
-**Package Version:** `v4.3.0` (`master`)
+**Package Version:** `v4.3.1` (`master`)
 **Suggested External Review Order:** Start with **Core `Vault` + KEM lifecycle + MCP gateway** (`P0` headline product), then inspect `NewPQCVault` / `NoblePQCProvider` / experimental domain primitives (`MerkleOtsSigner`, `GF(251)`, `GF(256)`, `TESLA`).
 
 ---
 
 > **IMPORTANT DISCLOSURE:**  
 > **An independent third-party penetration test or external cryptographic audit has NOT yet been performed on Abir Guard.**  
-> No internal AI/engineering verification in [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) or [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md) substitutes for an independent external assessment, NIST CMVP FIPS 140-3 certificate, or NSA CNSA 2.0 approval. This document packages the exact attack surface, invariants, trust boundaries, and reproducible verification commands required for an external cryptographic & application security assessor.
+> No internal engineering verification in [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) or [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md) substitutes for an independent external assessment, NIST CMVP FIPS 140-3 certificate, or NSA CNSA 2.0 approval. This document packages the exact attack surface, invariants, trust boundaries, and reproducible verification commands required for an external cryptographic & application security assessor.
 
 ---
 

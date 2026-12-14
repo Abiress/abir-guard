@@ -11,7 +11,7 @@
 
 const crypto = require('crypto');
 
-const VERSION = '4.3.0';
+const VERSION = '4.3.1';
 const ALGORITHM = 'aes-256-gcm';
 const KEY_LENGTH = 32;
 const NONCE_LENGTH = 12;
@@ -190,11 +190,14 @@ class NoblePQCProvider {
   constructor(options = {}) {
     const kemLevel = options.kem || 'ml_kem1024';
     const dsaLevel = options.dsa || 'ml_dsa87';
+    const slhDsaLevel = options.slhDsa || 'slh_dsa_sha2_128f';
     let kemMod;
     let dsaMod;
+    let slhMod;
     try {
       kemMod = require('@noble/post-quantum/ml-kem.js');
       dsaMod = require('@noble/post-quantum/ml-dsa.js');
+      slhMod = require('@noble/post-quantum/slh-dsa.js');
     } catch (err) {
       throw new Error(
         `@noble/post-quantum is required for NoblePQCProvider (run npm install in sdk/js): ${err.message}`
@@ -203,10 +206,15 @@ class NoblePQCProvider {
     if (!kemMod[kemLevel] || !dsaMod[dsaLevel]) {
       throw new Error(`Unsupported Noble PQC parameters: kem=${kemLevel}, dsa=${dsaLevel}`);
     }
+    if (!slhMod[slhDsaLevel]) {
+      throw new Error(`Unsupported Noble SLH-DSA parameter: slhDsa=${slhDsaLevel}`);
+    }
     this.kemAlg = kemLevel.toUpperCase().replace('_', '-');
     this.dsaAlg = dsaLevel.toUpperCase().replace('_', '-');
+    this.slhDsaAlg = slhDsaLevel.toUpperCase().replace(/_/g, '-');
     this._kem = kemMod[kemLevel];
     this._dsa = dsaMod[dsaLevel];
+    this._slh = slhMod[slhDsaLevel];
   }
 
   async generateMlKemKeyPair() {
@@ -269,6 +277,37 @@ class NoblePQCProvider {
       const sig = new Uint8Array(fromB64(signatureB64));
       const pk = new Uint8Array(fromB64(publicKeyB64));
       return Boolean(this._dsa.verify(sig, msg, pk));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async generateSlhDsaKeyPair() {
+    const { publicKey, secretKey } = this._slh.keygen();
+    return {
+      algorithm: this.slhDsaAlg,
+      publicKey: toB64(publicKey),
+      secretKey: toB64(secretKey),
+      simulated: false,
+    };
+  }
+
+  async slhDsaSign(data, secretKeyB64) {
+    const msg = Buffer.isBuffer(data) ? new Uint8Array(data) : new Uint8Array(Buffer.from(data));
+    const signature = this._slh.sign(msg, new Uint8Array(fromB64(secretKeyB64)));
+    return {
+      algorithm: this.slhDsaAlg,
+      signature: toB64(signature),
+      simulated: false,
+    };
+  }
+
+  async slhDsaVerify(data, signatureB64, publicKeyB64) {
+    try {
+      const msg = Buffer.isBuffer(data) ? new Uint8Array(data) : new Uint8Array(Buffer.from(data));
+      const sig = new Uint8Array(fromB64(signatureB64));
+      const pk = new Uint8Array(fromB64(publicKeyB64));
+      return Boolean(this._slh.verify(sig, msg, pk));
     } catch (_) {
       return false;
     }
@@ -571,6 +610,130 @@ function deriveTranscriptKey(mlSs, xSs, mlPk, xPk, mlCt, xCt, context = Buffer.a
   );
 }
 
+const SHAMIR_PRIME = 251;
+
+function _sampleGf251(nonzero = false) {
+  const min = nonzero ? 1 : 0;
+  while (true) {
+    const b = crypto.randomBytes(1)[0];
+    if (b >= min && b < SHAMIR_PRIME) return b;
+  }
+}
+
+function _gf251Inv(a) {
+  if (a === 0) throw new Error('Cannot invert zero in GF(251)');
+  let result = 1;
+  let base = a;
+  let exp = SHAMIR_PRIME - 2;
+  while (exp > 0) {
+    if (exp & 1) result = (result * base) % SHAMIR_PRIME;
+    base = (base * base) % SHAMIR_PRIME;
+    exp >>= 1;
+  }
+  return result;
+}
+
+/**
+ * Split arbitrary binary bytes into GF(251) base-251 pair shares matching src/shamir.rs.
+ */
+function shamirSplit(secret, threshold, numShares) {
+  const buf = Buffer.isBuffer(secret) ? secret : Buffer.from(secret);
+  if (threshold < 2) throw new Error('Threshold must be >= 2');
+  if (numShares < threshold) throw new Error('Shares must be >= threshold');
+  if (numShares > 250) throw new Error('Shares must be <= 250 in GF(251)');
+
+  const encodedLen = buf.length * 2;
+  const shares = Array.from({ length: numShares }, (_, i) => ({
+    index: i + 1,
+    data: Buffer.alloc(encodedLen),
+  }));
+
+  for (let byteIdx = 0; byteIdx < buf.length; byteIdx += 1) {
+    const b = buf[byteIdx];
+    const digits = [Math.floor(b / SHAMIR_PRIME), b % SHAMIR_PRIME];
+    for (let sub = 0; sub < 2; sub += 1) {
+      const elemIdx = byteIdx * 2 + sub;
+      const coeffs = new Array(threshold);
+      coeffs[0] = digits[sub];
+      for (let c = 1; c < threshold - 1; c += 1) coeffs[c] = _sampleGf251(false);
+      coeffs[threshold - 1] = _sampleGf251(true);
+
+      for (const share of shares) {
+        let y = 0;
+        let xPow = 1;
+        for (let c = 0; c < threshold; c += 1) {
+          y = (y + coeffs[c] * xPow) % SHAMIR_PRIME;
+          xPow = (xPow * share.index) % SHAMIR_PRIME;
+        }
+        share.data[elemIdx] = y;
+      }
+    }
+  }
+  return shares;
+}
+
+/**
+ * Reconstruct arbitrary binary secret from GF(251) base-251 pair shares matching src/shamir.rs.
+ */
+function shamirReconstruct(shares) {
+  if (!Array.isArray(shares) || shares.length === 0) throw new Error('Need at least one share');
+  const encodedLen = shares[0].data.length;
+  if (encodedLen % 2 !== 0) throw new Error('Invalid share data length (must be even base-251 pairs)');
+  const seen = new Set();
+  for (const s of shares) {
+    if (!Number.isInteger(s.index) || s.index < 1 || s.index >= SHAMIR_PRIME) {
+      throw new Error(`Invalid share index ${s.index} (must be 1..250)`);
+    }
+    if (seen.has(s.index)) throw new Error(`Duplicate share index ${s.index}`);
+    seen.add(s.index);
+    if (s.data.length !== encodedLen) throw new Error('Mismatched share lengths');
+  }
+
+  const elements = Buffer.alloc(encodedLen);
+  for (let elemIdx = 0; elemIdx < encodedLen; elemIdx += 1) {
+    let result = 0;
+    for (let i = 0; i < shares.length; i += 1) {
+      const xi = shares[i].index;
+      const yi = shares[i].data[elemIdx];
+      let num = 1;
+      let den = 1;
+      for (let j = 0; j < shares.length; j += 1) {
+        if (i === j) continue;
+        const xj = shares[j].index;
+        num = (num * ((SHAMIR_PRIME - xj) % SHAMIR_PRIME)) % SHAMIR_PRIME;
+        den = (den * ((xi + SHAMIR_PRIME - xj) % SHAMIR_PRIME)) % SHAMIR_PRIME;
+      }
+      const lagrange = (num * _gf251Inv(den)) % SHAMIR_PRIME;
+      result = (result + lagrange * yi) % SHAMIR_PRIME;
+    }
+    elements[elemIdx] = result;
+  }
+
+  const out = Buffer.alloc(encodedLen / 2);
+  for (let i = 0; i < out.length; i += 1) {
+    const val = elements[i * 2] * SHAMIR_PRIME + elements[i * 2 + 1];
+    if (val > 255) throw new Error('Decoded byte out of 0..255 range');
+    out[i] = val;
+  }
+  return out;
+}
+
+function encodeShares(shares) {
+  return shares.map((s) => `${s.index}:${Buffer.from(s.data).toString('base64')}`);
+}
+
+function decodeShares(encoded) {
+  return encoded.map((entry) => {
+    const pos = entry.indexOf(':');
+    if (pos <= 0) throw new Error(`Invalid encoded share format: ${entry}`);
+    const index = Number(entry.slice(0, pos));
+    if (!Number.isInteger(index) || index < 1 || index >= SHAMIR_PRIME) {
+      throw new Error(`Invalid share index: ${entry.slice(0, pos)}`);
+    }
+    return { index, data: Buffer.from(entry.slice(pos + 1), 'base64') };
+  });
+}
+
 // CommonJS exports
 module.exports = {
   VERSION,
@@ -580,5 +743,9 @@ module.exports = {
   PQCAdapter,
   NoblePQCProvider,
   deriveTranscriptKey,
+  shamirSplit,
+  shamirReconstruct,
+  encodeShares,
+  decodeShares,
 };
 module.exports.default = AbirGuard;
