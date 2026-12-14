@@ -4,8 +4,8 @@
 **Creator & Project Lead:** Abir Maheshwari (Founder & Managing Director, AQDI)  
 **Assessment Type:** **(A) Automated Security Testing & (B) Internal Adversarial Security Assessment**  
 **Independent External Audit Status:** **Not conducted.** This report documents internal engineering tests only and is not an independent third-party penetration test, CMVP FIPS 140-3 laboratory validation, or NSA CNSA 2.0 certification. External auditor readiness is documented in [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md).  
-**Assessment Date (UTC):** 2026-12-14T01:34:51Z (`v4.3.1` production `mcp_asgi.py` ASGI/WSGI gateway, JS FIPS 205 `SLH-DSA` + `GF(251)` Shamir, Go `GF(251)` Shamir, `examples/mcp_agent_end_to_end.py`, GHCR container CI, anchored `Cargo.toml` packaging)  
-**Target Version:** `v4.3.1` (`master`)
+**Assessment Date (UTC):** 2026-12-14T02:05:17Z (`v4.3.2` internal red-team fixes: >300s attestation refresh, worker-thread TLS handshake, mTLS+Bearer combined auth, `HybridKem` `HKDF-SHA384` wiring, profile KDF + FIPS KEM propagation, `RLock` concurrency safety, persisted multi-session `SignedAuditLog`, NFKC/homoglyph/schema screening, STDIO path/env checks, `SecretBroker` signature-first + `jti` anti-replay, `mcp_asgi` pre-auth limits)  
+**Target Version:** `v4.3.2` (`master`)
 
 ---
 
@@ -47,6 +47,7 @@ Details, reproduction context, and verification status are tracked in [SECURITY_
 | `AG-INT-03` | Medium (Dep) | Python environment (`cryptography`, `urllib3`, `pip`, `black`) | `pip-audit` identified CVEs in `cryptography 48.0.0`, `urllib3 2.7.0`, `pip 26.1.1`, `certifi 2026.4.22`, `idna 3.14`, and `black 26.3.1`. Upgraded venv to `cryptography 51.0.1` and raised `pyproject.toml` minimum to `cryptography>=50.0.0`. | **Fixed & Retested** |
 | `AG-INT-04` | Low | `abir_guard/critical_domains.py`, `abir_guard/crypto_store.py` | Runtime `assert` statements (`B101`) can be stripped under `python -O`. Replaced with explicit `ValueError` guards. | **Fixed & Retested** |
 | `AG-INT-05` | Prior `v3.4`–`v4.2.2` | `Vault`, `mcp_http.py`, `shamir.rs`, `MLKEM1024`, `PqcSigner`, `space_satcom.py` | Fixed key rotation retention, fail-closed attestation, `v2` AAD metadata binding, `mcp_http` idle-socket DoS/concurrency/`/audit`/input checks, `shamir` binary base-251 pairs, `pqcrypto 0.4.x`/`1.0.x` compat, `MerkleOtsSigner` fixed-seed guard, and once-per-process `FutureWarning`. | **Fixed & Retested** |
+| `AG-RT-01` | Critical / High (`v4.3.2`) | `Vault`/`attestation.py`, `mcp_http.py`, `mcp_asgi.py`, `ml_kem.py`, `audit_siem.py`, `mcp_security.py`, `secret_broker.py`, `quantum_kernel.rs` | Live adversarial red-team assessment (`tests/test_redteam_v432.py`): fixed >300s `Vault.retrieve()` challenge expiration self-DoS, TLS main-acceptor handshake DoS, mTLS+API/OAuth OR-bypass, `HybridKem` `HKDF-SHA384` unwired path, `Vault` thread locks + FIPS per-message KEM + profile KDF, `SignedAuditLog` multi-session ML-DSA key persistence, Unicode homoglyph/schema screening, STDIO basename/env bypass, `SecretBroker` single-use `jti`/signature-first checks, `mcp_asgi` pre-auth buffering, and Rust watchdog `panic!`. | **Fixed & Retested** |
 
 ---
 

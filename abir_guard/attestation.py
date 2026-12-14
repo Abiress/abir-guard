@@ -15,8 +15,8 @@ Attestation flow:
 3. Client verifies proof against known-good baseline
 4. If valid, decryption proceeds; if invalid, access denied
 
-This is a lightweight implementation suitable for local verification.
-For full remote attestation, integrate with TPM 2.0 or secure enclave.
+This is a process-local integrity check suitable only for basic self-sanity verification.
+It is NOT remote attestation and provides NO hardware root of trust.
 """
 
 import hashlib
@@ -49,7 +49,8 @@ class IntegrityProof:
         self.signature = ""
 
     def compute(self, challenge: str, expected_binary_hash: str = "") -> None:
-        """Compute integrity proof."""
+        """Compute integrity proof and refresh timestamp."""
+        self.timestamp = time.time()
         self.challenge = challenge
 
         # Hash of running binary/script
@@ -161,10 +162,26 @@ class AttestationVerifier:
         self._known_hashes[name] = sha256_hash
 
     def generate_challenge(self) -> str:
-        """Generate a fresh attestation challenge."""
+        """Generate a fresh attestation challenge and prune expired (>300s) entries."""
+        now = time.time()
+        stale = [c for c, ts in self._challenges.items() if now - ts > 300]
+        for c in stale:
+            self._challenges.pop(c, None)
         challenge = secrets.token_hex(32)
-        self._challenges[challenge] = time.time()
+        self._challenges[challenge] = now
         return challenge
+
+    _ALLOWED_PROOF_FIELDS = frozenset(
+        {
+            "timestamp",
+            "challenge",
+            "binary_hash",
+            "environment_hash",
+            "memory_canary",
+            "process_id",
+            "signature",
+        }
+    )
 
     def verify_proof(self, proof_dict: Dict, expected_binary: str = "") -> bool:
         """
@@ -174,7 +191,8 @@ class AttestationVerifier:
         """
         proof = IntegrityProof()
         for key, value in proof_dict.items():
-            setattr(proof, key, value)
+            if key in self._ALLOWED_PROOF_FIELDS:
+                setattr(proof, key, value)
 
         # Verify signature
         if not proof.verify():

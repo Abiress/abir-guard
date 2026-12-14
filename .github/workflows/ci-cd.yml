@@ -67,9 +67,9 @@ jobs:
       run: |
         COUNT=$(grep -oP '\b\d+(?= passed)' /tmp/pytest_out.txt | tail -1)
         if [ "${{ matrix.pqc-mode }}" = "with-pqc" ]; then
-          EXPECTED=230
+          EXPECTED=238
         else
-          EXPECTED=231
+          EXPECTED=239
         fi
         echo "Python (${{ matrix.pqc-mode }}): $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" -lt "$EXPECTED" ]; then

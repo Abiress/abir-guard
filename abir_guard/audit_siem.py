@@ -14,9 +14,18 @@ import hashlib
 import hmac
 import json
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
+
+
+def _cef_escape_header(val: str) -> str:
+    return val.replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
+def _cef_escape_ext(val: str) -> str:
+    return val.replace("\\", "\\\\").replace("=", "\\=").replace("\r", "\\r").replace("\n", "\\n")
 
 
 class SignedAuditLog:
@@ -28,9 +37,14 @@ class SignedAuditLog:
         *,
         require_pq: bool = False,
         hmac_key: Optional[bytes] = None,
+        key_file: Optional[Union[str, Path]] = None,
     ) -> None:
         self.path = Path(log_path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._key_file = (
+            Path(key_file) if key_file is not None else Path(f"{self.path}.sigkey.json")
+        )
+        self._lock = threading.RLock()
         self._signer: Any = None
         self._public_key: Optional[bytes] = None
         self._secret_key: Optional[bytes] = None
@@ -40,7 +54,25 @@ class SignedAuditLog:
             from .pqc_signatures import PqcSigner
 
             self._signer = PqcSigner("ML-DSA-87")
-            self._public_key, self._secret_key = self._signer.generate_keypair()
+            if self._key_file.exists():
+                key_data = json.loads(self._key_file.read_text(encoding="utf-8"))
+                self._public_key = base64.b64decode(key_data["public_key_b64"])
+                self._secret_key = base64.b64decode(key_data["secret_key_b64"])
+            else:
+                self._public_key, self._secret_key = self._signer.generate_keypair()
+                fd = os.open(self._key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                try:
+                    payload = json.dumps(
+                        {
+                            "alg": "ML-DSA-87",
+                            "public_key_b64": base64.b64encode(self._public_key).decode("ascii"),
+                            "secret_key_b64": base64.b64encode(self._secret_key).decode("ascii"),
+                        }
+                    ).encode("utf-8")
+                    os.write(fd, payload)
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
             self._alg = "ML-DSA-87"
         except Exception:
             if require_pq:
@@ -49,6 +81,7 @@ class SignedAuditLog:
                 raise ValueError("SignedAuditLog requires pqcrypto (ML-DSA-87) or >=32B hmac_key")
             self._secret_key = hmac_key
 
+        self._hmac_key = hmac_key
         self._last_hash = self._recover_tail_hash()
 
     @property
@@ -67,6 +100,11 @@ class SignedAuditLog:
         ]
         if not lines:
             return "0" * 64
+        ok, _, msg = verify_signed_audit_file(
+            self.path, public_key=self._public_key, hmac_key=self._hmac_key
+        )
+        if not ok:
+            raise ValueError(f"Existing audit log failed integrity verification on open: {msg}")
         last_rec = json.loads(lines[-1])
         return str(last_rec["entry_hash"])
 
@@ -88,32 +126,35 @@ class SignedAuditLog:
         success: bool = True,
         details: str = "",
     ) -> Dict[str, Any]:
-        """Append one signed record, flush and fsync to disk immediately."""
-        core = {
-            "action": action,
-            "actor": actor,
-            "alg": self._alg,
-            "details": details,
-            "prev_hash": self._last_hash,
-            "success": success,
-            "target": target,
-            "ts": round(time.time(), 6),
-        }
-        canonical = json.dumps(core, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        entry_hash = hashlib.sha256(canonical).hexdigest()
-        sig_b64 = self._sign_digest(canonical)
-        record = {**core, "entry_hash": entry_hash, "signature_b64": sig_b64}
+        """Append one signed record under lock, flush and fsync to disk immediately."""
+        with self._lock:
+            core = {
+                "action": action,
+                "actor": actor,
+                "alg": self._alg,
+                "details": details,
+                "prev_hash": self._last_hash,
+                "success": success,
+                "target": target,
+                "ts": round(time.time(), 6),
+            }
+            canonical = json.dumps(core, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            entry_hash = hashlib.sha256(canonical).hexdigest()
+            sig_b64 = self._sign_digest(canonical)
+            record = {**core, "entry_hash": entry_hash, "signature_b64": sig_b64}
 
-        line = (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
-        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        try:
-            os.write(fd, line)
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+            line = (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode(
+                "utf-8"
+            )
+            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                os.write(fd, line)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
 
-        self._last_hash = entry_hash
-        return record
+            self._last_hash = entry_hash
+            return record
 
     def read_records(self) -> List[Dict[str, Any]]:
         if not self.path.exists():
@@ -132,23 +173,23 @@ class SignedAuditLog:
         *,
         vendor: str = "AQDI",
         product: str = "AbirGuard",
-        version: str = "4.2.2",
+        version: str = "4.3.2",
     ) -> str:
-        """Export log records in ArcSight Common Event Format (CEF)."""
+        """Export log records in ArcSight Common Event Format (CEF) with safe field escaping."""
         lines: List[str] = []
+        v_clean = _cef_escape_header(vendor)
+        p_clean = _cef_escape_header(product)
+        ver_clean = _cef_escape_header(version)
         for rec in self.read_records():
             sev = 2 if rec.get("success") else 7
-            escaped_details = str(rec.get("details", "")).replace("=", "\\=")
+            act = _cef_escape_header(str(rec.get("action", "")))
             ext = (
-                f"suser={rec.get('actor', '')} "
-                f"cs1={rec.get('target', '')} cs1Label=TargetKey "
+                f"suser={_cef_escape_ext(str(rec.get('actor', '')))} "
+                f"cs1={_cef_escape_ext(str(rec.get('target', '')))} cs1Label=TargetKey "
                 f"outcome={'Success' if rec.get('success') else 'Failure'} "
-                f"msg={escaped_details}"
+                f"msg={_cef_escape_ext(str(rec.get('details', '')))}"
             )
-            lines.append(
-                f"CEF:0|{vendor}|{product}|{version}|{rec.get('action', '')}|"
-                f"{rec.get('action', '')}|{sev}|{ext}"
-            )
+            lines.append(f"CEF:0|{v_clean}|{p_clean}|{ver_clean}|{act}|{act}|{sev}|{ext}")
         return "\n".join(lines)
 
     def export_otlp_json(self) -> str:

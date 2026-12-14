@@ -18,13 +18,14 @@ import hmac
 import ipaddress
 import json
 import logging
+import math
 import re
 import threading
 import time
 from collections import defaultdict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from typing import Any, Callable, Deque, Dict, Optional, Set, Tuple, Type
+from typing import Any, Callable, Deque, Dict, Iterable, Optional, Set, Tuple, Type
 
 from . import VERSION, McpServer
 
@@ -47,8 +48,11 @@ class _HardenedThreadingHttpServer(ThreadingHTTPServer):
         server_address: Tuple[str, int],
         RequestHandlerClass: Any,
         max_connections: int = DEFAULT_MAX_CONNECTIONS,
+        request_timeout: float = DEFAULT_SOCKET_TIMEOUT,
     ) -> None:
         self._conn_sem = threading.BoundedSemaphore(max(1, max_connections))
+        self.request_timeout = request_timeout
+        self.trusted_proxy_ips: Set[str] = set()
         super().__init__(server_address, RequestHandlerClass)
 
     def process_request(self, request: Any, client_address: Any) -> None:
@@ -67,17 +71,33 @@ class _HardenedThreadingHttpServer(ThreadingHTTPServer):
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
         try:
+            if hasattr(request, "do_handshake"):
+                request.settimeout(self.request_timeout)
+                try:
+                    request.do_handshake()
+                except Exception:
+                    try:
+                        self.shutdown_request(request)
+                    except Exception:
+                        pass
+                    return
             super().process_request_thread(request, client_address)
         finally:
             self._conn_sem.release()
 
 
 class RateLimiter:
-    """Token bucket rate limiter per IP"""
+    """Thread-safe bounded sliding-window rate limiter."""
 
-    def __init__(self, max_requests: int = DEFAULT_RATE_LIMIT, window: int = RATE_WINDOW):
+    def __init__(
+        self,
+        max_requests: int = DEFAULT_RATE_LIMIT,
+        window: int = RATE_WINDOW,
+        max_keys: int = 10000,
+    ):
         self.max_requests = max_requests
         self.window = window
+        self.max_keys = max_keys
         self._requests: Dict[str, list] = defaultdict(list)
         self._lock = threading.Lock()
 
@@ -85,15 +105,30 @@ class RateLimiter:
         """Check if request is allowed. Returns (allowed, remaining)."""
         now = time.time()
         with self._lock:
-            # Clean old entries
             cutoff = now - self.window
-            self._requests[ip] = [t for t in self._requests[ip] if t > cutoff]
+            recent = [t for t in self._requests.get(ip, []) if t > cutoff]
+            if not recent and ip in self._requests:
+                self._requests.pop(ip, None)
 
-            count = len(self._requests[ip])
+            if ip not in self._requests and len(self._requests) >= self.max_keys:
+                # Evict expired or oldest bucket to bound memory growth under churn
+                for k in list(self._requests.keys())[:256]:
+                    kept = [t for t in self._requests[k] if t > cutoff]
+                    if kept:
+                        self._requests[k] = kept
+                    else:
+                        self._requests.pop(k, None)
+                if len(self._requests) >= self.max_keys:
+                    oldest_key = next(iter(self._requests))
+                    self._requests.pop(oldest_key, None)
+
+            count = len(recent)
             if count >= self.max_requests:
+                self._requests[ip] = recent
                 return False, 0
 
-            self._requests[ip].append(now)
+            recent.append(now)
+            self._requests[ip] = recent
             return True, self.max_requests - count - 1
 
     def reset(self, ip: str) -> None:
@@ -158,6 +193,8 @@ class OAuth21TokenValidator:
     ) -> None:
         if hs256_secret is None and introspect_fn is None:
             raise ValueError("Provide hs256_secret or introspect_fn for OAuth21TokenValidator")
+        if hs256_secret is not None and len(hs256_secret) < 16:
+            raise ValueError("hs256_secret must be at least 16 bytes")
         self.issuer = issuer
         self.audience = audience
         self.hs256_secret = hs256_secret
@@ -213,8 +250,19 @@ class OAuth21TokenValidator:
         if not aud_ok:
             return None
         exp = claims.get("exp")
-        if not isinstance(exp, (int, float)) or exp + self.clock_skew_seconds < current:
+        if isinstance(exp, bool) or not isinstance(exp, (int, float)) or not math.isfinite(exp):
             return None
+        if exp + self.clock_skew_seconds < current:
+            return None
+        nbf = claims.get("nbf")
+        if nbf is not None:
+            if (
+                isinstance(nbf, bool)
+                or not isinstance(nbf, (int, float))
+                or not math.isfinite(nbf)
+                or nbf - self.clock_skew_seconds > current
+            ):
+                return None
         if self.required_scope:
             scopes = str(claims.get("scope", "")).split()
             if self.required_scope not in scopes:
@@ -240,29 +288,46 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         "rate_limited_total": 0,
     }
 
-    # Bounded audit log (per-handler class via McpHttpServer)
+    # Bounded audit log & metrics lock (per-handler class via McpHttpServer)
     audit_log: Deque[Dict[str, Any]] = deque(maxlen=1000)
+    state_lock: threading.Lock = threading.Lock()
+
+    def _inc_metric(self, key: str) -> None:
+        with self.state_lock:
+            self.metrics[key] = self.metrics.get(key, 0) + 1
+
+    def _send_error_json(
+        self, status: int, payload: Dict[str, Any], extra: Optional[Dict[str, str]] = None
+    ) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cache-Control", "no-store")
+        for hk, hv in (extra or {}).items():
+            self.send_header(hk, hv)
+        self.end_headers()
+        self.wfile.write(body)
 
     def _get_client_ip(self) -> str:
-        """Get client IP for rate limiting.
-
-        X-Forwarded-For is ONLY trusted when the connection comes from a
-        configured trusted proxy IP.  Blindly trusting XFF allows any
-        attacker to spoof their IP and bypass rate limiting.
-        """
+        """Resolve client IP from rightmost untrusted X-Forwarded-For hop."""
         real_ip = self.client_address[0]
         trusted: Set[str] = getattr(self.server, "trusted_proxy_ips", set())
         if trusted and real_ip in trusted:
             forwarded = self.headers.get("X-Forwarded-For", "")
             if forwarded:
-                # Use the first (leftmost) IP — the actual client
-                candidate = forwarded.split(",")[0].strip()
-                try:
-                    # Validate it's a real IP address before trusting it
-                    ipaddress.ip_address(candidate)
-                    return candidate
-                except ValueError:
-                    pass  # malformed header — fall back to real_ip
+                parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+                for candidate in reversed(parts):
+                    try:
+                        ipaddress.ip_address(candidate)
+                    except ValueError:
+                        return real_ip
+                    if candidate not in trusted:
+                        return candidate
+                if parts:
+                    return parts[0]
         return real_ip
 
     def _extract_api_key(self) -> Optional[str]:
@@ -276,44 +341,58 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         return self.headers.get("X-Api-Key")
 
     def _log_audit(self, action: str, ip: str, success: bool, details: str = "") -> None:
-        """Tamper-evident audit log entry"""
-        entry: Dict[str, Any] = {
-            "timestamp": time.time(),
-            "action": action,
-            "ip": ip,
-            "success": success,
-            "details": details,
-        }
-        # Hash chain: each entry includes hash of previous entry
-        if self.audit_log:
-            prev = json.dumps(self.audit_log[-1], sort_keys=True)
-            entry["prev_hash"] = hashlib.sha256(prev.encode()).hexdigest()
-        entry["hash"] = hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()
-        self.audit_log.append(entry)
+        """Thread-safe hash-chained audit log entry."""
+        with self.state_lock:
+            entry: Dict[str, Any] = {
+                "timestamp": time.time(),
+                "action": action,
+                "ip": ip,
+                "success": success,
+                "details": redact_secrets(details),
+            }
+            if self.audit_log:
+                prev = json.dumps(self.audit_log[-1], sort_keys=True)
+                entry["prev_hash"] = hashlib.sha256(prev.encode()).hexdigest()
+            entry["hash"] = hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()
+            self.audit_log.append(entry)
 
     def _authenticate(self) -> Tuple[bool, str]:
-        """Validate bearer API key, OAuth 2.1 token, or mTLS cert -> (ok, bucket)."""
+        """Validate mTLS (when enabled) AND API key / OAuth 2.1 credentials -> (ok, bucket)."""
+        mtls_bucket: Optional[str] = None
+        if self.require_mtls:
+            if not hasattr(self.connection, "getpeercert"):
+                return False, "mtls_unavailable"
+            cert = self.connection.getpeercert()
+            if not cert:
+                return False, "mtls_missing_cert"
+            try:
+                raw_der = self.connection.getpeercert(binary_form=True)
+                cert_digest = hashlib.sha256(raw_der).hexdigest()[:16] if raw_der else "verified"
+            except Exception:
+                cert_digest = "verified"
+            mtls_bucket = f"mtls:{cert_digest}"
+
         token = self._extract_api_key()
         has_api_keys = self.auth is not None and bool(self.auth._valid_keys)
 
         if has_api_keys and self.auth is not None and self.auth.validate(token):
             key_hash = hashlib.sha256((token or "").encode("utf-8")).hexdigest()[:16]
-            return True, f"key:{key_hash}"
+            return True, f"{mtls_bucket}+key:{key_hash}" if mtls_bucket else f"key:{key_hash}"
 
         if self.oauth2_validator is not None:
             claims = self.oauth2_validator.validate(token)
             if claims is not None:
                 sub = str(claims.get("sub") or claims.get("client_id") or "oauth2")
                 key_hash = hashlib.sha256(sub.encode("utf-8")).hexdigest()[:16]
-                return True, f"oauth:{key_hash}"
+                return (
+                    True,
+                    f"{mtls_bucket}+oauth:{key_hash}" if mtls_bucket else f"oauth:{key_hash}",
+                )
 
-        if self.require_mtls and hasattr(self.connection, "getpeercert"):
-            cert = self.connection.getpeercert()
-            if cert:
-                return True, "mtls:verified"
+        if mtls_bucket is not None and not has_api_keys and self.oauth2_validator is None:
+            return True, mtls_bucket
 
         if not has_api_keys and self.oauth2_validator is None and not self.require_mtls:
-            # Explicit dev mode when allow_unauthenticated=True
             return True, "anonymous"
 
         return False, ""
@@ -322,89 +401,67 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         """Handle POST requests with auth, per-IP and per-key rate limits, body size checks."""
         client_ip = self._get_client_ip()
         remaining = 0
-        self.metrics["requests_total"] = self.metrics.get("requests_total", 0) + 1
+        self._inc_metric("requests_total")
 
-        # Authentication first so per-key rate limits apply per caller credential
         authed, principal_bucket = self._authenticate()
         if not authed:
-            self.metrics["auth_failures_total"] = self.metrics.get("auth_failures_total", 0) + 1
+            self._inc_metric("auth_failures_total")
             self._log_audit("auth_failure", client_ip, False)
-            self.send_response(401)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(
-                json.dumps({"error": {"code": 401, "message": "Unauthorized"}}).encode()
-            )
+            self._send_error_json(401, {"error": {"code": 401, "message": "Unauthorized"}})
             return
 
-        # Per-IP rate limiting
         if self.rate_limiter:
             allowed, remaining = self.rate_limiter.is_allowed(client_ip)
             if not allowed:
-                self.metrics["rate_limited_total"] = self.metrics.get("rate_limited_total", 0) + 1
+                self._inc_metric("rate_limited_total")
                 self._log_audit("rate_limit_exceeded", client_ip, False, "ip")
-                self.send_response(429)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Retry-After", str(RATE_WINDOW))
-                self.end_headers()
-                self.wfile.write(
-                    json.dumps({"error": {"code": 429, "message": "Rate limit exceeded"}}).encode()
+                self._send_error_json(
+                    429,
+                    {"error": {"code": 429, "message": "Rate limit exceeded"}},
+                    extra={"Retry-After": str(RATE_WINDOW)},
                 )
                 return
 
-        # Per-key rate limiting (distinct quotas per API key / OAuth token)
         if self.per_key_rate_limiter and principal_bucket != "anonymous":
             key_allowed, key_remaining = self.per_key_rate_limiter.is_allowed(principal_bucket)
             if not key_allowed:
-                self.metrics["rate_limited_total"] = self.metrics.get("rate_limited_total", 0) + 1
+                self._inc_metric("rate_limited_total")
                 self._log_audit("rate_limit_exceeded", client_ip, False, principal_bucket)
-                self.send_response(429)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Retry-After", str(RATE_WINDOW))
-                self.end_headers()
-                self.wfile.write(
-                    json.dumps(
-                        {"error": {"code": 429, "message": "Per-key rate limit exceeded"}}
-                    ).encode()
+                self._send_error_json(
+                    429,
+                    {"error": {"code": 429, "message": "Per-key rate limit exceeded"}},
+                    extra={"Retry-After": str(RATE_WINDOW)},
                 )
                 return
             remaining = min(remaining, key_remaining) if self.rate_limiter else key_remaining
 
-        # Body size check (reject invalid or negative Content-Length)
+        if self.headers.get("Transfer-Encoding", "").lower().strip() == "chunked":
+            self._send_error_json(
+                400, {"error": {"code": 400, "message": "Chunked encoding unsupported"}}
+            )
+            return
+
         raw_len = self.headers.get("Content-Length", "0")
         try:
             content_length = int(raw_len)
         except ValueError:
             self._log_audit("invalid_content_length", client_ip, False, str(raw_len))
-            self.send_response(400)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(
-                json.dumps({"error": {"code": 400, "message": "Invalid Content-Length"}}).encode()
+            self._send_error_json(
+                400, {"error": {"code": 400, "message": "Invalid Content-Length"}}
             )
             return
 
         if content_length < 0:
             self._log_audit("invalid_content_length", client_ip, False, str(content_length))
-            self.send_response(400)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(
-                json.dumps(
-                    {"error": {"code": 400, "message": "Negative Content-Length not allowed"}}
-                ).encode()
+            self._send_error_json(
+                400, {"error": {"code": 400, "message": "Negative Content-Length not allowed"}}
             )
             return
 
         if content_length > self.max_body_size:
             self._log_audit("body_too_large", client_ip, False, f"size={content_length}")
-            self.send_response(413)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(
-                json.dumps(
-                    {"error": {"code": 413, "message": "Request body too large (max 1MB)"}}
-                ).encode()
+            self._send_error_json(
+                413, {"error": {"code": 413, "message": "Request body too large (max 1MB)"}}
             )
             return
 
@@ -458,7 +515,9 @@ class McpHttpHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         """Handle GET requests"""
-        if self.path == "/health":
+        path = self.path.split("?", 1)[0]
+        client_ip = self._get_client_ip()
+        if path == "/health":
             uptime = time.time() - self.server_start_time
             self._send_json(
                 {
@@ -468,26 +527,34 @@ class McpHttpHandler(BaseHTTPRequestHandler):
                     "uptime_seconds": round(uptime, 2),
                 }
             )
-        elif self.path == "/ready":
+        elif path == "/ready":
             ready = self.server_instance is not None
             self._send_json({"ready": ready, "version": VERSION})
-        elif self.path == "/metrics":
+        elif path == "/metrics":
+            with self.state_lock:
+                req_tot = self.metrics.get("requests_total", 0)
+                auth_fail = self.metrics.get("auth_failures_total", 0)
+                rate_lim = self.metrics.get("rate_limited_total", 0)
+                audit_cnt = len(self.audit_log)
             body = (
                 "# TYPE abir_guard_http_requests_total counter\n"
-                f"abir_guard_http_requests_total {self.metrics.get('requests_total', 0)}\n"
+                f"abir_guard_http_requests_total {req_tot}\n"
                 "# TYPE abir_guard_auth_failures_total counter\n"
-                f"abir_guard_auth_failures_total {self.metrics.get('auth_failures_total', 0)}\n"
+                f"abir_guard_auth_failures_total {auth_fail}\n"
                 "# TYPE abir_guard_rate_limited_total counter\n"
-                f"abir_guard_rate_limited_total {self.metrics.get('rate_limited_total', 0)}\n"
+                f"abir_guard_rate_limited_total {rate_lim}\n"
                 "# TYPE abir_guard_audit_entries gauge\n"
-                f"abir_guard_audit_entries {len(self.audit_log)}\n"
+                f"abir_guard_audit_entries {audit_cnt}\n"
             ).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
-        elif self.path == "/audit":
+        elif path == "/audit":
             has_cred = (
                 (self.auth is not None and bool(self.auth._valid_keys))
                 or (self.oauth2_validator is not None)
@@ -495,12 +562,13 @@ class McpHttpHandler(BaseHTTPRequestHandler):
             )
             authed, _ = self._authenticate()
             if has_cred and authed:
-                self._send_json({"log": list(self.audit_log)[-100:]})
+                with self.state_lock:
+                    entries = list(self.audit_log)[-100:]
+                self._send_json({"log": entries})
             else:
-                self.send_response(401)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(json.dumps({"error": "Unauthorized"}).encode())
+                self._inc_metric("auth_failures_total")
+                self._log_audit("audit_auth_failure", client_ip, False)
+                self._send_error_json(401, {"error": "Unauthorized"})
         else:
             self._send_json_error(-32601, "Method not found")
 
@@ -563,6 +631,7 @@ class McpHttpServer:
         allow_unauthenticated: bool = False,
         max_connections: int = DEFAULT_MAX_CONNECTIONS,
         request_timeout: float = DEFAULT_SOCKET_TIMEOUT,
+        trusted_proxy_ips: Optional[Iterable[str]] = None,
     ) -> None:
         has_mtls = bool(ssl_cert and ssl_key and ssl_ca_cert)
         has_auth = bool(api_key) or (oauth2_validator is not None) or has_mtls
@@ -591,6 +660,7 @@ class McpHttpServer:
         self.oauth2_validator = oauth2_validator
         self.max_connections = max_connections
         self.request_timeout = request_timeout
+        self.trusted_proxy_ips: Set[str] = set(trusted_proxy_ips or ())
         self.server: Optional[_HardenedThreadingHttpServer] = None
         self.thread: Optional[Thread] = None
         self.mcp = McpServer()
@@ -638,7 +708,9 @@ class McpHttpServer:
             (self.host, self.port),
             handler_cls,
             max_connections=self.max_connections,
+            request_timeout=self.request_timeout,
         )
+        server.trusted_proxy_ips = self.trusted_proxy_ips
 
         if self.ssl_cert and self.ssl_key:
             import ssl
@@ -649,7 +721,10 @@ class McpHttpServer:
             if self.ssl_ca_cert:
                 ctx.load_verify_locations(cafile=self.ssl_ca_cert)
                 ctx.verify_mode = ssl.CERT_REQUIRED
-            server.socket = ctx.wrap_socket(server.socket, server_side=True)
+            # Perform TLS handshake in worker threads, never on the main acceptor thread
+            server.socket = ctx.wrap_socket(
+                server.socket, server_side=True, do_handshake_on_connect=False
+            )
             scheme = "https"
         else:
             scheme = "http"

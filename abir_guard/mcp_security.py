@@ -11,15 +11,73 @@ import json
 import os
 import re
 import subprocess  # nosec B404
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-# Unicode invisible / bidi-override / tag characters used to hide malicious tool prompts
+# Unicode invisible / bidi-override / tag characters + homoglyph ASCII folding table
 _INVISIBLE_CODEPOINTS = (
     "\u200b\u200c\u200d\u200e\u200f"
     "\u202a\u202b\u202c\u202d\u202e"
     "\u2060\u2061\u2062\u2063\u2064\u2066\u2067\u2068\u2069"
-    "\ufeff"
+    "\u00ad\u034f\u061c\u180e\ufeff"
+)
+_CONFUSABLE_MAP = str.maketrans(
+    {
+        "а": "a",
+        "А": "A",
+        "е": "e",
+        "Е": "E",
+        "і": "i",
+        "І": "I",
+        "о": "o",
+        "О": "O",
+        "р": "p",
+        "Р": "P",
+        "с": "c",
+        "С": "C",
+        "у": "y",
+        "У": "Y",
+        "х": "x",
+        "Х": "X",
+        "к": "k",
+        "К": "K",
+        "м": "M",
+        "н": "H",
+        "т": "T",
+        "в": "B",
+        "ѕ": "s",
+        "Ѕ": "S",
+        "ј": "j",
+        "Ј": "J",
+        "ԁ": "d",
+        "ɡ": "g",
+        "ν": "v",
+        "ο": "o",
+        "α": "a",
+        "ε": "e",
+        "ι": "i",
+        "ρ": "p",
+        "τ": "t",
+        "χ": "x",
+    }
+)
+_FORBIDDEN_ENV_KEYS = frozenset(
+    {
+        "PATH",
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "LD_AUDIT",
+        "DYLD_INSERT_LIBRARIES",
+        "DYLD_LIBRARY_PATH",
+        "PYTHONPATH",
+        "PYTHONSTARTUP",
+        "PYTHONINSPECT",
+        "NODE_OPTIONS",
+        "BASH_ENV",
+        "ENV",
+        "GIT_SSH_COMMAND",
+    }
 )
 _INSTRUCTION_LIKE_RE = re.compile(
     r"(?:"
@@ -59,23 +117,57 @@ class ToolScreenFinding:
     reasons: List[str] = field(default_factory=list)
 
 
+def _has_hidden_or_control_unicode(text: str) -> bool:
+    for ch in text:
+        code = ord(ch)
+        if ch in _INVISIBLE_CODEPOINTS or 0xE0000 <= code <= 0xE007F:
+            return True
+        cat = unicodedata.category(ch)
+        if cat == "Cf":
+            return True
+        if cat == "Cc" and ch not in ("\t", "\n", "\r"):
+            return True
+    return False
+
+
+def _normalize_for_screen(text: str) -> str:
+    stripped = "".join(
+        ch for ch in unicodedata.normalize("NFKC", text) if unicodedata.category(ch) != "Cf"
+    )
+    return stripped.translate(_CONFUSABLE_MAP)
+
+
+def _iter_schema_strings(obj: Any) -> Iterable[str]:
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(k, str):
+                yield k
+            yield from _iter_schema_strings(v)
+    elif isinstance(obj, (list, tuple)):
+        for item in obj:
+            yield from _iter_schema_strings(item)
+
+
 def screen_tool_description(
     description: str,
     *,
     tool_name: str = "",
     max_length: int = 2048,
 ) -> ToolScreenFinding:
-    """Screen tool metadata for hidden Unicode, instruction-like text, and excessive size."""
+    """Screen tool metadata for hidden/Cf/control Unicode, homoglyphs, and size."""
     reasons: List[str] = []
     if len(description) > max_length:
         reasons.append(f"oversized description ({len(description)} > {max_length} chars)")
 
-    has_invisible = any(ch in _INVISIBLE_CODEPOINTS for ch in description)
-    has_tag_block = any(0xE0000 <= ord(ch) <= 0xE007F for ch in description)
-    if has_invisible or has_tag_block:
+    if _has_hidden_or_control_unicode(description) or (
+        tool_name and _has_hidden_or_control_unicode(tool_name)
+    ):
         reasons.append("hidden or bidi/tag Unicode characters detected")
 
-    if _INSTRUCTION_LIKE_RE.search(description):
+    normalized = _normalize_for_screen(description)
+    if _INSTRUCTION_LIKE_RE.search(normalized):
         reasons.append("instruction-like directive text matched in tool description")
 
     return ToolScreenFinding(
@@ -83,6 +175,35 @@ def screen_tool_description(
         tool_name=tool_name,
         reasons=reasons,
     )
+
+
+def screen_tool_metadata(
+    name: str,
+    description: str,
+    input_schema: Dict[str, Any],
+    *,
+    max_length: int = 2048,
+) -> ToolScreenFinding:
+    """Screen tool name, description, and all schema strings before approving a tool."""
+    finding = screen_tool_description(description, tool_name=name, max_length=max_length)
+    reasons = list(finding.reasons)
+    if len(name) > 256:
+        reasons.append(f"oversized tool name ({len(name)} > 256 chars)")
+    elif _INSTRUCTION_LIKE_RE.search(_normalize_for_screen(name)):
+        reasons.append("instruction-like directive text matched in tool name")
+
+    for text in _iter_schema_strings(input_schema):
+        if len(text) > max_length:
+            reasons.append("oversized string in input_schema")
+            break
+        if _has_hidden_or_control_unicode(text):
+            reasons.append("hidden or bidi/tag Unicode characters detected in input_schema")
+            break
+        if _INSTRUCTION_LIKE_RE.search(_normalize_for_screen(text)):
+            reasons.append("instruction-like directive text matched in input_schema")
+            break
+
+    return ToolScreenFinding(allowed=not reasons, tool_name=name, reasons=reasons)
 
 
 def canonical_tool_manifest(name: str, description: str, input_schema: Dict[str, Any]) -> bytes:
@@ -183,10 +304,15 @@ class ToolManifestRegistry:
         input_schema: Dict[str, Any],
         *,
         screen_descriptions: bool = True,
+        allow_repin: bool = False,
     ) -> SignedToolManifest:
-        """Screen, sign, and pin an MCP tool manifest at approval time."""
+        """Screen name/description/schema, sign, and pin an MCP tool manifest."""
+        if name in self._pinned and not allow_repin:
+            raise PolicyDeniedError(
+                f"Tool '{name}' is already pinned; pass allow_repin=True to rotate its manifest"
+            )
         if screen_descriptions:
-            finding = screen_tool_description(description, tool_name=name)
+            finding = screen_tool_metadata(name, description, input_schema)
             if not finding.allowed:
                 msg = "; ".join(finding.reasons)
                 self._emit_audit("tool_screen_reject", name, False, msg)
@@ -290,7 +416,14 @@ def validate_stdio_command(
         raise StdioSafetyError("STDIO command cannot be empty")
     exe = command[0]
     allowed_set = set(allowed_executables)
-    if exe not in allowed_set and os.path.basename(exe) not in allowed_set:
+    has_sep = "/" in exe or "\\" in exe
+    if has_sep:
+        resolved_allowed = {os.path.realpath(a) for a in allowed_set if "/" in a or "\\" in a}
+        if exe not in allowed_set and os.path.realpath(exe) not in resolved_allowed:
+            raise StdioSafetyError(
+                f"Path-qualified executable '{exe}' is not explicitly in allowlist"
+            )
+    elif exe not in allowed_set:
         raise StdioSafetyError(f"Executable '{exe}' is not in allowlist: {sorted(allowed_set)}")
 
     validated: List[str] = [exe]
@@ -315,8 +448,11 @@ def build_minimal_stdio_env(
             env["PATH"] = os.environ["PATH"]
     if extra_env:
         for k, v in extra_env.items():
-            if k in {"LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "PYTHONPATH"}:
-                raise StdioSafetyError(f"Refusing dangerous loader override in env: {k}")
+            ku = k.upper()
+            if ku in _FORBIDDEN_ENV_KEYS or ku.startswith(("LD_", "DYLD_", "PYTHON")):
+                raise StdioSafetyError(
+                    f"Refusing dangerous loader/interpreter override in env: {k}"
+                )
             env[k] = v
     return env
 

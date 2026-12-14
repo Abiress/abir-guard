@@ -23,7 +23,6 @@ a SecurityException is raised to prevent timing-based key extraction.
 Hybrid mode combines both: ML-KEM + X25519 secrets hashed together via SHA-256.
 """
 
-import hashlib
 import importlib
 import logging
 import os
@@ -324,9 +323,16 @@ class HybridKem:
         ).derive(x_raw_shared)
         x_ct_part = x_eph_pk.public_bytes_raw()  # ephemeral PK in CT
 
-        # Combine both secrets
-        combined_ss = hashlib.sha256(ml_ss + x_ss).digest()
+        # Combine both secrets using domain-separated HKDF-SHA384 transcript KDF
         combined_ct = ml_ct + x_ct_part
+        combined_ss = self.derive_transcript_key(
+            ml_ss=ml_ss,
+            x_ss=x_ss,
+            ml_pk=b"",
+            x_pk=x_pk_bytes,
+            ml_ct=ml_ct,
+            x_ct=x_ct_part,
+        )
 
         elapsed = time.perf_counter() - start_time
 
@@ -337,18 +343,19 @@ class HybridKem:
         return combined_ct, combined_ss
 
     def decapsulate(self, ciphertext: bytes, secret_key: bytes) -> bytes:
-        """Hybrid decapsulate"""
-        ml_ct = ciphertext[:-32] if len(ciphertext) > 32 else ciphertext
+        """Hybrid decapsulate (fail closed on malformed keys/ciphertexts via HKDF-SHA384)."""
+        if len(ciphertext) <= 32 or len(secret_key) <= 32:
+            raise SecurityException("Invalid HybridKem ciphertext or secret_key length")
+        ml_ct = ciphertext[:-32]
         x_eph_pk_bytes = ciphertext[-32:]
 
-        ml_ss = self.ml_kem.decapsulate(
-            ml_ct, secret_key[:-32] if len(secret_key) > 32 else secret_key
-        )
+        ml_ss = self.ml_kem.decapsulate(ml_ct, secret_key[:-32])
 
-        # Recover X25519 shared secret using recipient's private key
+        # Recover X25519 shared secret and recipient public key (fails closed on invalid point)
         try:
-            x_sk_bytes = secret_key[-32:] if len(secret_key) > 32 else secret_key
+            x_sk_bytes = secret_key[-32:]
             x_sk = x25519.X25519PrivateKey.from_private_bytes(x_sk_bytes)
+            x_pk_bytes = x_sk.public_key().public_bytes_raw()
             x_eph_pk = x25519.X25519PublicKey.from_public_bytes(x_eph_pk_bytes)
             x_raw_shared = x_sk.exchange(x_eph_pk)
             x_ss = HKDF(
@@ -358,10 +365,17 @@ class HybridKem:
                 info=b"hybrid-kem-x25519",
                 backend=default_backend(),
             ).derive(x_raw_shared)
-        except Exception:
-            x_ss = bytes(32)  # zero — will produce wrong combined_ss on bad input
+        except Exception as exc:
+            raise SecurityException(f"HybridKem X25519 decapsulation failed: {exc}") from exc
 
-        return hashlib.sha256(ml_ss + x_ss).digest()
+        return self.derive_transcript_key(
+            ml_ss=ml_ss,
+            x_ss=x_ss,
+            ml_pk=b"",
+            x_pk=x_pk_bytes,
+            ml_ct=ml_ct,
+            x_ct=x_eph_pk_bytes,
+        )
 
     @staticmethod
     def derive_transcript_key(

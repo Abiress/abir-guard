@@ -2,33 +2,39 @@
 Abir-Guard: Production ASGI 3.0 & WSGI (PEP 3333) MCP Gateway Adapter.
 
 Allows deploying Abir-Guard behind uvicorn, hypercorn, gunicorn, or reverse-proxy
-TLS termination (Nginx/Envoy/Caddy) while enforcing identical security controls
-to ``McpHttpServer``:
-- Mandatory API key or OAuth 2.1 Bearer authentication (opt-out only via
-  ``allow_unauthenticated=True`` for ephemeral local development)
-- Per-IP and per-key rate limiting
+TLS termination (Nginx/Envoy/Caddy) while enforcing aligned security controls
+with ``McpHttpServer``:
+- Mandatory API key or OAuth 2.1 Bearer authentication before body buffering
+- Per-IP (with optional trusted proxy XFF resolution) and per-key rate limiting
 - Closed ``GET /audit`` (401 unless credentials configured and presented)
 - ``GET /health``, ``GET /ready``, and Prometheus ``GET /metrics``
-- Max body size cap (1 MB), strict UTF-8 & JSON-object validation (-32700 / -32600)
-- Secret-redacting audit log and strict response headers
+- Max body size cap (1 MB), negative Content-Length rejection, strict UTF-8 / JSON
+  object validation (-32700 / -32600), bounded ASGI receive timeout
+- Thread-safe hash-chained audit entries with ``redact_secrets()`` sanitization
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import ipaddress
 import json
 import os
+import threading
 import time
 from collections import deque
-from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Deque, Dict, Iterable, List, Optional, Set, Tuple
 
 from . import VERSION, McpServer
 from .mcp_http import (
     DEFAULT_RATE_LIMIT,
+    DEFAULT_SOCKET_TIMEOUT,
     MAX_BODY_SIZE,
+    RATE_WINDOW,
     AuthValidator,
     OAuth21TokenValidator,
     RateLimiter,
+    redact_secrets,
 )
 
 _SECURITY_HEADERS: Tuple[Tuple[str, str], ...] = (
@@ -60,6 +66,9 @@ class _McpGatewayCore:
         per_key_rate_limit: Optional[int] = None,
         max_body: int = MAX_BODY_SIZE,
         mcp_server: Optional[McpServer] = None,
+        trusted_proxy_ips: Optional[Iterable[str]] = None,
+        request_timeout: float = DEFAULT_SOCKET_TIMEOUT,
+        require_auth_for_metrics: bool = False,
     ) -> None:
         has_auth = bool(api_key) or (oauth2_validator is not None)
         if not has_auth and not allow_unauthenticated:
@@ -75,13 +84,34 @@ class _McpGatewayCore:
             per_key_rate_limit if per_key_rate_limit is not None else rate_limit
         )
         self.max_body = max_body
+        self.trusted_proxy_ips: Set[str] = set(trusted_proxy_ips or ())
+        self.request_timeout = request_timeout
+        self.require_auth_for_metrics = require_auth_for_metrics
         self.start_time = time.time()
+        self._lock = threading.Lock()
         self.audit_log: Deque[Dict[str, Any]] = deque(maxlen=1000)
         self.metrics: Dict[str, int] = {
             "requests_total": 0,
             "auth_failures_total": 0,
             "rate_limited_total": 0,
         }
+
+    def resolve_client_ip(self, peer_ip: str, headers: Dict[str, str]) -> str:
+        """Resolve real client IP using rightmost untrusted X-Forwarded-For hop."""
+        if self.trusted_proxy_ips and peer_ip in self.trusted_proxy_ips:
+            forwarded = headers.get("x-forwarded-for", "")
+            if forwarded:
+                parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+                for candidate in reversed(parts):
+                    try:
+                        ipaddress.ip_address(candidate)
+                    except ValueError:
+                        return peer_ip
+                    if candidate not in self.trusted_proxy_ips:
+                        return candidate
+                if parts:
+                    return parts[0]
+        return peer_ip
 
     @staticmethod
     def _extract_token(headers: Dict[str, str]) -> Optional[str]:
@@ -97,30 +127,39 @@ class _McpGatewayCore:
         if self.oauth2_validator is not None:
             claims = self.oauth2_validator.validate(token)
             if claims is not None:
-                sub = str(claims.get("sub", "oauth"))
-                return True, f"oauth:{hashlib.sha256(sub.encode()).hexdigest()[:12]}"
-            if not self.auth._valid_keys:
-                return False, "invalid_oauth_token"
+                sub = str(claims.get("sub") or claims.get("client_id") or "oauth2")
+                return True, f"oauth:{hashlib.sha256(sub.encode()).hexdigest()[:16]}"
 
         if self.auth._valid_keys:
             if token and self.auth.validate(token):
-                return True, f"key:{hashlib.sha256(token.encode()).hexdigest()[:12]}"
+                return True, f"key:{hashlib.sha256(token.encode()).hexdigest()[:16]}"
             return False, "invalid_api_key"
+
+        if self.oauth2_validator is not None:
+            return False, "invalid_oauth_token"
         return True, "anon"
 
     def _has_credentials_configured(self) -> bool:
         return bool(self.auth._valid_keys) or (self.oauth2_validator is not None)
 
+    def _inc_metric(self, key: str) -> None:
+        with self._lock:
+            self.metrics[key] = self.metrics.get(key, 0) + 1
+
     def _record_audit(self, event: str, client_ip: str, success: bool, details: str = "") -> None:
-        self.audit_log.append(
-            {
+        with self._lock:
+            entry: Dict[str, Any] = {
                 "timestamp": time.time(),
                 "event": event,
                 "client_ip": client_ip,
                 "success": success,
-                "details": details[:200],
+                "details": redact_secrets(details)[:200],
             }
-        )
+            if self.audit_log:
+                prev = json.dumps(self.audit_log[-1], sort_keys=True)
+                entry["prev_hash"] = hashlib.sha256(prev.encode()).hexdigest()
+            entry["hash"] = hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()
+            self.audit_log.append(entry)
 
     @staticmethod
     def _json_response(
@@ -147,10 +186,41 @@ class _McpGatewayCore:
             {"jsonrpc": "2.0", "id": None, "error": {"code": code, "message": message}},
         )
 
+    def authorize_and_rate_limit(
+        self, headers: Dict[str, str], peer_ip: str
+    ) -> Tuple[Optional[Tuple[int, List[Tuple[str, str]], bytes]], str, int]:
+        """Authorize & rate-limit BEFORE reading POST body."""
+        client_ip = self.resolve_client_ip(peer_ip, headers)
+        self._inc_metric("requests_total")
+
+        authed, key_bucket = self._authenticate(headers)
+        if not authed:
+            self._inc_metric("auth_failures_total")
+            self._record_audit("auth_failed", client_ip, False)
+            return self._json_response(401, {"error": "Unauthorized"}), client_ip, 0
+
+        allowed, remaining = self.rate_limiter.is_allowed(client_ip)
+        key_allowed, key_rem = self.per_key_limiter.is_allowed(key_bucket)
+        if not (allowed and key_allowed):
+            self._inc_metric("rate_limited_total")
+            self._record_audit("rate_limited", client_ip, False, key_bucket)
+            return (
+                self._json_response(
+                    429,
+                    {"error": "Rate limit exceeded"},
+                    extra_headers=[("Retry-After", str(RATE_WINDOW))],
+                ),
+                client_ip,
+                0,
+            )
+        return None, client_ip, min(remaining, key_rem)
+
     def handle_get(
-        self, path: str, headers: Dict[str, str], client_ip: str
+        self, path: str, headers: Dict[str, str], peer_ip: str
     ) -> Tuple[int, List[Tuple[str, str]], bytes]:
-        if path == "/health":
+        clean_path = path.split("?", 1)[0]
+        client_ip = self.resolve_client_ip(peer_ip, headers)
+        if clean_path == "/health":
             return self._json_response(
                 200,
                 {
@@ -160,18 +230,29 @@ class _McpGatewayCore:
                     "uptime_seconds": round(time.time() - self.start_time, 2),
                 },
             )
-        if path == "/ready":
+        if clean_path == "/ready":
             return self._json_response(200, {"ready": True, "version": VERSION})
-        if path == "/metrics":
+        if clean_path == "/metrics":
+            if self.require_auth_for_metrics:
+                authed, _ = self._authenticate(headers)
+                if not (self._has_credentials_configured() and authed):
+                    self._inc_metric("auth_failures_total")
+                    self._record_audit("metrics_auth_failed", client_ip, False)
+                    return self._json_response(401, {"error": "Unauthorized"})
+            with self._lock:
+                req_tot = self.metrics["requests_total"]
+                auth_fail = self.metrics["auth_failures_total"]
+                rate_lim = self.metrics["rate_limited_total"]
+                audit_cnt = len(self.audit_log)
             body = (
                 "# TYPE abir_guard_http_requests_total counter\n"
-                f"abir_guard_http_requests_total {self.metrics['requests_total']}\n"
+                f"abir_guard_http_requests_total {req_tot}\n"
                 "# TYPE abir_guard_auth_failures_total counter\n"
-                f"abir_guard_auth_failures_total {self.metrics['auth_failures_total']}\n"
+                f"abir_guard_auth_failures_total {auth_fail}\n"
                 "# TYPE abir_guard_rate_limited_total counter\n"
-                f"abir_guard_rate_limited_total {self.metrics['rate_limited_total']}\n"
+                f"abir_guard_rate_limited_total {rate_lim}\n"
                 "# TYPE abir_guard_audit_entries gauge\n"
-                f"abir_guard_audit_entries {len(self.audit_log)}\n"
+                f"abir_guard_audit_entries {audit_cnt}\n"
             ).encode("utf-8")
             hdrs = [
                 ("Content-Type", "text/plain; version=0.0.4; charset=utf-8"),
@@ -179,33 +260,20 @@ class _McpGatewayCore:
                 *_SECURITY_HEADERS,
             ]
             return 200, hdrs, body
-        if path == "/audit":
+        if clean_path == "/audit":
             authed, _ = self._authenticate(headers)
             if self._has_credentials_configured() and authed:
-                return self._json_response(200, {"log": list(self.audit_log)[-100:]})
-            self.metrics["auth_failures_total"] += 1
+                with self._lock:
+                    entries = list(self.audit_log)[-100:]
+                return self._json_response(200, {"log": entries})
+            self._inc_metric("auth_failures_total")
             self._record_audit("audit_auth_failed", client_ip, False)
             return self._json_response(401, {"error": "Unauthorized"})
         return self._rpc_error(-32601, "Method not found")
 
-    def handle_post(
-        self, headers: Dict[str, str], body: bytes, client_ip: str
+    def dispatch_post_body(
+        self, body: bytes, client_ip: str, remaining: int
     ) -> Tuple[int, List[Tuple[str, str]], bytes]:
-        self.metrics["requests_total"] += 1
-        authed, key_bucket = self._authenticate(headers)
-        if not authed:
-            self.metrics["auth_failures_total"] += 1
-            self._record_audit("auth_failed", client_ip, False)
-            return self._json_response(401, {"error": "Unauthorized"})
-
-        allowed, remaining = self.rate_limiter.is_allowed(client_ip)
-        key_allowed, key_rem = self.per_key_limiter.is_allowed(key_bucket)
-        if not (allowed and key_allowed):
-            self.metrics["rate_limited_total"] += 1
-            self._record_audit("rate_limited", client_ip, False, key_bucket)
-            return self._json_response(429, {"error": "Rate limit exceeded"})
-        remaining = min(remaining, key_rem)
-
         if len(body) > self.max_body:
             self._record_audit("body_too_large", client_ip, False, f"size={len(body)}")
             return self._json_response(
@@ -235,16 +303,6 @@ class _McpGatewayCore:
             extra_headers=[("X-RateLimit-Remaining", str(remaining))],
         )
 
-    def handle_request(
-        self, method: str, path: str, headers: Dict[str, str], body: bytes, client_ip: str
-    ) -> Tuple[int, List[Tuple[str, str]], bytes]:
-        m = method.upper()
-        if m == "GET":
-            return self.handle_get(path, headers, client_ip)
-        if m == "POST":
-            return self.handle_post(headers, body, client_ip)
-        return self._json_response(405, {"error": "Method Not Allowed"})
-
 
 def _normalize_wsgi_headers(environ: Dict[str, Any]) -> Dict[str, str]:
     headers: Dict[str, str] = {}
@@ -267,6 +325,9 @@ def create_wsgi_app(
     per_key_rate_limit: Optional[int] = None,
     max_body: int = MAX_BODY_SIZE,
     mcp_server: Optional[McpServer] = None,
+    trusted_proxy_ips: Optional[Iterable[str]] = None,
+    request_timeout: float = DEFAULT_SOCKET_TIMEOUT,
+    require_auth_for_metrics: bool = False,
 ) -> Callable[[Dict[str, Any], Callable[..., Any]], Iterable[bytes]]:
     """Build a PEP 3333 WSGI callable for gunicorn / uWSGI deployments."""
     core = _McpGatewayCore(
@@ -277,35 +338,73 @@ def create_wsgi_app(
         per_key_rate_limit=per_key_rate_limit,
         max_body=max_body,
         mcp_server=mcp_server,
+        trusted_proxy_ips=trusted_proxy_ips,
+        request_timeout=request_timeout,
+        require_auth_for_metrics=require_auth_for_metrics,
     )
 
     def wsgi_app(environ: Dict[str, Any], start_response: Callable[..., Any]) -> Iterable[bytes]:
-        method = str(environ.get("REQUEST_METHOD", "GET"))
+        method = str(environ.get("REQUEST_METHOD", "GET")).upper()
         path = str(environ.get("PATH_INFO", "/"))
-        client_ip = str(environ.get("REMOTE_ADDR", "unknown"))
+        peer_ip = str(environ.get("REMOTE_ADDR", "unknown"))
         headers = _normalize_wsgi_headers(environ)
 
-        body = b""
-        if method.upper() == "POST":
-            try:
-                content_length = int(environ.get("CONTENT_LENGTH") or 0)
-            except ValueError:
-                status, resp_headers, resp_body = core._rpc_error(-32600, "Invalid Content-Length")
-                start_response(_STATUS_TEXT.get(status, f"{status} Error"), resp_headers)
-                return [resp_body]
-            if content_length > core.max_body:
-                status, resp_headers, resp_body = core._json_response(
-                    413, {"error": {"code": 413, "message": "Request body too large (max 1MB)"}}
-                )
-                start_response(_STATUS_TEXT[status], resp_headers)
-                return [resp_body]
-            wsgi_input = environ.get("wsgi.input")
-            if wsgi_input is not None and content_length > 0:
-                body = wsgi_input.read(content_length)
+        if method == "GET":
+            status, resp_headers, resp_body = core.handle_get(path, headers, peer_ip)
+            start_response(_STATUS_TEXT.get(status, f"{status} Error"), resp_headers)
+            return [resp_body]
 
-        status, resp_headers, resp_body = core.handle_request(
-            method, path, headers, body, client_ip
+        if method != "POST":
+            status, resp_headers, resp_body = core._json_response(
+                405, {"error": "Method Not Allowed"}
+            )
+            start_response(_STATUS_TEXT[status], resp_headers)
+            return [resp_body]
+
+        # Enforce auth and rate limits BEFORE reading body bytes
+        denied, client_ip, remaining = core.authorize_and_rate_limit(headers, peer_ip)
+        if denied is not None:
+            status, resp_headers, resp_body = denied
+            start_response(_STATUS_TEXT.get(status, f"{status} Error"), resp_headers)
+            return [resp_body]
+
+        if headers.get("transfer-encoding", "").lower().strip() == "chunked":
+            status, resp_headers, resp_body = core._json_response(
+                400, {"error": {"code": 400, "message": "Chunked encoding unsupported"}}
+            )
+            start_response(_STATUS_TEXT[status], resp_headers)
+            return [resp_body]
+
+        try:
+            content_length = int(environ.get("CONTENT_LENGTH") or 0)
+        except ValueError:
+            status, resp_headers, resp_body = core._json_response(
+                400, {"error": {"code": 400, "message": "Invalid Content-Length"}}
+            )
+            start_response(_STATUS_TEXT[status], resp_headers)
+            return [resp_body]
+
+        if content_length < 0:
+            status, resp_headers, resp_body = core._json_response(
+                400, {"error": {"code": 400, "message": "Negative Content-Length not allowed"}}
+            )
+            start_response(_STATUS_TEXT[status], resp_headers)
+            return [resp_body]
+
+        if content_length > core.max_body:
+            status, resp_headers, resp_body = core._json_response(
+                413, {"error": {"code": 413, "message": "Request body too large (max 1MB)"}}
+            )
+            start_response(_STATUS_TEXT[status], resp_headers)
+            return [resp_body]
+
+        wsgi_input = environ.get("wsgi.input")
+        body = (
+            wsgi_input.read(content_length)
+            if wsgi_input is not None and content_length > 0
+            else b""
         )
+        status, resp_headers, resp_body = core.dispatch_post_body(body, client_ip, remaining)
         start_response(_STATUS_TEXT.get(status, f"{status} Error"), resp_headers)
         return [resp_body]
 
@@ -321,8 +420,15 @@ def create_asgi_app(
     per_key_rate_limit: Optional[int] = None,
     max_body: int = MAX_BODY_SIZE,
     mcp_server: Optional[McpServer] = None,
+    trusted_proxy_ips: Optional[Iterable[str]] = None,
+    request_timeout: float = DEFAULT_SOCKET_TIMEOUT,
+    require_auth_for_metrics: bool = False,
 ) -> Callable[
-    [Dict[str, Any], Callable[..., Awaitable[Dict[str, Any]]], Callable[..., Awaitable[None]]],
+    [
+        Dict[str, Any],
+        Callable[[], Awaitable[Dict[str, Any]]],
+        Callable[[Dict[str, Any]], Awaitable[None]],
+    ],
     Awaitable[None],
 ]:
     """Build an ASGI 3.0 async callable for uvicorn / hypercorn deployments."""
@@ -334,6 +440,9 @@ def create_asgi_app(
         per_key_rate_limit=per_key_rate_limit,
         max_body=max_body,
         mcp_server=mcp_server,
+        trusted_proxy_ips=trusted_proxy_ips,
+        request_timeout=request_timeout,
+        require_auth_for_metrics=require_auth_for_metrics,
     )
 
     async def asgi_app(
@@ -343,37 +452,60 @@ def create_asgi_app(
     ) -> None:
         if scope.get("type") != "http":
             return
-        method = str(scope.get("method", "GET"))
+        method = str(scope.get("method", "GET")).upper()
         path = str(scope.get("path", "/"))
         client = scope.get("client")
-        client_ip = str(client[0]) if isinstance(client, (list, tuple)) and client else "unknown"
+        peer_ip = str(client[0]) if isinstance(client, (list, tuple)) and client else "unknown"
         headers = {
             k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers", ())
         }
 
-        body = b""
-        if method.upper() == "POST":
-            chunks: List[bytes] = []
-            total = 0
-            more_body = True
-            while more_body:
-                event = await receive()
-                if event.get("type") == "http.disconnect":
-                    return
-                chunk = bytes(event.get("body", b""))
-                total += len(chunk)
-                if total > core.max_body:
-                    status, resp_headers, resp_body = core._json_response(
-                        413, {"error": {"code": 413, "message": "Request body too large (max 1MB)"}}
-                    )
-                    await _send_asgi(send, status, resp_headers, resp_body)
-                    return
-                chunks.append(chunk)
-                more_body = bool(event.get("more_body", False))
-            body = b"".join(chunks)
+        if method == "GET":
+            status, resp_headers, resp_body = core.handle_get(path, headers, peer_ip)
+            await _send_asgi(send, status, resp_headers, resp_body)
+            return
 
-        status, resp_headers, resp_body = core.handle_request(
-            method, path, headers, body, client_ip
+        if method != "POST":
+            status, resp_headers, resp_body = core._json_response(
+                405, {"error": "Method Not Allowed"}
+            )
+            await _send_asgi(send, status, resp_headers, resp_body)
+            return
+
+        # Enforce auth and rate limits BEFORE draining/buffering ASGI body events
+        denied, client_ip, remaining = core.authorize_and_rate_limit(headers, peer_ip)
+        if denied is not None:
+            status, resp_headers, resp_body = denied
+            await _send_asgi(send, status, resp_headers, resp_body)
+            return
+
+        chunks: List[bytes] = []
+        total = 0
+        more_body = True
+        while more_body:
+            try:
+                event = await asyncio.wait_for(receive(), timeout=core.request_timeout)
+            except asyncio.TimeoutError:
+                status, resp_headers, resp_body = core._rpc_error(
+                    -32700, "Request body timed out", status=400
+                )
+                await _send_asgi(send, status, resp_headers, resp_body)
+                return
+            if event.get("type") == "http.disconnect":
+                return
+            chunk = bytes(event.get("body", b""))
+            total += len(chunk)
+            if total > core.max_body:
+                status, resp_headers, resp_body = core._json_response(
+                    413, {"error": {"code": 413, "message": "Request body too large (max 1MB)"}}
+                )
+                await _send_asgi(send, status, resp_headers, resp_body)
+                return
+            chunks.append(chunk)
+            more_body = bool(event.get("more_body", False))
+
+        status, resp_headers, resp_body = core.dispatch_post_body(
+            b"".join(chunks), client_ip, remaining
         )
         await _send_asgi(send, status, resp_headers, resp_body)
 

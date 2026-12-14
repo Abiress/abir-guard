@@ -3,7 +3,7 @@
 **Organization:** Artificial Quantum Dyson Intelligence Private Limited ([AQDI](https://aqdi.world)), India  
 **Project Creator:** Abir Maheshwari (Founder & Managing Director, AQDI)  
 **Repository:** https://github.com/Abiress/abir-guard  
-**Package Version:** `v4.3.1` (`master`)
+**Package Version:** `v4.3.2` (`master`)
 **Suggested External Review Order:** Start with **Core `Vault` + KEM lifecycle + MCP gateway** (`P0` headline product), then inspect `NewPQCVault` / `NoblePQCProvider` / experimental domain primitives (`MerkleOtsSigner`, `GF(251)`, `GF(256)`, `TESLA`).
 
 ---

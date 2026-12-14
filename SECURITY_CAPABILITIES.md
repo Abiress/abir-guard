@@ -1,7 +1,7 @@
 # Security Capabilities Classification Matrix
 
 **Organization:** Artificial Quantum Dyson Intelligence Private Limited ([AQDI](https://aqdi.world))  
-**Repository:** https://github.com/Abiress/abir-guard · **Version:** `v4.3.1`
+**Repository:** https://github.com/Abiress/abir-guard · **Version:** `v4.3.2`
 
 Classification levels follow strict engineering transparency:
 - `IMPLEMENTED AND TESTED` — Real cryptographic or protocol logic backed by automated tests in CI/local verification.

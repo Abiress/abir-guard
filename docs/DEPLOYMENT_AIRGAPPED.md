@@ -14,7 +14,7 @@
 On an internet-connected build staging host matching target OS/Python ABI:
 
 ```bash
-pip download "abir-guard==4.3.1" "pqcrypto>=1.0.0" -d ./wheelhouse
+pip download "abir-guard==4.3.2" "pqcrypto>=1.0.0" -d ./wheelhouse
 (cd ./wheelhouse && sha256sum *.whl *.tar.gz > SHA256SUMS.txt)
 ```
 

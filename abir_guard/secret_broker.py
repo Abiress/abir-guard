@@ -64,9 +64,12 @@ class SecretBroker:
             raise ValueError("SecretBroker signing_key must be at least 32 bytes")
         self._stored_secrets: Dict[str, Ciphertext] = {}
         self._revoked_jtis: Set[str] = set()
+        self._spent_jtis: Set[str] = set()
 
     def register_secret(self, secret_id: str, raw_secret: bytes) -> None:
-        """Encrypt and store raw secret inside Vault; never returned to agents."""
+        """Encrypt and store raw secret inside Vault; check CRL before generating keys."""
+        if self.vault._crl.is_revoked(secret_id):
+            raise ValueError(f"Key '{secret_id}' has been revoked")
         self.vault.generate_keypair(secret_id)
         ct = self.vault.store(secret_id, raw_secret)
         self._stored_secrets[secret_id] = ct
@@ -146,11 +149,33 @@ class SecretBroker:
         expected_audience: str,
         required_scope: str,
         now: Optional[int] = None,
+        single_use: bool = True,
     ) -> None:
+        # 1. Authenticate HMAC signature FIRST before checking CRL/claims or logging secret_key_id
+        msg = self._canonical_claims(
+            jti=token.jti,
+            sub=token.sub,
+            aud=token.aud,
+            scope=token.scope,
+            secret_key_id=token.secret_key_id,
+            exp=token.exp,
+        )
+        expected_sig = hmac.new(self._signing_key, msg, hashlib.sha256).digest()
+        try:
+            provided_sig = base64.b64decode(token.signature_b64)
+        except Exception as exc:
+            raise CapabilityTokenError("Malformed capability signature") from exc
+        if not hmac.compare_digest(expected_sig, provided_sig):
+            self.vault.audit.log("broker_use_denied", "", False, "signature invalid")
+            raise CapabilityTokenError("Invalid capability token signature")
+
+        # 2. Enforce replay, revocation, expiry, audience, and scope checks cleanly
         current = int(time.time()) if now is None else now
-        if token.jti in self._revoked_jtis:
-            self.vault.audit.log("broker_use_denied", token.secret_key_id, False, "token revoked")
-            raise CapabilityTokenError("Capability token has been revoked")
+        if token.jti in self._revoked_jtis or (single_use and token.jti in self._spent_jtis):
+            self.vault.audit.log(
+                "broker_use_denied", token.secret_key_id, False, "token revoked/replayed"
+            )
+            raise CapabilityTokenError("Capability token has been revoked or already redeemed")
         if self.vault._crl.is_revoked(token.secret_key_id):
             self.vault.audit.log(
                 "broker_use_denied", token.secret_key_id, False, "underlying key revoked"
@@ -167,25 +192,8 @@ class SecretBroker:
         if required_scope not in token.scope.split():
             self.vault.audit.log("broker_use_denied", token.secret_key_id, False, "scope denied")
             raise CapabilityTokenError(f"Scope '{required_scope}' not granted")
-
-        msg = self._canonical_claims(
-            jti=token.jti,
-            sub=token.sub,
-            aud=token.aud,
-            scope=token.scope,
-            secret_key_id=token.secret_key_id,
-            exp=token.exp,
-        )
-        expected_sig = hmac.new(self._signing_key, msg, hashlib.sha256).digest()
-        try:
-            provided_sig = base64.b64decode(token.signature_b64)
-        except Exception as exc:
-            raise CapabilityTokenError("Malformed capability signature") from exc
-        if not hmac.compare_digest(expected_sig, provided_sig):
-            self.vault.audit.log(
-                "broker_use_denied", token.secret_key_id, False, "signature invalid"
-            )
-            raise CapabilityTokenError("Invalid capability token signature")
+        if single_use:
+            self._spent_jtis.add(token.jti)
 
     def execute_with_capability(
         self,
@@ -195,6 +203,7 @@ class SecretBroker:
         required_scope: str,
         operation: Callable[[bytes], Any],
         now: Optional[int] = None,
+        single_use: bool = False,
     ) -> Any:
         """Verify capability, transiently decrypt secret, execute callback, and audit use."""
         self._verify_token(
@@ -202,6 +211,7 @@ class SecretBroker:
             expected_audience=expected_audience,
             required_scope=required_scope,
             now=now,
+            single_use=single_use,
         )
         ct = self._stored_secrets.get(token.secret_key_id)
         if ct is None:

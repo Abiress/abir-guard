@@ -15,7 +15,7 @@ abstract: >
   AI agent memory, MCP servers, satellite communications, and smart-grid telemetry across
   Python, Rust, Go (stdlib crypto/mlkem + circl ML-DSA), and JavaScript/TypeScript (@noble/post-quantum).
 license: MIT
-version: 4.3.1
+version: 4.3.2
 date-released: 2026-12-14
 url: "https://aqdi.world"
 repository-code: "https://github.com/Abiress/abir-guard"

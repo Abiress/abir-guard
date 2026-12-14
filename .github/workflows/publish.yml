@@ -82,6 +82,7 @@ jobs:
         run: cargo verify-package
 
       - name: Publish to crates.io
+        if: ${{ secrets.CRATES_IO_TOKEN != '' }}
         run: cargo publish --locked --token "${CRATES_TOKEN}"
         env:
           CRATES_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
@@ -107,6 +108,7 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       - name: Install, test, and publish with provenance
+        if: ${{ secrets.NODE_AUTH_TOKEN != '' }}
         working-directory: sdk/js
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NODE_AUTH_TOKEN }}

@@ -4,6 +4,18 @@ All notable changes to Abir-Guard are documented in this file. The format is bas
 
 ---
 
+## [4.3.2] - 2026-12-14
+
+### Security Fixes & Hardening (Internal Red-Team Assessment)
+
+- **CRITICAL — `Vault.retrieve()` >300s Self-DoS Fixed (`abir_guard/__init__.py`, `abir_guard/attestation.py`):** Refresh aging valid attestation challenges automatically past 240s so long-running `Vault`/`McpServer`/`SecretBroker` processes remain operational while keeping fail-closed rejection on tampered proofs, whitelisted `IntegrityProof` fields against arbitrary `setattr`, and pruned stale challenges.
+- **CRITICAL — Non-Blocking Worker TLS Handshakes (`abir_guard/mcp_http.py`):** Switched TLS server sockets to `do_handshake_on_connect=False` and executed `do_handshake()` under per-socket timeout inside bounded worker threads, eliminating single-socket acceptor deadlocks.
+- **HIGH — mTLS + Bearer/OAuth2 Combined Enforcement (`abir_guard/mcp_http.py`):** Fixed `_authenticate()` OR-fallback so configuring `ssl_ca_cert` alongside `api_key` or `oauth2_validator` enforces both peer cert verification and Bearer/OAuth2 validation (never falling through on bad/missing Bearer tokens), isolated rate-limit buckets by client cert SHA-256, and guarded OAuth `nbf` and `bool`/`NaN`/`Infinity` `exp` values.
+- **HIGH — Hybrid KDF, Profile Wiring, FIPS Per-Message KEM & Thread Safety (`abir_guard/__init__.py`, `abir_guard/ml_kem.py`, `src/quantum_kernel.rs`):** Wired `HybridKem.encapsulate`/`decapsulate` through `HKDF-SHA384` `derive_transcript_key()`, propagated profile KDF hashes into `Vault`/`HybridEncryptor`, preserved per-message ephemeral KEM encapsulation in `Vault(fips_mode=True)`, restored `v1` post-rotation key lookup and `is_expired` rotation triggers, added `RLock` synchronization to `Vault`/`AuditLogger`/`McpHttpHandler`, and replaced watchdog `panic!` in Rust `src/quantum_kernel.rs` to prevent `Mutex` poisoning.
+- **HIGH — `SignedAuditLog`, `StdioSandboxRunner`, `ToolManifestRegistry`, `SecretBroker` & `mcp_asgi` Hardening (`abir_guard/audit_siem.py`, `abir_guard/mcp_security.py`, `abir_guard/secret_broker.py`, `abir_guard/mcp_asgi.py`):** Persisted/reloaded `SignedAuditLog` keypairs across sessions and verified log integrity on open with escaped CEF fields; added `screen_tool_metadata()` (`NFKC`, confusable folding, `Cf`/control checks, recursive `input_schema` screening) and `allow_repin=False`; rejected unlisted path-qualified executables and unsafe `PATH`/`LD_*`/`DYLD_*`/`PYTHON*`/`NODE_OPTIONS` overrides in STDIO helpers; enforced signature-first verification and optional single-use `jti` replay protection in `SecretBroker`; and updated `mcp_asgi` to authenticate & rate-limit before body buffering and reject negative `Content-Length`.
+
+---
+
 ## [4.3.1] - 2026-12-14
 
 ### Added & Changed (ASGI/WSGI Gateway, JS/Go Parity & Release Hygiene)

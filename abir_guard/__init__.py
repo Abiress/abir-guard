@@ -25,6 +25,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 import warnings
 from dataclasses import asdict, dataclass, field
@@ -36,7 +37,7 @@ from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-VERSION = "4.3.1"
+VERSION = "4.3.2"
 DOMAIN = b"Abir-Guard-Hybrid-2026"
 
 # Input validation constants
@@ -111,51 +112,57 @@ def _build_envelope_aad(
 
 
 class AuditLogger:
-    """Tamper-evident audit log with hash chaining"""
+    """Tamper-evident audit log with thread-safe hash chaining."""
 
     def __init__(self) -> None:
         self._entries: List[dict] = []
+        self._lock = threading.RLock()
 
     def log(self, action: str, key_id: str = "", success: bool = True, details: str = "") -> None:
-        entry = {
-            "ts": time.time(),
-            "action": action,
-            "key_id": key_id,
-            "ok": success,
-            "details": details,
-        }
-        # Hash chain: include hash of previous entry
-        if self._entries:
-            prev_hash = hashlib.sha256(
-                json.dumps(self._entries[-1], sort_keys=True).encode()
-            ).hexdigest()
-            entry["prev_hash"] = prev_hash
-        entry["hash"] = hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()
-        self._entries.append(entry)
+        with self._lock:
+            entry = {
+                "ts": time.time(),
+                "action": action,
+                "key_id": key_id,
+                "ok": success,
+                "details": details,
+            }
+            # Hash chain: include hash of previous entry
+            if self._entries:
+                prev_hash = hashlib.sha256(
+                    json.dumps(self._entries[-1], sort_keys=True).encode()
+                ).hexdigest()
+                entry["prev_hash"] = prev_hash
+            entry["hash"] = hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()
+            self._entries.append(entry)
 
     def verify_integrity(self) -> bool:
         """Verify hash chain integrity. Returns False if tampering detected."""
-        for i, entry in enumerate(self._entries):
-            # First entry must have no prev_hash (genesis entry).
-            # If it does, the beginning of the chain was truncated.
-            if i == 0 and "prev_hash" in entry:
-                return False
-            # Recompute hash
-            check = entry.copy()
-            check.pop("hash", None)
-            expected = hashlib.sha256(json.dumps(check, sort_keys=True).encode()).hexdigest()
-            if entry.get("hash") != expected:
-                return False
-            # Verify chain link
-            if i > 0:
-                prev = self._entries[i - 1]
-                prev_hash = hashlib.sha256(json.dumps(prev, sort_keys=True).encode()).hexdigest()
-                if entry.get("prev_hash") != prev_hash:
+        with self._lock:
+            for i, entry in enumerate(self._entries):
+                # First entry must have no prev_hash (genesis entry).
+                # If it does, the beginning of the chain was truncated.
+                if i == 0 and "prev_hash" in entry:
                     return False
-        return True
+                # Recompute hash
+                check = entry.copy()
+                check.pop("hash", None)
+                expected = hashlib.sha256(json.dumps(check, sort_keys=True).encode()).hexdigest()
+                if entry.get("hash") != expected:
+                    return False
+                # Verify chain link
+                if i > 0:
+                    prev = self._entries[i - 1]
+                    prev_hash = hashlib.sha256(
+                        json.dumps(prev, sort_keys=True).encode()
+                    ).hexdigest()
+                    if entry.get("prev_hash") != prev_hash:
+                        return False
+            return True
 
     def get_entries(self, limit: int = 100) -> List[dict]:
-        return self._entries[-limit:]
+        with self._lock:
+            return list(self._entries[-limit:])
 
 
 # Export classes for LangChain/CrewAI
@@ -312,15 +319,105 @@ class HybridEncryptor:
     Public keys never expose secret key material.
     """
 
-    def __init__(self, use_pq: bool = False, require_pq: bool = False) -> None:
+    def __init__(
+        self, use_pq: bool = False, require_pq: bool = False, kdf_hash: str = "sha256"
+    ) -> None:
         self.key_size = 32
         self.use_pq = use_pq
         self.require_pq = require_pq
+        self.kdf_hash = kdf_hash.lower()
         self._kem = None
         if use_pq or require_pq:
             from .ml_kem import HybridKem
 
             self._kem = HybridKem(require_pq=require_pq)
+
+    def _hkdf_algorithm(self) -> hashes.HashAlgorithm:
+        if self.kdf_hash in ("sha384", "hkdf-sha384"):
+            return hashes.SHA384()
+        if self.kdf_hash in ("sha512", "hkdf-sha512"):
+            return hashes.SHA512()
+        return hashes.SHA256()
+
+    def encapsulate_aes_key(
+        self, public_key: KeyPair, *, ephemeral_kem: bool = False, envelope_version: int = 2
+    ) -> Tuple[bytes, Optional[str]]:
+        """Establish a 32-byte AES-256-GCM key via per-message KEM or stored secret."""
+        kem_ct_b64: Optional[str] = None
+        shared_secret = public_key._shared
+
+        if ephemeral_kem:
+            pk_bytes = base64.b64decode(public_key.public_key)
+            if self._kem is not None:
+                kem_ct, shared_secret = self._kem.encapsulate(pk_bytes)
+                kem_ct_b64 = base64.b64encode(kem_ct).decode()
+            elif len(pk_bytes) == 32:
+                recipient_pk = x25519.X25519PublicKey.from_public_bytes(pk_bytes)
+                eph_sk = x25519.X25519PrivateKey.generate()
+                eph_pk_bytes = eph_sk.public_key().public_bytes_raw()
+                raw_shared = eph_sk.exchange(recipient_pk)
+                kem_info = (
+                    b"Abir-Guard-X25519-KEM-v2|" + pk_bytes + eph_pk_bytes
+                    if envelope_version >= 2
+                    else b"kem-shared-secret"
+                )
+                shared_secret = HKDF(
+                    algorithm=self._hkdf_algorithm(),
+                    length=32,
+                    salt=b"Abir-Guard-PQC-2026",
+                    info=kem_info,
+                    backend=default_backend(),
+                ).derive(raw_shared)
+                kem_ct_b64 = base64.b64encode(eph_pk_bytes).decode()
+            else:
+                raise ValueError(
+                    f"ephemeral_kem requested without PQ KEM ({len(pk_bytes)}-byte key)"
+                )
+
+        aes_key = HKDF(
+            algorithm=self._hkdf_algorithm(),
+            length=32,
+            salt=DOMAIN,
+            info=b"aes-key",
+            backend=default_backend(),
+        ).derive(shared_secret)
+        return aes_key, kem_ct_b64
+
+    def decapsulate_aes_key(self, ciphertext: Ciphertext, secret_key: bytes) -> bytes:
+        """Recover the 32-byte AES-256-GCM key from a ciphertext envelope."""
+        shared_secret = secret_key
+        if ciphertext.kem_ciphertext:
+            kem_ct = base64.b64decode(ciphertext.kem_ciphertext)
+            if self._kem is not None:
+                shared_secret = self._kem.decapsulate(kem_ct, secret_key)
+            else:
+                sk = x25519.X25519PrivateKey.from_private_bytes(secret_key)
+                eph_pk = x25519.X25519PublicKey.from_public_bytes(kem_ct)
+                recipient_pk_bytes = sk.public_key().public_bytes_raw()
+                raw_shared = sk.exchange(eph_pk)
+                kem_info = (
+                    b"Abir-Guard-X25519-KEM-v2|" + recipient_pk_bytes + kem_ct
+                    if ciphertext.envelope_version >= 2
+                    else b"kem-shared-secret"
+                )
+                shared_secret = HKDF(
+                    algorithm=self._hkdf_algorithm(),
+                    length=32,
+                    salt=b"Abir-Guard-PQC-2026",
+                    info=kem_info,
+                    backend=default_backend(),
+                ).derive(raw_shared)
+
+        return cast(
+            bytes,
+            HKDF(
+                algorithm=self._hkdf_algorithm(),
+                length=32,
+                salt=DOMAIN,
+                info=b"aes-key",
+                backend=default_backend(),
+            ).derive(shared_secret),
+        )
 
     def generate_keypair(self) -> Tuple[KeyPair, bytes]:
         """Generate an asymmetric keypair and isolated 32-byte envelope secret."""
@@ -352,42 +449,9 @@ class HybridEncryptor:
         envelope_version: int = 2,
     ) -> Ciphertext:
         """Encrypt with per-message ephemeral KEM or keypair secret and v2 metadata AAD."""
-        kem_ct_b64: Optional[str] = None
-        shared_secret = public_key._shared
-
-        if ephemeral_kem:
-            pk_bytes = base64.b64decode(public_key.public_key)
-            if self._kem is not None:
-                kem_ct, shared_secret = self._kem.encapsulate(pk_bytes)
-                kem_ct_b64 = base64.b64encode(kem_ct).decode()
-            elif len(pk_bytes) == 32:
-                recipient_pk = x25519.X25519PublicKey.from_public_bytes(pk_bytes)
-                eph_sk = x25519.X25519PrivateKey.generate()
-                eph_pk = eph_sk.public_key()
-                eph_pk_bytes = eph_pk.public_bytes_raw()
-                raw_shared = eph_sk.exchange(recipient_pk)
-                kem_info = (
-                    b"Abir-Guard-X25519-KEM-v2|" + pk_bytes + eph_pk_bytes
-                    if envelope_version >= 2
-                    else b"kem-shared-secret"
-                )
-                shared_secret = HKDF(
-                    algorithm=hashes.SHA256(),
-                    length=32,
-                    salt=b"Abir-Guard-PQC-2026",
-                    info=kem_info,
-                    backend=default_backend(),
-                ).derive(raw_shared)
-                kem_ct_b64 = base64.b64encode(eph_pk_bytes).decode()
-
-        hkdf = HKDF(
-            algorithm=hashes.SHA256(),
-            length=32,
-            salt=DOMAIN,
-            info=b"aes-key",
-            backend=default_backend(),
+        aes_key, kem_ct_b64 = self.encapsulate_aes_key(
+            public_key, ephemeral_kem=ephemeral_kem, envelope_version=envelope_version
         )
-        aes_key = hkdf.derive(shared_secret)
 
         nonce = secrets.token_bytes(12)
         aad = _build_envelope_aad(envelope_version, key_id, key_version, kem_ct_b64)
@@ -410,37 +474,7 @@ class HybridEncryptor:
 
     def decrypt(self, ciphertext: Ciphertext, secret_key: bytes) -> bytes:
         """Decrypt using decapsulated KEM secret (if present) or stored key."""
-        shared_secret = secret_key
-        if ciphertext.kem_ciphertext:
-            kem_ct = base64.b64decode(ciphertext.kem_ciphertext)
-            if self._kem is not None:
-                shared_secret = self._kem.decapsulate(kem_ct, secret_key)
-            else:
-                sk = x25519.X25519PrivateKey.from_private_bytes(secret_key)
-                eph_pk = x25519.X25519PublicKey.from_public_bytes(kem_ct)
-                recipient_pk_bytes = sk.public_key().public_bytes_raw()
-                raw_shared = sk.exchange(eph_pk)
-                kem_info = (
-                    b"Abir-Guard-X25519-KEM-v2|" + recipient_pk_bytes + kem_ct
-                    if ciphertext.envelope_version >= 2
-                    else b"kem-shared-secret"
-                )
-                shared_secret = HKDF(
-                    algorithm=hashes.SHA256(),
-                    length=32,
-                    salt=b"Abir-Guard-PQC-2026",
-                    info=kem_info,
-                    backend=default_backend(),
-                ).derive(raw_shared)
-
-        hkdf = HKDF(
-            algorithm=hashes.SHA256(),
-            length=32,
-            salt=DOMAIN,
-            info=b"aes-key",
-            backend=default_backend(),
-        )
-        aes_key = hkdf.derive(shared_secret)
+        aes_key = self.decapsulate_aes_key(ciphertext, secret_key)
 
         nonce = base64.b64decode(ciphertext.nonce)
         ct = base64.b64decode(ciphertext.ciphertext)
@@ -511,6 +545,7 @@ class Vault:
         global _CLASSICAL_DEFAULT_WARNED
         self.profile = None
         resolved_require_pq = False if require_pq is None else require_pq
+        resolved_kdf_hash = "sha256"
         if profile is not None:
             from .profiles import ProfileDowngradeError, get_profile
 
@@ -523,6 +558,10 @@ class Vault:
                         f"Profile {prof.profile_id} forbids classical fallback (require_pq=False)"
                     )
                 resolved_require_pq = True
+            if "384" in prof.kdf_algorithm.upper():
+                resolved_kdf_hash = "sha384"
+            elif "512" in prof.kdf_algorithm.upper():
+                resolved_kdf_hash = "sha512"
 
         if profile is None and not use_pq and not fips_mode and not _CLASSICAL_DEFAULT_WARNED:
             _CLASSICAL_DEFAULT_WARNED = True
@@ -534,7 +573,10 @@ class Vault:
                 stacklevel=2,
             )
 
-        self.encryptor = HybridEncryptor(use_pq=use_pq, require_pq=resolved_require_pq)
+        self._lock = threading.RLock()
+        self.encryptor = HybridEncryptor(
+            use_pq=use_pq, require_pq=resolved_require_pq, kdf_hash=resolved_kdf_hash
+        )
         self.keypairs: Dict[str, KeyPair] = {}
         self.secret_keys: Dict[str, bytes] = {}
         self._key_versions: Dict[str, Dict[int, bytes]] = {}
@@ -577,30 +619,34 @@ class Vault:
 
     def generate_keypair(self, key_id: str) -> Tuple[str, str]:
         """Generate versioned keypair for agent."""
-        key_id = validate_key_id(key_id)
-        kp, sk = self.encryptor.generate_keypair()
-        next_version = self._active_version.get(key_id, 0) + 1
-        self._key_versions.setdefault(key_id, {})[next_version] = sk
-        self._kem_secret_versions.setdefault(key_id, {})[next_version] = base64.b64decode(
-            kp.secret_key
-        )
-        self._active_version[key_id] = next_version
-        self.keypairs[key_id] = kp
-        self.secret_keys[key_id] = sk
-        self.audit.log("keygen", key_id, True, f"version={next_version}")
+        with self._lock:
+            key_id = validate_key_id(key_id)
+            kp, sk = self.encryptor.generate_keypair()
+            next_version = self._active_version.get(key_id, 0) + 1
+            self._key_versions.setdefault(key_id, {})[next_version] = sk
+            self._kem_secret_versions.setdefault(key_id, {})[next_version] = base64.b64decode(
+                kp.secret_key
+            )
+            self._active_version[key_id] = next_version
+            self.keypairs[key_id] = kp
+            self.secret_keys[key_id] = sk
+            self.audit.log("keygen", key_id, True, f"version={next_version}")
 
-        # Register key for rotation tracking
-        if self._rotation_mgr:
-            self._rotation_mgr.register_key(key_id)
+            # Register key for rotation tracking
+            if self._rotation_mgr:
+                self._rotation_mgr.register_key(key_id)
 
-        return kp.public_key, kp.secret_key
+            return kp.public_key, kp.secret_key
 
     def _rotate_key(self, key_id: str) -> None:
         """Rotate active key to a new version while retaining prior versions for decrypt."""
-        if key_id in self._canary_ids:
-            return  # Don't rotate canary keys
-        self.generate_keypair(key_id)
-        self.audit.log("key_rotation", key_id, True, f"version={self._active_version.get(key_id)}")
+        with self._lock:
+            if key_id in self._canary_ids:
+                return  # Don't rotate canary keys
+            self.generate_keypair(key_id)
+            self.audit.log(
+                "key_rotation", key_id, True, f"version={self._active_version.get(key_id)}"
+            )
 
     def enable_fips_mode(self) -> None:
         """Enable FIPS 140-3 compliance mode"""
@@ -638,172 +684,203 @@ class Vault:
         """Revoke a key in the vault CRL and remove its key material."""
         from .revocation import RevocationReason
 
-        key_id = validate_key_id(key_id)
-        reason_enum = RevocationReason(reason)
-        self._crl.revoke(key_id, reason_enum, revoked_by=revoked_by)
-        self.remove_keypair(key_id)
-        self.audit.log("revoke", key_id, True, reason)
+        with self._lock:
+            key_id = validate_key_id(key_id)
+            reason_enum = RevocationReason(reason)
+            self._crl.revoke(key_id, reason_enum, revoked_by=revoked_by)
+            self.remove_keypair(key_id)
+            self.audit.log("revoke", key_id, True, reason)
 
     def add_canary(self) -> str:
         """
         Plant a canary/honeypot key.
         If this key is ever used for decryption, it signals a breach.
         """
-        canary_id = f"__canary_{secrets.token_hex(8)}"
-        kp, sk = self.encryptor.generate_keypair()
-        self.keypairs[canary_id] = kp
-        self.secret_keys[canary_id] = sk
-        self._canary_ids.add(canary_id)
-        self.audit.log("canary_plant", canary_id, True)
-        return canary_id
+        with self._lock:
+            canary_id = f"__canary_{secrets.token_hex(8)}"
+            kp, sk = self.encryptor.generate_keypair()
+            self.keypairs[canary_id] = kp
+            self.secret_keys[canary_id] = sk
+            self._canary_ids.add(canary_id)
+            self.audit.log("canary_plant", canary_id, True)
+            return canary_id
 
     def check_canary(self) -> bool:
         """
         Check if any canary key has been accessed or removed.
         Returns True if breach detected.
         """
-        if self._canary_breached:
-            return True
-        for canary_id in list(self._canary_ids):
-            if canary_id not in self.keypairs:
-                self.audit.log(
-                    "canary_breach", canary_id, False, "Canary key removed — possible breach"
-                )
-                self._canary_breached = True
+        with self._lock:
+            if self._canary_breached:
                 return True
-        return False
+            for canary_id in list(self._canary_ids):
+                if canary_id not in self.keypairs:
+                    self.audit.log(
+                        "canary_breach", canary_id, False, "Canary key removed — possible breach"
+                    )
+                    self._canary_breached = True
+                    return True
+            return False
 
     def store(self, key_id: str, plaintext: bytes) -> Ciphertext:
         """Encrypt and store data"""
-        key_id = validate_key_id(key_id)
-        validate_data_size(plaintext)
+        with self._lock:
+            key_id = validate_key_id(key_id)
+            validate_data_size(plaintext)
 
-        if self._crl.is_revoked(key_id):
-            self.audit.log("encrypt", key_id, False, "Key is revoked")
-            raise ValueError(f"Key '{key_id}' has been revoked")
+            if self._crl.is_revoked(key_id):
+                self.audit.log("encrypt", key_id, False, "Key is revoked")
+                raise ValueError(f"Key '{key_id}' has been revoked")
 
-        if key_id in self._canary_ids:
-            self._canary_breached = True
-            self.audit.log("canary_access", key_id, False, "Attempted to store data in canary key")
+            if key_id in self._canary_ids:
+                self._canary_breached = True
+                self.audit.log(
+                    "canary_access", key_id, False, "Attempted to store data in canary key"
+                )
 
-        if key_id not in self.keypairs:
-            self.generate_keypair(key_id)
+            if key_id not in self.keypairs:
+                self.generate_keypair(key_id)
 
-        # Check key rotation before encrypt
-        if self._rotation_mgr and self._rotation_mgr.needs_rotation(key_id):
-            self._rotate_key(key_id)
+            # Rotate if usage/age/expiration demands it before encrypt
+            if self._rotation_mgr:
+                meta = self._rotation_mgr.get_metadata(key_id)
+                if self._rotation_mgr.needs_rotation(key_id) or (
+                    meta is not None and meta.is_expired
+                ):
+                    self._rotate_key(key_id)
 
-        active_version = self._active_version.get(key_id, 1)
+            active_version = self._active_version.get(key_id, 1)
 
-        # Use FIPS mode if enabled
-        if self.fips_mode and self._fips_encryptor:
-            key_bytes = self.secret_keys[key_id]
-            aad = _build_envelope_aad(2, key_id, active_version, None)
-            fips_result = self._fips_encryptor.encrypt(plaintext, key_bytes, aad=aad)
-            ct = Ciphertext(
-                nonce=base64.b64encode(fips_result["nonce"]).decode(),
-                ciphertext=base64.b64encode(fips_result["ciphertext"]).decode(),
-                auth_tag=base64.b64encode(fips_result["auth_tag"]).decode(),
-                key_id=key_id,
-                key_version=active_version,
-                envelope_version=2,
-            )
-        else:
-            ct = self.encryptor.encrypt(
-                plaintext,
-                self.keypairs[key_id],
-                ephemeral_kem=True,
-                key_id=key_id,
-                key_version=active_version,
-                envelope_version=2,
-            )
+            # Use FIPS mode if enabled while keeping per-message ephemeral KEM encapsulation
+            if self.fips_mode and self._fips_encryptor:
+                aes_key, kem_ct_b64 = self.encryptor.encapsulate_aes_key(
+                    self.keypairs[key_id], ephemeral_kem=True, envelope_version=2
+                )
+                aad = _build_envelope_aad(2, key_id, active_version, kem_ct_b64)
+                fips_result = self._fips_encryptor.encrypt(plaintext, aes_key, aad=aad)
+                ct = Ciphertext(
+                    nonce=base64.b64encode(fips_result["nonce"]).decode(),
+                    ciphertext=base64.b64encode(fips_result["ciphertext"]).decode(),
+                    auth_tag=base64.b64encode(fips_result["auth_tag"]).decode(),
+                    key_id=key_id,
+                    key_version=active_version,
+                    kem_ciphertext=kem_ct_b64,
+                    envelope_version=2,
+                )
+            else:
+                ct = self.encryptor.encrypt(
+                    plaintext,
+                    self.keypairs[key_id],
+                    ephemeral_kem=True,
+                    key_id=key_id,
+                    key_version=active_version,
+                    envelope_version=2,
+                )
 
-        self.audit.log("encrypt", key_id, True)
+            self.audit.log("encrypt", key_id, True)
 
-        # Track key usage for rotation
-        if self._rotation_mgr:
-            self._rotation_mgr.record_usage(key_id, "encrypt")
+            # Track key usage for rotation
+            if self._rotation_mgr:
+                self._rotation_mgr.record_usage(key_id, "encrypt")
 
-        return ct
+            return ct
 
     def retrieve(self, key_id: str, ciphertext: Ciphertext) -> bytes:
         """Decrypt and retrieve data"""
-        key_id = validate_key_id(key_id)
+        with self._lock:
+            key_id = validate_key_id(key_id)
 
-        if self._crl.is_revoked(key_id):
-            self.audit.log("decrypt", key_id, False, "Key is revoked")
-            raise ValueError(f"Key '{key_id}' has been revoked")
+            if self._crl.is_revoked(key_id):
+                self.audit.log("decrypt", key_id, False, "Key is revoked")
+                raise ValueError(f"Key '{key_id}' has been revoked")
 
-        if ciphertext.envelope_version >= 2 and ciphertext.key_id != key_id:
-            self.audit.log("decrypt", key_id, False, "Ciphertext v2 key_id mismatch or missing")
-            raise ValueError(
-                f"Ciphertext key_id mismatch: expected {key_id}, got {ciphertext.key_id!r}"
-            )
-        if ciphertext.key_id and ciphertext.key_id != key_id:
-            self.audit.log("decrypt", key_id, False, "Ciphertext key_id mismatch")
-            raise ValueError(
-                f"Ciphertext key_id mismatch: expected {key_id}, got {ciphertext.key_id}"
-            )
+            if ciphertext.envelope_version >= 2 and ciphertext.key_id != key_id:
+                self.audit.log("decrypt", key_id, False, "Ciphertext v2 key_id mismatch or missing")
+                raise ValueError(
+                    f"Ciphertext key_id mismatch: expected {key_id}, got {ciphertext.key_id!r}"
+                )
+            if ciphertext.key_id and ciphertext.key_id != key_id:
+                self.audit.log("decrypt", key_id, False, "Ciphertext key_id mismatch")
+                raise ValueError(
+                    f"Ciphertext key_id mismatch: expected {key_id}, got {ciphertext.key_id}"
+                )
 
-        if key_id not in self.secret_keys:
-            self.audit.log("decrypt", key_id, False, "Key not found")
-            raise ValueError(f"No keypair for {key_id}")
+            if key_id not in self.secret_keys:
+                self.audit.log("decrypt", key_id, False, "Key not found")
+                raise ValueError(f"No keypair for {key_id}")
 
-        if ciphertext.key_version is not None:
             versions = self._key_versions.get(key_id, {})
-            if ciphertext.key_version not in versions:
+            kem_versions = self._kem_secret_versions.get(key_id, {})
+            if ciphertext.key_version is not None:
+                if ciphertext.key_version not in versions:
+                    self.audit.log(
+                        "decrypt", key_id, False, f"Key version {ciphertext.key_version} not found"
+                    )
+                    raise ValueError(f"No key version {ciphertext.key_version} for {key_id}")
+                key_bytes = versions[ciphertext.key_version]
+                kem_sk_bytes = kem_versions.get(ciphertext.key_version)
+            elif ciphertext.envelope_version == 1 and 1 in versions:
+                key_bytes = versions[1]
+                kem_sk_bytes = kem_versions.get(1)
+            else:
+                key_bytes = self.secret_keys[key_id]
+                kem_sk_bytes = kem_versions.get(self._active_version.get(key_id, 1))
+
+            if key_id in self._canary_ids:
+                self._canary_breached = True
                 self.audit.log(
-                    "decrypt", key_id, False, f"Key version {ciphertext.key_version} not found"
+                    "canary_breach", key_id, False, "Canary key accessed — breach detected!"
                 )
-                raise ValueError(f"No key version {ciphertext.key_version} for {key_id}")
-            key_bytes = versions[ciphertext.key_version]
-            kem_sk_bytes = self._kem_secret_versions.get(key_id, {}).get(ciphertext.key_version)
-        else:
-            key_bytes = self.secret_keys[key_id]
-            kem_sk_bytes = self._kem_secret_versions.get(key_id, {}).get(
-                self._active_version.get(key_id, 1)
-            )
 
-        if key_id in self._canary_ids:
-            self._canary_breached = True
-            self.audit.log("canary_breach", key_id, False, "Canary key accessed — breach detected!")
+            # Refresh aging (valid) attestation challenge so >300s uptime never self-DoSes,
+            # while never masking tampered proofs or failing verify_proof checks.
+            if self._attestation_verifier:
+                if (
+                    self._integrity_proof.verify()
+                    and abs(time.time() - self._integrity_proof.timestamp) > 240
+                    and hasattr(self._attestation_verifier, "generate_challenge")
+                ):
+                    fresh_challenge = self._attestation_verifier.generate_challenge()
+                    self._integrity_proof.compute(fresh_challenge)
+                proof_dict = self._integrity_proof.to_dict()
+                if not self._attestation_verifier.verify_proof(proof_dict):
+                    self.audit.log(
+                        "attestation_failed", key_id, False, "Runtime integrity check failed"
+                    )
+                    raise ValueError("Runtime integrity check failed — possible tampering detected")
 
-        # Verify attestation before decrypt (fail closed on verification failure)
-        if self._attestation_verifier:
-            proof_dict = self._integrity_proof.to_dict()
-            if not self._attestation_verifier.verify_proof(proof_dict):
-                self.audit.log(
-                    "attestation_failed", key_id, False, "Runtime integrity check failed"
+            # Use FIPS mode if enabled
+            if self.fips_mode and self._fips_encryptor:
+                ct_bytes = base64.b64decode(ciphertext.ciphertext)
+                tag_bytes = base64.b64decode(ciphertext.auth_tag) if ciphertext.auth_tag else b""
+                nonce_bytes = base64.b64decode(ciphertext.nonce)
+                aad = _build_envelope_aad(
+                    ciphertext.envelope_version,
+                    ciphertext.key_id,
+                    ciphertext.key_version,
+                    ciphertext.kem_ciphertext,
                 )
-                raise ValueError("Runtime integrity check failed — possible tampering detected")
+                if ciphertext.kem_ciphertext:
+                    decrypt_secret = kem_sk_bytes if kem_sk_bytes else key_bytes
+                    fips_key = self.encryptor.decapsulate_aes_key(ciphertext, decrypt_secret)
+                else:
+                    fips_key = key_bytes
+                plaintext = self._fips_encryptor.decrypt(
+                    ct_bytes, tag_bytes, nonce_bytes, fips_key, aad=aad
+                )
+            else:
+                decrypt_secret = (
+                    kem_sk_bytes if (ciphertext.kem_ciphertext and kem_sk_bytes) else key_bytes
+                )
+                plaintext = self.encryptor.decrypt(ciphertext, decrypt_secret)
 
-        # Use FIPS mode if enabled
-        if self.fips_mode and self._fips_encryptor:
-            ct_bytes = base64.b64decode(ciphertext.ciphertext)
-            tag_bytes = base64.b64decode(ciphertext.auth_tag) if ciphertext.auth_tag else b""
-            nonce_bytes = base64.b64decode(ciphertext.nonce)
-            aad = _build_envelope_aad(
-                ciphertext.envelope_version,
-                ciphertext.key_id,
-                ciphertext.key_version,
-                ciphertext.kem_ciphertext,
-            )
-            plaintext = self._fips_encryptor.decrypt(
-                ct_bytes, tag_bytes, nonce_bytes, key_bytes, aad=aad
-            )
-        else:
-            decrypt_secret = (
-                kem_sk_bytes if (ciphertext.kem_ciphertext and kem_sk_bytes) else key_bytes
-            )
-            plaintext = self.encryptor.decrypt(ciphertext, decrypt_secret)
+            self.audit.log("decrypt", key_id, True)
 
-        self.audit.log("decrypt", key_id, True)
+            # Track key usage for rotation
+            if self._rotation_mgr:
+                self._rotation_mgr.record_usage(key_id, "decrypt")
 
-        # Track key usage for rotation
-        if self._rotation_mgr:
-            self._rotation_mgr.record_usage(key_id, "decrypt")
-
-        return plaintext
+            return plaintext
 
     def list_keypairs(self) -> list:
         """List all keypair IDs (excludes canary keys)"""
@@ -811,19 +888,20 @@ class Vault:
 
     def remove_keypair(self, key_id: str) -> None:
         """Delete keypair and all retained key versions."""
-        key_id = validate_key_id(key_id)
-        if key_id in self.keypairs:
-            del self.keypairs[key_id]
-        if key_id in self.secret_keys:
-            del self.secret_keys[key_id]
-        self._key_versions.pop(key_id, None)
-        self._kem_secret_versions.pop(key_id, None)
-        self._active_version.pop(key_id, None)
-        if key_id in self.cache:
-            del self.cache[key_id]
-        if self._rotation_mgr and hasattr(self._rotation_mgr, "_metadata"):
-            self._rotation_mgr._metadata.pop(key_id, None)
-        self.audit.log("delete_key", key_id, True)
+        with self._lock:
+            key_id = validate_key_id(key_id)
+            if key_id in self.keypairs:
+                del self.keypairs[key_id]
+            if key_id in self.secret_keys:
+                del self.secret_keys[key_id]
+            self._key_versions.pop(key_id, None)
+            self._kem_secret_versions.pop(key_id, None)
+            self._active_version.pop(key_id, None)
+            if key_id in self.cache:
+                del self.cache[key_id]
+            if self._rotation_mgr and hasattr(self._rotation_mgr, "_metadata"):
+                self._rotation_mgr._metadata.pop(key_id, None)
+            self.audit.log("delete_key", key_id, True)
 
     def clear_cache(self) -> None:
         """Clear memory cache"""

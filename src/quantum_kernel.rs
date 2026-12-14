@@ -338,11 +338,11 @@ impl HybridEncryptor {
         // Zeroize the AES key after use
         key.zeroize();
 
-        // Security Watchdog: detect side-channel timing attacks
+        // Experimental latency check: log anomaly rather than panicking and poisoning Vault Mutex
         let elapsed = start.elapsed().as_millis();
         if elapsed > HANDSHAKE_TIMEOUT_MS {
-            panic!(
-                "Security watchdog: encryption took {}ms (threshold: {}ms). Potential side-channel attack.",
+            eprintln!(
+                "Abir-Guard security watchdog notice: encryption took {}ms (threshold: {}ms)",
                 elapsed, HANDSHAKE_TIMEOUT_MS
             );
         }
