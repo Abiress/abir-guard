@@ -36,7 +36,7 @@ from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-VERSION = "4.2.0"
+VERSION = "4.2.1"
 DOMAIN = b"Abir-Guard-Hybrid-2026"
 
 # Input validation constants
@@ -412,6 +412,9 @@ class EntropyCollector:
         return h
 
 
+_CLASSICAL_DEFAULT_WARNED = False
+
+
 class Vault:
     """Zero-Copy Memory Vault with audit logging, revocation, attestation, and key rotation."""
 
@@ -422,6 +425,12 @@ class Vault:
         require_pq: bool = False,
         profile: Optional[str] = None,
     ) -> None:
+        """Initialize an agent memory vault.
+
+        Pass ``use_pq=True`` or ``profile="ABIR-GUARD-HYBRID"`` to enable post-quantum
+        key establishment and silence the once-per-process classical-default FutureWarning.
+        """
+        global _CLASSICAL_DEFAULT_WARNED
         self.profile = None
         if profile is not None:
             from .profiles import ProfileDowngradeError, get_profile
@@ -439,11 +448,13 @@ class Vault:
                         f"Profile {prof.profile_id} forbids classical fallback (require_pq=False)"
                     )
 
-        if profile is None and not use_pq and not fips_mode:
+        if profile is None and not use_pq and not fips_mode and not _CLASSICAL_DEFAULT_WARNED:
+            _CLASSICAL_DEFAULT_WARNED = True
             warnings.warn(
                 "Vault() currently defaults to classical X25519 key establishment; "
-                "pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. "
-                "Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.",
+                "pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security "
+                "and to silence this warning. Default will switch to hybrid ML-KEM-1024 + "
+                "X25519 in v5.0.",
                 FutureWarning,
                 stacklevel=2,
             )
@@ -732,8 +743,13 @@ class Vault:
 class McpServer:
     """MCP Protocol Server"""
 
-    def __init__(self, fips_mode: bool = False):
-        self.vault = Vault(fips_mode=fips_mode)
+    def __init__(
+        self,
+        fips_mode: bool = False,
+        use_pq: bool = False,
+        profile: Optional[str] = None,
+    ):
+        self.vault = Vault(fips_mode=fips_mode, use_pq=use_pq, profile=profile)
 
     def handle(self, request: dict) -> dict:
         """Handle MCP request"""

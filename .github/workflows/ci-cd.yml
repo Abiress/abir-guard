@@ -11,11 +11,17 @@ jobs:
   # ─── Python Tests ───
   test-python:
     runs-on: ubuntu-latest
-    name: "Python Tests (${{ matrix.python-version }})"
+    name: "Python Tests (${{ matrix.python-version }}, ${{ matrix.pqc-mode }})"
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.10', '3.12']
+        include:
+          - python-version: '3.10'
+            pqc-mode: 'no-pqc'
+          - python-version: '3.12'
+            pqc-mode: 'no-pqc'
+          - python-version: '3.12'
+            pqc-mode: 'with-pqc'
 
     steps:
     - uses: actions/checkout@v4
@@ -31,26 +37,43 @@ jobs:
         pip install --upgrade pip
         pip install -e ".[dev]"
         pip install pytest pytest-cov
+        if [ "${{ matrix.pqc-mode }}" = "with-pqc" ]; then
+          pip install -e ".[pqcrypto]"
+        fi
 
     - name: Run tests & executable examples
       run: |
         pytest tests/ -v --cov=abir_guard --cov-report=xml --cov-report=term
+        if [ "${{ matrix.pqc-mode }}" = "no-pqc" ]; then
+          OUT=$(pytest tests/test_pentest.py -k test_fips_blocks_x25519_fallback -v 2>&1)
+          echo "$OUT"
+          echo "$OUT" | grep -q "1 passed"
+          if echo "$OUT" | grep -q "skipped"; then
+            echo "FAIL: test_fips_blocks_x25519_fallback skipped in no-pqc CI leg"
+            exit 1
+          fi
+        fi
         python examples/quick_start.py
+        python examples/secure_mcp_agent.py
         python examples/secure_crewai_agent.py
         python examples/space_and_energy_domains.py
 
     - name: Assert test count
       run: |
         COUNT=$(pytest tests/ -q 2>&1 | grep -oP '\b\d+(?= passed)' | tail -1)
-        EXPECTED=211
-        echo "Python: $COUNT passed (expected $EXPECTED)"
+        if [ "${{ matrix.pqc-mode }}" = "with-pqc" ]; then
+          EXPECTED=211
+        else
+          EXPECTED=212
+        fi
+        echo "Python (${{ matrix.pqc-mode }}): $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
           echo "FAIL: Python test count mismatch"
           exit 1
         fi
 
     - name: Upload coverage
-      if: matrix.python-version == '3.10'
+      if: matrix.python-version == '3.10' && matrix.pqc-mode == 'no-pqc'
       uses: codecov/codecov-action@v4
       with:
         files: ./coverage.xml

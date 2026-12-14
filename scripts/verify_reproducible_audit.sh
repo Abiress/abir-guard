@@ -25,6 +25,7 @@ echo "[2/6] Python Tests, Lint, Strict Types, SAST & Audits..."
 "$PYTHON_BIN" -m mypy abir_guard/ --ignore-missing-imports --no-site-packages
 "$PYTHON_BIN" -m pytest tests/ -q
 "$PYTHON_BIN" examples/quick_start.py >/dev/null
+"$PYTHON_BIN" examples/secure_mcp_agent.py >/dev/null
 "$PYTHON_BIN" examples/secure_crewai_agent.py >/dev/null
 "$PYTHON_BIN" examples/space_and_energy_domains.py >/dev/null
 "$PYTHON_BIN" -m bandit -r abir_guard/ -ll -q

@@ -1,5 +1,4 @@
-# Timestamp UTC: 2026-12-13T23:56:27Z
-$ .venv/bin/pytest tests/ -v
+# Timestamp UTC: 2026-12-14T00:08:08Z
 ============================= test session starts ==============================
 platform linux -- Python 3.14.4, pytest-9.0.3, pluggy-1.6.0 -- /home/abir/ai_dev/abir_guard/.venv/bin/python
 cachedir: .pytest_cache
@@ -8,7 +7,7 @@ hypothesis profile 'default'
 rootdir: /home/abir/ai_dev/abir_guard
 configfile: pyproject.toml
 plugins: benchmark-5.2.3, hypothesis-6.170.36, cov-7.1.0
-collecting ... collected 211 items
+collecting ... collected 212 items
 
 tests/test_abir_guard.py::TestVault::test_generate_keypair PASSED        [  0%]
 tests/test_abir_guard.py::TestVault::test_encrypt_decrypt PASSED         [  0%]
@@ -28,7 +27,7 @@ tests/test_abir_guard.py::TestMLKEM::test_require_pq_flag_behavior PASSED [  7%]
 tests/test_abir_guard.py::TestMLKEM::test_require_pq_env_behavior PASSED [  7%]
 tests/test_abir_guard.py::TestHSM::test_backend_detection PASSED         [  8%]
 tests/test_abir_guard.py::TestHSM::test_store_retrieve PASSED            [  8%]
-tests/test_abir_guard.py::TestHSM::test_delete PASSED                    [  9%]
+tests/test_abir_guard.py::TestHSM::test_delete PASSED                    [  8%]
 tests/test_adversarial_v36.py::test_nist_kat_and_cross_sdk_vectors PASSED [  9%]
 tests/test_adversarial_v36.py::test_cross_sdk_hybrid_transcript_kdf_vector PASSED [  9%]
 tests/test_adversarial_v36.py::test_cross_sdk_mldsa87_signature_vector PASSED [ 10%]
@@ -42,43 +41,44 @@ tests/test_adversarial_v36.py::test_merkle_ots_persisted_state_prevents_leaf_reu
 tests/test_adversarial_v36.py::test_pkcs11_hsm_fails_closed_without_session_and_roundtrips_with_session PASSED [ 14%]
 tests/test_adversarial_v36.py::test_tpm2_production_factory_fails_closed_when_unavailable PASSED [ 14%]
 tests/test_adversarial_v36.py::test_default_vault_warns_classical_and_commitment_rename PASSED [ 15%]
-tests/test_pentest.py::TestKeyIdInjection::test_validate_key_id_rejects_all_invalid PASSED [ 15%]
+tests/test_adversarial_v36.py::test_merkle_ots_persists_before_returning_signature PASSED [ 15%]
+tests/test_pentest.py::TestKeyIdInjection::test_validate_key_id_rejects_all_invalid PASSED [ 16%]
 tests/test_pentest.py::TestKeyIdInjection::test_vault_store_rejects_injected_key_id PASSED [ 16%]
 tests/test_pentest.py::TestKeyIdInjection::test_mcp_generate_key_rejects_injection PASSED [ 16%]
 tests/test_pentest.py::TestKeyIdInjection::test_mcp_encrypt_rejects_injection PASSED [ 17%]
 tests/test_pentest.py::TestKeyIdInjection::test_valid_key_ids_accepted PASSED [ 17%]
 tests/test_pentest.py::TestCiphertextTampering::test_tamper_nonce_rejected PASSED [ 18%]
 tests/test_pentest.py::TestCiphertextTampering::test_tamper_ciphertext_body_rejected PASSED [ 18%]
-tests/test_pentest.py::TestCiphertextTampering::test_tamper_auth_tag_rejected PASSED [ 18%]
+tests/test_pentest.py::TestCiphertextTampering::test_tamper_auth_tag_rejected PASSED [ 19%]
 tests/test_pentest.py::TestCiphertextTampering::test_strip_auth_tag_rejected PASSED [ 19%]
-tests/test_pentest.py::TestCiphertextTampering::test_truncated_ciphertext_rejected PASSED [ 19%]
+tests/test_pentest.py::TestCiphertextTampering::test_truncated_ciphertext_rejected PASSED [ 20%]
 tests/test_pentest.py::TestCiphertextTampering::test_empty_ciphertext_rejected PASSED [ 20%]
-tests/test_pentest.py::TestCrossKeyAttack::test_wrong_key_rejected PASSED [ 20%]
+tests/test_pentest.py::TestCrossKeyAttack::test_wrong_key_rejected PASSED [ 21%]
 tests/test_pentest.py::TestCrossKeyAttack::test_missing_key_raises PASSED [ 21%]
-tests/test_pentest.py::TestCrossKeyAttack::test_key_confusion_via_mcp PASSED [ 21%]
+tests/test_pentest.py::TestCrossKeyAttack::test_key_confusion_via_mcp PASSED [ 22%]
 tests/test_pentest.py::TestFIPSMode::test_fips_encrypt_decrypt_roundtrip PASSED [ 22%]
-tests/test_pentest.py::TestFIPSMode::test_fips_encryptor_directly PASSED [ 22%]
+tests/test_pentest.py::TestFIPSMode::test_fips_encryptor_directly PASSED [ 23%]
 tests/test_pentest.py::TestFIPSMode::test_fips_rejects_short_key PASSED  [ 23%]
-tests/test_pentest.py::TestFIPSMode::test_fips_rejects_wrong_nonce_length PASSED [ 23%]
+tests/test_pentest.py::TestFIPSMode::test_fips_rejects_wrong_nonce_length PASSED [ 24%]
 tests/test_pentest.py::TestFIPSMode::test_fips_tamper_rejected PASSED    [ 24%]
-tests/test_pentest.py::TestFIPSMode::test_fips_wrong_key_rejected PASSED [ 24%]
+tests/test_pentest.py::TestFIPSMode::test_fips_wrong_key_rejected PASSED [ 25%]
 tests/test_pentest.py::TestRevocationList::test_revoke_and_check PASSED  [ 25%]
 tests/test_pentest.py::TestRevocationList::test_crl_integrity_valid PASSED [ 25%]
 tests/test_pentest.py::TestRevocationList::test_crl_tamper_detected PASSED [ 26%]
 tests/test_pentest.py::TestRevocationList::test_crl_wrong_key_detected PASSED [ 26%]
 tests/test_pentest.py::TestRevocationList::test_crl_export_import_roundtrip PASSED [ 27%]
 tests/test_pentest.py::TestRevocationList::test_vault_blocks_revoked_key PASSED [ 27%]
-tests/test_pentest.py::TestAuditLogIntegrity::test_intact_log_verifies PASSED [ 27%]
+tests/test_pentest.py::TestAuditLogIntegrity::test_intact_log_verifies PASSED [ 28%]
 tests/test_pentest.py::TestAuditLogIntegrity::test_tampered_entry_detected PASSED [ 28%]
-tests/test_pentest.py::TestAuditLogIntegrity::test_injected_entry_detected PASSED [ 28%]
+tests/test_pentest.py::TestAuditLogIntegrity::test_injected_entry_detected PASSED [ 29%]
 tests/test_pentest.py::TestAuditLogIntegrity::test_deleted_entry_chain_break PASSED [ 29%]
-tests/test_pentest.py::TestMLKEMInputValidation::test_keygen_decapsulate_roundtrip PASSED [ 29%]
+tests/test_pentest.py::TestMLKEMInputValidation::test_keygen_decapsulate_roundtrip PASSED [ 30%]
 tests/test_pentest.py::TestMLKEMInputValidation::test_wrong_ciphertext_fails PASSED [ 30%]
-tests/test_pentest.py::TestMLKEMInputValidation::test_wrong_secret_key_fails PASSED [ 30%]
+tests/test_pentest.py::TestMLKEMInputValidation::test_wrong_secret_key_fails PASSED [ 31%]
 tests/test_pentest.py::TestMLKEMInputValidation::test_empty_public_key_rejected PASSED [ 31%]
-tests/test_pentest.py::TestMLKEMInputValidation::test_hybrid_kem_roundtrip PASSED [ 31%]
+tests/test_pentest.py::TestMLKEMInputValidation::test_hybrid_kem_roundtrip PASSED [ 32%]
 tests/test_pentest.py::TestMLKEMInputValidation::test_hybrid_kem_tampered_ciphertext PASSED [ 32%]
-tests/test_pentest.py::TestMLKEMInputValidation::test_hybrid_x25519_portion_is_actual_ecdh PASSED [ 32%]
+tests/test_pentest.py::TestMLKEMInputValidation::test_hybrid_x25519_portion_is_actual_ecdh PASSED [ 33%]
 tests/test_pentest.py::TestMcpHttpSecurity::test_rate_limiter_blocks_after_limit PASSED [ 33%]
 tests/test_pentest.py::TestMcpHttpSecurity::test_rate_limiter_xff_spoofing_blocked PASSED [ 33%]
 tests/test_pentest.py::TestMcpHttpSecurity::test_auth_validator_with_no_keys_is_open PASSED [ 34%]
@@ -87,15 +87,15 @@ tests/test_pentest.py::TestMcpHttpSecurity::test_auth_validator_accepts_correct_
 tests/test_pentest.py::TestMcpHttpSecurity::test_auth_compare_is_timing_safe PASSED [ 35%]
 tests/test_pentest.py::TestCanaryDetection::test_canary_not_in_list_keypairs PASSED [ 36%]
 tests/test_pentest.py::TestCanaryDetection::test_no_false_positive_before_breach PASSED [ 36%]
-tests/test_pentest.py::TestCanaryDetection::test_canary_breach_detected_on_removal PASSED [ 36%]
+tests/test_pentest.py::TestCanaryDetection::test_canary_breach_detected_on_removal PASSED [ 37%]
 tests/test_pentest.py::TestCanaryDetection::test_canary_access_logged_on_retrieve PASSED [ 37%]
-tests/test_pentest.py::TestDataSizeLimits::test_over_1mb_rejected PASSED [ 37%]
+tests/test_pentest.py::TestDataSizeLimits::test_over_1mb_rejected PASSED [ 38%]
 tests/test_pentest.py::TestDataSizeLimits::test_exactly_1mb_allowed PASSED [ 38%]
-tests/test_pentest.py::TestDataSizeLimits::test_vault_store_over_limit_rejected PASSED [ 38%]
+tests/test_pentest.py::TestDataSizeLimits::test_vault_store_over_limit_rejected PASSED [ 39%]
 tests/test_pentest.py::TestDataSizeLimits::test_mcp_encrypt_over_limit_rejected PASSED [ 39%]
-tests/test_pentest.py::TestKeyRotationSecurity::test_rotation_produces_new_key PASSED [ 39%]
+tests/test_pentest.py::TestKeyRotationSecurity::test_rotation_produces_new_key PASSED [ 40%]
 tests/test_pentest.py::TestKeyRotationSecurity::test_old_ciphertext_fails_after_rotation PASSED [ 40%]
-tests/test_pentest.py::TestKeyRotationSecurity::test_usage_based_rotation_triggers PASSED [ 40%]
+tests/test_pentest.py::TestKeyRotationSecurity::test_usage_based_rotation_triggers PASSED [ 41%]
 tests/test_pentest.py::TestKeyRotationSecurity::test_time_based_rotation_triggers PASSED [ 41%]
 tests/test_pentest.py::TestKeyRotationSecurity::test_canary_never_rotated PASSED [ 41%]
 tests/test_pentest.py::TestDifferentialPrivacyEntropy::test_outputs_are_32_bytes PASSED [ 42%]
@@ -106,15 +106,15 @@ tests/test_pentest.py::TestDifferentialPrivacyEntropy::test_no_overflow_in_timin
 tests/test_pentest.py::TestMcpMethodSecurity::test_unknown_method_returns_error PASSED [ 44%]
 tests/test_pentest.py::TestMcpMethodSecurity::test_missing_params_returns_error PASSED [ 45%]
 tests/test_pentest.py::TestMcpMethodSecurity::test_missing_key_id_in_decrypt PASSED [ 45%]
-tests/test_pentest.py::TestMcpMethodSecurity::test_malformed_ciphertext_in_decrypt PASSED [ 45%]
+tests/test_pentest.py::TestMcpMethodSecurity::test_malformed_ciphertext_in_decrypt PASSED [ 46%]
 tests/test_pentest.py::TestMcpMethodSecurity::test_oversized_method_name PASSED [ 46%]
-tests/test_pentest.py::TestMcpMethodSecurity::test_null_method_returns_error PASSED [ 46%]
+tests/test_pentest.py::TestMcpMethodSecurity::test_null_method_returns_error PASSED [ 47%]
 tests/test_pentest.py::TestQuantumProofPaths::test_mlkem_backend_reported PASSED [ 47%]
-tests/test_pentest.py::TestQuantumProofPaths::test_mlkem_shared_secrets_are_32_bytes PASSED [ 47%]
+tests/test_pentest.py::TestQuantumProofPaths::test_mlkem_shared_secrets_are_32_bytes PASSED [ 48%]
 tests/test_pentest.py::TestQuantumProofPaths::test_hybrid_kem_is_quantum_safe_flag PASSED [ 48%]
-tests/test_pentest.py::TestQuantumProofPaths::test_mlkem_security_watchdog_triggers PASSED [ 48%]
+tests/test_pentest.py::TestQuantumProofPaths::test_mlkem_security_watchdog_triggers PASSED [ 49%]
 tests/test_pentest.py::TestQuantumProofPaths::test_vault_uses_aes256_not_aes128 PASSED [ 49%]
-tests/test_pentest.py::TestQuantumProofPaths::test_hkdf_domain_separation PASSED [ 49%]
+tests/test_pentest.py::TestQuantumProofPaths::test_hkdf_domain_separation PASSED [ 50%]
 tests/test_pentest.py::TestQuantumProofPaths::test_fips_blocks_x25519_fallback SKIPPED [ 50%]
 tests/test_pentest.py::TestTimingSafety::test_revocation_key_check_uses_compare_digest PASSED [ 50%]
 tests/test_pentest.py::TestTimingSafety::test_audit_log_integrity_check_uses_hmac PASSED [ 51%]
@@ -125,13 +125,13 @@ tests/test_pentest.py::TestMemorySafety::test_remove_keypair_clears_secret PASSE
 tests/test_phase2_hardware.py::TestYubiKeyIntegration::test_init_without_yubikey PASSED [ 53%]
 tests/test_phase2_hardware.py::TestYubiKeyIntegration::test_is_available_without_device PASSED [ 54%]
 tests/test_phase2_hardware.py::TestYubiKeyIntegration::test_generate_key_no_fallback PASSED [ 54%]
-tests/test_phase2_hardware.py::TestYubiKeyIntegration::test_sign_and_verify PASSED [ 54%]
+tests/test_phase2_hardware.py::TestYubiKeyIntegration::test_sign_and_verify PASSED [ 55%]
 tests/test_phase2_hardware.py::TestYubiKeyIntegration::test_encrypt_decrypt_requires_key PASSED [ 55%]
-tests/test_phase2_hardware.py::TestYubiKeyIntegration::test_list_and_delete_credentials PASSED [ 55%]
+tests/test_phase2_hardware.py::TestYubiKeyIntegration::test_list_and_delete_credentials PASSED [ 56%]
 tests/test_phase2_hardware.py::TestYubiKeyIntegration::test_key_not_found_error PASSED [ 56%]
-tests/test_phase2_hardware.py::TestYubiKeyIntegration::test_get_fido2_info_requires_device PASSED [ 56%]
+tests/test_phase2_hardware.py::TestYubiKeyIntegration::test_get_fido2_info_requires_device PASSED [ 57%]
 tests/test_phase2_hardware.py::TestYubiKeyIntegration::test_list_piv_slots_requires_device PASSED [ 57%]
-tests/test_phase2_hardware.py::TestTPM2Seal::test_init PASSED            [ 57%]
+tests/test_phase2_hardware.py::TestTPM2Seal::test_init PASSED            [ 58%]
 tests/test_phase2_hardware.py::TestTPM2Seal::test_is_available PASSED    [ 58%]
 tests/test_phase2_hardware.py::TestTPM2Seal::test_software_seal_fallback PASSED [ 58%]
 tests/test_phase2_hardware.py::TestTPM2Seal::test_software_unseal_roundtrip PASSED [ 59%]
@@ -144,11 +144,11 @@ tests/test_phase2_hardware.py::TestHardwareEnclave::test_platform_detection PASS
 tests/test_phase2_hardware.py::TestHardwareEnclave::test_is_available PASSED [ 62%]
 tests/test_phase2_hardware.py::TestHardwareEnclave::test_generate_key PASSED [ 63%]
 tests/test_phase2_hardware.py::TestHardwareEnclave::test_seal_unseal_roundtrip PASSED [ 63%]
-tests/test_phase2_hardware.py::TestHardwareEnclave::test_attestation_report PASSED [ 63%]
+tests/test_phase2_hardware.py::TestHardwareEnclave::test_attestation_report PASSED [ 64%]
 tests/test_phase2_hardware.py::TestHardwareEnclave::test_get_status PASSED [ 64%]
-tests/test_phase2_hardware.py::TestHardwareEnclave::test_key_not_found PASSED [ 64%]
+tests/test_phase2_hardware.py::TestHardwareEnclave::test_key_not_found PASSED [ 65%]
 tests/test_phase2_hardware.py::TestHardwareEnclave::test_multiple_keys PASSED [ 65%]
-tests/test_phase3.py::TestRevocation::test_export_import PASSED          [ 65%]
+tests/test_phase3.py::TestRevocation::test_export_import PASSED          [ 66%]
 tests/test_phase3.py::TestRevocation::test_integrity PASSED              [ 66%]
 tests/test_phase3.py::TestRevocation::test_list_revoked PASSED           [ 66%]
 tests/test_phase3.py::TestRevocation::test_revoke_and_check PASSED       [ 67%]
@@ -163,11 +163,11 @@ tests/test_phase3.py::TestFIPSMode::test_fips_key_derivation PASSED      [ 71%]
 tests/test_phase3.py::TestFIPSMode::test_invalid_nonce PASSED            [ 71%]
 tests/test_phase3.py::TestFIPSMode::test_short_aes_key PASSED            [ 72%]
 tests/test_phase3.py::TestFIPSMode::test_unapproved_hash PASSED          [ 72%]
-tests/test_phase3.py::TestFIPSMode::test_valid_aes_key PASSED            [ 72%]
+tests/test_phase3.py::TestFIPSMode::test_valid_aes_key PASSED            [ 73%]
 tests/test_phase3.py::TestFIPSMode::test_valid_nonce PASSED              [ 73%]
-tests/test_phase3.py::TestDifferentialPrivacy::test_constant_time_compare PASSED [ 73%]
+tests/test_phase3.py::TestDifferentialPrivacy::test_constant_time_compare PASSED [ 74%]
 tests/test_phase3.py::TestDifferentialPrivacy::test_entropy_collection PASSED [ 74%]
-tests/test_phase3.py::TestDifferentialPrivacy::test_laplace_noise PASSED [ 74%]
+tests/test_phase3.py::TestDifferentialPrivacy::test_laplace_noise PASSED [ 75%]
 tests/test_phase3.py::TestAttestation::test_environment_check PASSED     [ 75%]
 tests/test_phase3.py::TestAttestation::test_proof_computation PASSED     [ 75%]
 tests/test_phase3.py::TestAttestation::test_proof_tampering PASSED       [ 76%]
@@ -182,9 +182,9 @@ tests/test_phase5.py::test_multi_agent_quorum_sharing PASSED             [ 80%]
 tests/test_phase5.py::test_secure_enclave_llm_attested_inference PASSED  [ 80%]
 tests/test_phase5.py::test_zk_compliance_commitment_verification PASSED  [ 81%]
 tests/test_phase5.py::test_ai_red_team_runner_scores PASSED              [ 81%]
-tests/test_phase6.py::TestFederatedVault::test_crdt_sync_and_delete PASSED [ 81%]
+tests/test_phase6.py::TestFederatedVault::test_crdt_sync_and_delete PASSED [ 82%]
 tests/test_phase6.py::TestFederatedVault::test_delta_mac_validation PASSED [ 82%]
-tests/test_phase6.py::TestQkdNetwork::test_qkd_session PASSED            [ 82%]
+tests/test_phase6.py::TestQkdNetwork::test_qkd_session PASSED            [ 83%]
 tests/test_phase6.py::TestPostQuantumTls::test_hybrid_secret_derivation PASSED [ 83%]
 tests/test_phase6.py::TestWasmEdge::test_specs PASSED                    [ 83%]
 tests/test_phase6.py::TestNativeEnclave::test_attestation_surface PASSED [ 84%]
@@ -201,7 +201,7 @@ tests/test_security_hardening.py::test_qkd_zero_noise_produces_non_zero_distinct
 tests/test_security_hardening.py::test_pq_tls_client_server_secrets_match PASSED [ 89%]
 tests/test_security_hardening.py::test_prompt_quarantine_uses_random_nonces PASSED [ 90%]
 tests/test_security_hardening.py::test_multi_agent_key_sharing_rejects_duplicates_and_oversized_secret PASSED [ 90%]
-tests/test_security_hardening.py::test_secure_enclave_llm_rejects_future_and_replayed_evidence PASSED [ 90%]
+tests/test_security_hardening.py::test_secure_enclave_llm_rejects_future_and_replayed_evidence PASSED [ 91%]
 tests/test_security_hardening.py::test_hsm_file_uses_aesgcm_and_blocks_traversal PASSED [ 91%]
 tests/test_security_hardening.py::test_model_weight_metadata_aad_and_kms_key_id_checked PASSED [ 91%]
 tests/test_security_hardening.py::test_tpm2_software_fallback_uses_non_hardcoded_key PASSED [ 92%]
@@ -224,168 +224,12 @@ tests/test_v35_domains.py::test_telecom_suci_pq_tesla_and_cipher_agility PASSED 
 
 =============================== warnings summary ===============================
 tests/test_abir_guard.py::TestVault::test_generate_keypair
-  /home/abir/ai_dev/abir_guard/tests/test_abir_guard.py:18: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_abir_guard.py::TestVault::test_encrypt_decrypt
-  /home/abir/ai_dev/abir_guard/tests/test_abir_guard.py:25: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_abir_guard.py::TestVault::test_list_keypairs
-  /home/abir/ai_dev/abir_guard/tests/test_abir_guard.py:35: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_abir_guard.py::TestVault::test_remove_keypair
-  /home/abir/ai_dev/abir_guard/tests/test_abir_guard.py:44: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_abir_guard.py::TestVault::test_clear_cache
-  /home/abir/ai_dev/abir_guard/tests/test_abir_guard.py:51: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_abir_guard.py: 5 warnings
-tests/test_adversarial_v36.py: 1 warning
-tests/test_pentest.py: 10 warnings
-tests/test_security_hardening.py: 2 warnings
-  /home/abir/ai_dev/abir_guard/tests/../abir_guard/__init__.py:736: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    self.vault = Vault(fips_mode=fips_mode)
-
-tests/test_adversarial_v36.py::test_adversarial_ciphertext_tag_keyid_expiry_crl_rotation
-  /home/abir/ai_dev/abir_guard/tests/test_adversarial_v36.py:194: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_adversarial_v36.py::test_adversarial_replay_concurrency_rbac_mcp_prompt_audit_exhaustion
-  /home/abir/ai_dev/abir_guard/tests/test_adversarial_v36.py:249: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
+  /home/abir/ai_dev/abir_guard/tests/test_abir_guard.py:18: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security and to silence this warning. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
     vault = Vault()
 
 tests/test_pentest.py::TestKeyIdInjection::test_validate_key_id_rejects_all_invalid
   /home/abir/ai_dev/abir_guard/.venv/lib/python3.14/site-packages/_pytest/raises.py:622: PytestWarning: matching against an empty string will *always* pass. If you want to check for an empty message you need to pass '^$'. If you don't want to match you should pass `None` or leave out the parameter.
     super().__init__(match=match, check=check)
 
-tests/test_pentest.py::TestKeyIdInjection::test_vault_store_rejects_injected_key_id
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:73: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestCiphertextTampering::test_tamper_nonce_rejected
-tests/test_pentest.py::TestCiphertextTampering::test_tamper_ciphertext_body_rejected
-tests/test_pentest.py::TestCiphertextTampering::test_tamper_auth_tag_rejected
-tests/test_pentest.py::TestCiphertextTampering::test_strip_auth_tag_rejected
-tests/test_pentest.py::TestCiphertextTampering::test_truncated_ciphertext_rejected
-tests/test_pentest.py::TestCiphertextTampering::test_empty_ciphertext_rejected
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:117: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestCrossKeyAttack::test_wrong_key_rejected
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:181: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestCrossKeyAttack::test_missing_key_raises
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:191: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestRevocationList::test_vault_blocks_revoked_key
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:322: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestAuditLogIntegrity::test_intact_log_verifies
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:343: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestAuditLogIntegrity::test_tampered_entry_detected
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:350: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestAuditLogIntegrity::test_injected_entry_detected
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:359: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestAuditLogIntegrity::test_deleted_entry_chain_break
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:376: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestCanaryDetection::test_canary_not_in_list_keypairs
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:544: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestCanaryDetection::test_no_false_positive_before_breach
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:550: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestCanaryDetection::test_canary_breach_detected_on_removal
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:555: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestCanaryDetection::test_canary_access_logged_on_retrieve
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:562: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestDataSizeLimits::test_vault_store_over_limit_rejected
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:595: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestKeyRotationSecurity::test_rotation_produces_new_key
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:619: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestKeyRotationSecurity::test_old_ciphertext_fails_after_rotation
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:627: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestKeyRotationSecurity::test_canary_never_rotated
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:662: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestQuantumProofPaths::test_vault_uses_aes256_not_aes128
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:804: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestMemorySafety::test_secret_not_in_cache_after_encrypt
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:873: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestMemorySafety::test_list_keypairs_excludes_canary
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:881: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_pentest.py::TestMemorySafety::test_remove_keypair_clears_secret
-  /home/abir/ai_dev/abir_guard/tests/test_pentest.py:890: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_security_hardening.py::test_vault_public_key_does_not_equal_secret_key
-  /home/abir/ai_dev/abir_guard/tests/test_security_hardening.py:31: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_security_hardening.py::test_vault_fails_closed_on_tampered_attestation
-  /home/abir/ai_dev/abir_guard/tests/test_security_hardening.py:37: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_security_hardening.py::test_vault_crl_blocks_revoked_key
-  /home/abir/ai_dev/abir_guard/tests/test_security_hardening.py:45: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_security_hardening.py::test_vault_auto_rotation_preserves_prior_key_versions_for_retrieve
-  /home/abir/ai_dev/abir_guard/tests/test_security_hardening.py:231: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault(fips_mode=fips)
-
-tests/test_security_hardening.py::test_vault_retrieve_blocks_decryption_when_verify_proof_false_default_and_fips
-  /home/abir/ai_dev/abir_guard/tests/test_security_hardening.py:249: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault_default = Vault(fips_mode=False)
-
-tests/test_security_hardening.py::test_run_tests_fails_on_mismatched_kem_secrets
-  /home/abir/ai_dev/abir_guard/tests/run_tests.py:23: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_security_hardening.py::test_cli_info_matches_default_vault_encryptor
-  /home/abir/ai_dev/abir_guard/tests/../abir_guard/__init__.py:842: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault()
-
-tests/test_security_hardening.py::test_cli_info_matches_default_vault_encryptor
-  /home/abir/ai_dev/abir_guard/tests/test_security_hardening.py:335: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    default_vault = Vault()
-
-tests/test_v35_domains.py::test_vault_v35_per_message_ephemeral_kem_and_rotation
-  /home/abir/ai_dev/abir_guard/tests/test_v35_domains.py:28: FutureWarning: Vault() currently defaults to classical X25519 key establishment; pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security. Default will switch to hybrid ML-KEM-1024 + X25519 in v5.0.
-    vault = Vault(use_pq=use_pq, require_pq=False)
-
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-================= 210 passed, 1 skipped, 61 warnings in 1.55s ==================
+================== 211 passed, 1 skipped, 2 warnings in 1.68s ==================

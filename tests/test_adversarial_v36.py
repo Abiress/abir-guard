@@ -419,11 +419,58 @@ def test_tpm2_production_factory_fails_closed_when_unavailable(monkeypatch) -> N
 
 
 def test_default_vault_warns_classical_and_commitment_rename() -> None:
-    """Default Vault() emits FutureWarning and deprecated ZkComplianceProver alias works."""
+    """Default Vault() emits FutureWarning once per process; use_pq=True silences it."""
+    import warnings
+
+    import abir_guard
     from abir_guard import CommitmentComplianceDemo, ZkComplianceProver
 
-    with pytest.warns(FutureWarning, match="v5.0"):
-        Vault()
+    prev_warned = abir_guard._CLASSICAL_DEFAULT_WARNED
+    try:
+        abir_guard._CLASSICAL_DEFAULT_WARNED = False
+        with pytest.warns(FutureWarning, match="v5.0"):
+            Vault()
+
+        # Second classical Vault() in same process must NOT emit duplicate FutureWarning
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", FutureWarning)
+            Vault()
+        assert not [w for w in caught if issubclass(w.category, FutureWarning)]
+
+        # Passing use_pq=True cleanly avoids the warning even on a fresh process state
+        abir_guard._CLASSICAL_DEFAULT_WARNED = False
+        with warnings.catch_warnings(record=True) as pq_caught:
+            warnings.simplefilter("always", FutureWarning)
+            Vault(use_pq=True)
+        assert not [w for w in pq_caught if issubclass(w.category, FutureWarning)]
+    finally:
+        abir_guard._CLASSICAL_DEFAULT_WARNED = prev_warned
 
     assert ZkComplianceProver is CommitmentComplianceDemo
     assert CommitmentComplianceDemo.is_simulated is True
+
+
+def test_merkle_ots_persists_before_returning_signature(tmp_path, monkeypatch) -> None:
+    """If atomic os.replace fails during state persistence, sign() raises before return."""
+    import os
+
+    from abir_guard.space_satcom import MerkleOtsSigner
+
+    seed = b"atomic-persist-before-return-32b"
+    state_file = tmp_path / "merkle_atomic.json"
+    signer = MerkleOtsSigner(height=2, master_seed=seed, state_file=state_file)
+    assert signer.sign(b"msg-0").leaf_index == 0
+
+    def _fail_replace(src: object, dst: object) -> None:
+        raise OSError("simulated disk write failure before atomic rename")
+
+    monkeypatch.setattr(os, "replace", _fail_replace)
+    with pytest.raises(OSError, match="simulated disk write failure"):
+        signer.sign(b"msg-1-must-fail")
+
+    # On-disk state stays untouched at leaf 1 with valid HMAC tag
+    monkeypatch.undo()
+    reloaded = MerkleOtsSigner(height=2, master_seed=seed, state_file=state_file)
+    sig_after = reloaded.sign(b"msg-1-clean")
+    assert sig_after.leaf_index == 1
+    assert MerkleOtsSigner.verify(b"msg-1-clean", sig_after, signer.root) is True

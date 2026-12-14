@@ -1,7 +1,4 @@
-# Timestamp UTC: 2026-12-13T23:56:27Z
-$ .venv/bin/ruff check abir_guard/ tests/test_adversarial_v36.py examples/
+# Timestamp UTC: 2026-12-14T00:08:08Z
 All checks passed!
-$ .venv/bin/ruff format --check abir_guard/ tests/test_adversarial_v36.py examples/
-45 files already formatted
-$ .venv/bin/mypy abir_guard/ --ignore-missing-imports --no-site-packages
+46 files already formatted
 Success: no issues found in 41 source files

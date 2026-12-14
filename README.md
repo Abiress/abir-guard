@@ -1,4 +1,4 @@
-# Abir-Guard v4.2.0 — Open-Source Post-Quantum Security Vault for AI Agents & Infrastructure
+# Abir-Guard v4.2.1 — Open-Source Post-Quantum Security Vault for AI Agents & Infrastructure
 
 <p align="center">
   <strong>Abir Guard — Open-source post-quantum cryptographic security for AI agents, encrypted memory, application secrets and secure infrastructure.</strong>
@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml"><img src="https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml/badge.svg?branch=master" alt="CI/CD Status"></a>
-  <a href="https://github.com/Abiress/abir-guard/releases"><img src="https://img.shields.io/badge/version-4.2.0-blue?style=for-the-badge&logo=github" alt="Version 4.2.0"></a>
+  <a href="https://github.com/Abiress/abir-guard/releases"><img src="https://img.shields.io/badge/version-4.2.1-blue?style=for-the-badge&logo=github" alt="Version 4.2.1"></a>
   <a href="https://pypi.org/project/abir-guard/"><img src="https://img.shields.io/pypi/v/abir-guard?style=for-the-badge&logo=pypi&logoColor=white&label=PyPI" alt="PyPI"></a>
   <a href="https://crates.io/crates/abir_guard"><img src="https://img.shields.io/crates/v/abir_guard?style=for-the-badge&logo=rust&logoColor=white&label=crates.io" alt="crates.io"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Python-3.10%2B-green?style=for-the-badge&logo=python" alt="Python 3.10+"></a>
@@ -30,7 +30,7 @@
 
 <p align="center">
   <a href="https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml"><img src="https://img.shields.io/badge/Rust-202%20lib%20%2B%202%20CLI%20passing-orange?style=flat-square&logo=rust" alt="Rust tests"></a>
-  <a href="https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml"><img src="https://img.shields.io/badge/Python-211%20tests%20verified-yellow?style=flat-square&logo=python" alt="Python tests"></a>
+  <a href="https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml"><img src="https://img.shields.io/badge/Python-212%20tests%20verified-yellow?style=flat-square&logo=python" alt="Python tests"></a>
   <a href="https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml"><img src="https://img.shields.io/badge/Go-21%20tests%20%2B%20Fuzz%20passing-cyan?style=flat-square&logo=go" alt="Go SDK"></a>
   <a href="BENCHMARKS.md"><img src="https://img.shields.io/badge/Benchmarks-Reproducible%20v3.6.0-brightgreen?style=flat-square" alt="Benchmarks"></a>
 
@@ -40,7 +40,7 @@
 
 Abir Guard's primary focus is **encrypting AI agent memory and tool credentials** (`Vault`), **gating MCP tool calls** (`McpServer` / `McpHttpServer`), and **defending tool inputs against prompt injection** (`PromptInjectionShield`), with cross-language SDKs in Python, Rust, Go, and JavaScript/TypeScript.
 
-> **Default `Vault()` Behavior Notice:** For backward compatibility, `Vault()` currently defaults to **classical ephemeral X25519** + `HKDF-SHA256` + `AES-256-GCM` and emits a runtime `FutureWarning`. For post-quantum key establishment today, pass `Vault(profile="ABIR-GUARD-HYBRID")` or `Vault(use_pq=True, require_pq=True)` (with `pqcrypto` installed). **The default `Vault()` configuration is scheduled to switch to Hybrid `ML-KEM-1024 + X25519` in `v5.0`.**
+> **Default `Vault()` Behavior Notice:** For backward compatibility, `Vault()` currently defaults to **classical ephemeral X25519** + `HKDF-SHA256` + `AES-256-GCM` and emits a `FutureWarning` **once per Python process**. Pass `Vault(use_pq=True)` or `Vault(profile="ABIR-GUARD-HYBRID")` to enable post-quantum key establishment and silence the warning cleanly (without muting all warnings). **The default `Vault()` configuration is scheduled to switch to Hybrid `ML-KEM-1024 + X25519` in `v5.0`.**
 
 > **Core vs. Experimental Scope:** Standardized cryptographic primitives (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `AES-256-GCM`, `SHA-2/3`, `HKDF`) come from upstream libraries (`cryptography`, `pqcrypto`, `ml-kem`, `fips204`, `fips205`, Go stdlib `crypto/mlkem`, `circl`, `@noble/post-quantum`). Domain protocol suites (Space/SatCom, Energy Grid, Telecom SUCI, TESLA, GF(251) Shamir, GF(256) FEC) and simulation abstractions (QKD, commitment compliance demo, enclave quotes) are **experimental / not externally validated** — see [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md).
 </p>
@@ -56,22 +56,24 @@ Abir Guard's primary focus is **encrypting AI agent memory and tool credentials*
 - [Dependencies](#dependencies)
 - [Quick Start](#quick-start)
 - [Python SDK](#python-sdk)
+- [MCP Server & Agent Integrations](#mcp-server--agent-integrations)
 - [Rust CLI & Library](#rust-cli--library)
 - [Go SDK](#go-sdk)
 - [JavaScript SDK](#javascript-sdk)
-- [Space & NatSatCom Security](#space--natsatcom-security)
-- [Energy & Smart Grid Security](#energy--smart-grid-security)
-- [Telecom, Avionics/V2X & Tactical Ratchet](#telecom-avionicsv2x--tactical-ratchet)
 - [Enterprise Cloud, HSM & Kubernetes](#enterprise-cloud-hsm--kubernetes)
 - [Compliance, Governance & Red-Team Validation](#compliance-governance--red-team-validation)
-- [Federated Sync, QKD & Hardware Trust](#federated-sync-qkd--hardware-trust)
-- [Rust Cryptographic Primitives](#rust-cryptographic-primitives)
-- [MCP Server & Agent Integrations](#mcp-server--agent-integrations)
+- [Hardware Keystores & Rust Core Modules](#hardware-keystores--rust-core-modules)
+- [Experimental Domain & Research Modules (Non-Core)](#experimental-domain--research-modules-non-core)
+  - [Experimental Domain Modules: Space & NatSatCom](#experimental-domain-modules-space--natsatcom)
+  - [Experimental Domain Modules: Energy, Telecom & Tactical Protocols](#experimental-domain-modules-energy-telecom--tactical-protocols)
+  - [Experimental Protocol Extensions (`Telco`, `TESLA`, `Ratchet`)](#experimental-protocol-extensions-telco-tesla-ratchet)
+  - [Experimental Research & Simulation Abstractions (`QKD`, `Commitments`, `Enclave`)](#experimental-research--simulation-abstractions-qkd-commitments-enclave)
 - [Docker Deployment](#docker-deployment)
 - [Security Properties & Quantum Readiness](#security-properties--quantum-readiness)
 - [Assurance & Security Status](#assurance--security-status)
 - [Benchmarks](#benchmarks)
 - [Full-Stack Repository Layout](#full-stack-repository-layout)
+- [Technical Research](#technical-research)
 - [Release Milestones](#release-milestones)
 - [Contributing & Governance](#contributing--governance)
 - [License](#license)
@@ -84,12 +86,11 @@ Abir Guard's primary focus is **encrypting AI agent memory and tool credentials*
 
 Abir Guard is an open-source **post-quantum cryptographic security infrastructure** developed under **Artificial Quantum Dyson Intelligence Private Limited (AQDI)** ([aqdi.world](https://aqdi.world)), India, by **Abir Maheshwari** (Founder & Managing Director, AQDI). Rather than acting as a single-purpose wrapper around symmetric ciphers, Abir Guard provides an inspectable, multi-language cryptographic stack spanning Python, Rust, Go, and JavaScript to protect sensitive data against both today's memory/credential attacks and future *Harvest Now, Decrypt Later (HNDL)* adversaries powered by cryptographically relevant quantum computers.
 
-Abir Guard is designed for five primary operating environments:
-1. **Autonomous AI Agents & LLM Runtimes:** Isolating long-lived API keys, secrets, conversation state, and tool credentials behind per-message authenticated envelopes, fail-closed integrity checks, canary honeypot keys, multi-tenant RBAC, and prompt-injection screening before untrusted prompts reach privileged tools or external LLMs.
-2. **Post-Quantum Application & Key Infrastructure:** Providing explicit, policy-enforced cryptographic profiles across NIST FIPS 203 (`ML-KEM-512/768/1024`), FIPS 204 (`ML-DSA-44/65/87`), FIPS 205 (`SLH-DSA`), FIPS 180-4 / FIPS 202 hashes (`SHA-2`, `SHA-3`, `SHAKE`), and AEAD ciphers (`AES-256-GCM`, `AES-256-GCM-SIV`, `ChaCha20-Poly1305`) with zero silent PQ-to-classical downgrade.
-3. **Enterprise Cloud, DevSecOps & MCP Gateways:** Hardened Model Context Protocol (`MCP`) JSON-RPC and HTTP servers with bearer authentication and key-ID validation, Kubernetes sidecar/rotation specifications, AWS/GCP KMS envelope adapters, HashiCorp Vault Transit integration, TPM 2.0 sealing, YubiKey FIDO2/PIV integration, and OpenTelemetry instrumentation.
-4. **Experimental Domain Protocol Suites:** Application-layer protocol models inspired by CCSDS 355.0-B Space Data Link Security (`SDLS`) framing, spot-beam handovers, Cauchy `GF(256)` erasure coding, and stateful Merkle-OTS signing (not externally validated against formal space/OT test specs).
-5. **Additional Experimental Protocol Modules:** Application-layer models inspired by IEC 62351 / DNP3-SA substation command guards, pairwise DER blinding (`Z_{2^64}`), black-start microgrid quorum, 5G/6G `SUCI-PQC`, TESLA broadcast auth, `PqDoubleRatchet`, and custom `GF(251)` Shamir/VSS sharing.
+Abir Guard focuses on **four primary production planes** plus clearly separated experimental domain modules:
+1. **Autonomous AI Agents, MCP Gateways & Prompt Shielding (Core Focus):** Isolating long-lived API keys, secrets, conversation state, and tool credentials behind per-message authenticated envelopes (`Vault`), authenticated MCP JSON-RPC / HTTP servers (`McpServer`, `McpHttpServer`), prompt-injection screening (`PromptInjectionShield`), canary honeypot keys, and multi-tenant RBAC. See the end-to-end gate example in [examples/secure_mcp_agent.py](examples/secure_mcp_agent.py).
+2. **Post-Quantum Core & Cryptographic Profiles (Core Focus):** Explicit, policy-enforced cryptographic profiles across NIST FIPS 203 (`ML-KEM-512/768/1024`), FIPS 204 (`ML-DSA-44/65/87`), FIPS 205 (`SLH-DSA`), FIPS 180-4 / FIPS 202 hashes (`SHA-2`, `SHA-3`, `SHAKE`), and AEAD ciphers (`AES-256-GCM`, `AES-256-GCM-SIV`, `ChaCha20-Poly1305`) with zero silent PQ-to-classical downgrade.
+3. **Enterprise Cloud, KMS, HSM & Kubernetes:** AWS/GCP KMS envelope adapters, HashiCorp Vault Transit integration, TPM 2.0 sealing, YubiKey FIDO2/PIV integration, Kubernetes sidecar/rotation specifications, and OpenTelemetry instrumentation.
+4. **Experimental Domain & Simulation Modules (Non-Core, Frozen Pending Core Audit):** Separately grouped application-layer domain suites (Space/NatSatCom, Energy Grid, Telecom/TESLA/Ratchet, `GF(251)` Shamir) and software simulations (`QKD`, hash commitments, enclave facades) — excluded from core production guarantees until the core vault, hybrid KEM, and MCP gateway receive an independent review.
 
 ### Design Principles & Engineering Guarantees
 
@@ -107,7 +108,7 @@ Abir Guard is designed for five primary operating environments:
 | **Multi-Language Stack** | Python 3.10+, Rust 1.85+, Go 1.25+ (`crypto/mlkem` + `circl` ML-DSA-44/65/87 + `NewPQCVault` + AES-256-GCM), JavaScript/TypeScript (`@noble/post-quantum` `NoblePQCProvider`, `abir_guard.d.ts`, Node.js 20.19+/22 LTS), Docker, WASM edge targets. |
 | **Space & NatSatCom (Experimental)** | Application-layer models inspired by CCSDS 355.0-B (`SDLS`), beam handover, Cauchy `GF(256)` (`0x11d`) FEC, stateful Merkle-OTS (not spec-validated). |
 | **Energy & Smart Grid (Experimental)** | Application-layer models inspired by IEC 62351 / DNP3-SA substation guard, zero-sum `Z_{2^64}` DER blinding, `t`-of-`n` microgrid quorum (not spec-validated). |
-| **Telecom, V2X & Tactical** | Continuous forward-secure `PqDoubleRatchet`, 5G/6G/NTN SUCI-PQC identity concealment + slice isolation KDF, TESLA one-way SHA-256 broadcast auth for ADS-B / V2X, multi-cipher AEAD agility. |
+| **Telecom, V2X & Tactical (Experimental)** | Application-layer `PqDoubleRatchet`, `TelecomSuciPq`, `TeslaBroadcastAuth`, and `CipherAgilityEngine` (non-core; requires formal review). |
 | **Enterprise & Hardware** | AWS/GCP KMS envelope encryption, HashiCorp Vault Transit, Kubernetes sidecar/CronJob manifests, multi-tenant RBAC, OpenTelemetry facade, TPM 2.0, YubiKey FIDO2/PIV, Multi-HSM failover, SGX/TrustZone/Apple SE surfaces. |
 | **Secret Sharing & Compliance** | Shamir `(t, n)` over `GF(251)`, VSS commitments, HMAC-bound shares, zero-constant polynomial proactive refresh, FIPS 140-3 mode, GDPR/CCPA/HIPAA erasure & exports, hash-chained audit logs. |
 
@@ -364,6 +365,30 @@ pk_fips = pbkdf2_derive(b"passphrase", b"0123456789abcdef", iterations=600_000, 
 
 ---
 
+## MCP Server & Agent Integrations
+
+### MCP JSON-RPC & HTTP Gateway
+
+- JSON-RPC methods (`src/mcp_gateway.rs`, `abir_guard/__init__.py`): `generate_key`, `encrypt`, `decrypt`, `list_keys`, `delete_key`, `add_canary`, `check_canary`, `audit_log`, `clear_cache`, `verify_integrity`, `fips_mode`, `info`, `rotate_key`.
+- HTTP server (`abir_guard/mcp_http.py`): `POST /` (Bearer auth + rate limit), `GET /health`, `GET /audit`. Refuses unauthenticated `0.0.0.0` binding unless explicitly overridden.
+- End-to-end gated workflow ([examples/secure_mcp_agent.py](examples/secure_mcp_agent.py)): screens untrusted prompts with `PromptInjectionShield` before dispatching encrypted `McpServer(use_pq=True)` calls.
+
+### Agent Framework Tools
+
+```python
+from abir_guard import McpServer
+from abir_guard.crewai import get_crewai_tools
+from abir_guard.langchain import get_langchain_tools
+from abir_guard.prompt_injection_shield import PromptInjectionShield
+
+shield = PromptInjectionShield()
+server = McpServer(use_pq=True)  # Silences classical-default FutureWarning
+lc_tools = get_langchain_tools()
+crew_tools = get_crewai_tools()
+```
+
+---
+
 ## Rust CLI & Library
 
 ```rust
@@ -441,14 +466,45 @@ const mcp = new AbirGuardMCP({ port: 9090, apiKey: 'your-secret-key' });
 
 ---
 
-## Experimental Domain Modules: Space & NatSatCom
+## Enterprise Cloud, HSM & Kubernetes
+
+- **Cloud KMS Envelope (`abir_guard/cloud_kms.py`)**: `CloudKmsEnvelope` supporting AWS KMS, GCP KMS, and local mock adapters.
+- **HashiCorp Vault Transit (`abir_guard/hashicorp_vault.py`)**: `VaultTransitClient` and `VaultTransitConfig` for transit encrypt/decrypt workflows.
+- **Multi-HSM Cluster (`abir_guard/hsm_cluster.py`)**: `HsmCluster` and `ClusterProvider` for regional health-aware HSM routing and failover, alongside local/PKCS#11 keystore abstraction in `abir_guard/abir_hsm.py` (refuses silent file fallback on `backend="pkcs11"`).
+- **Kubernetes & Telemetry (`abir_guard/kubernetes_operator.py`, `abir_guard/telemetry.py`)**: `KubernetesOperator` deployment/sidecar/rotation specs and `VaultTelemetry` metric capture.
+- **Multi-Tenant RBAC (`abir_guard/rbac.py`)**: `RbacManager`, `Role`, `Permission`, and `Principal` workspace isolation.
+
+---
+
+## Compliance, Governance & Red-Team Validation
+
+- **Model Weight Protection (`abir_guard/model_weight_encryption.py`)**: `ModelWeightEncryptor` streaming envelope encryption with AAD metadata binding.
+- **Prompt Injection Shield (`abir_guard/prompt_injection_shield.py`)**: `PromptInjectionShield` detection, HMAC prompt signing, and quarantine/restore.
+- **Regulatory Compliance (`abir_guard/compliance.py`)**: `ComplianceManager` supporting retention tagging, GDPR right-to-erasure, and structured audit exports.
+- **Multi-Agent Quorum (`abir_guard/multi_agent_key_sharing.py`)**: `MultiAgentKeySharing` threshold key splitting and recovery across agent quorums.
+- **Adversarial Red-Team Runner (`abir_guard/ai_red_team.py`)**: `AIRedTeamRunner` scenario harness and pass-rate scoring.
+
+---
+
+## Hardware Keystores & Rust Core Modules
+
+- **Hardware Keystores & Transport:** `abir_guard/tpm2_seal.py` (`TPM2Sealer` fail-closed `production_factory`), `abir_guard/yubikey_integration.py` (`YubiKeyManager`), `abir_guard/pq_tls.py` (`PostQuantumTls`), `abir_guard/federated_vault.py` (`FederatedVaultNode`), `abir_guard/did_identity.py` (`DidIdentityManager`), `abir_guard/wasm_edge.py` (`WasmEdgeBuilder`).
+- **Rust Core Crates ([src/lib.rs](src/lib.rs)):** `quantum_kernel` (ML-KEM-1024 + AES-256-GCM + experimental 200 ms watchdog), `ml_dsa`, `kdf` (Argon2id), `performance` (`DerivedKeyCache` + batch verify), `audit`, `revocation`, `rotation`, `differential_privacy`, `entropy_inject`, `zero_copy`, `persistent_vault`, `mcp_gateway`.
+
+---
+
+## Experimental Domain & Research Modules (Non-Core)
+
+> **Scope & Audit Notice:** The modules in this section are experimental research and application-layer protocol models or software simulations. They are **not externally audited**, **not spec-validated** against CCSDS/IEC/3GPP test suites, and **frozen pending independent review of the core `Vault`, hybrid KEM, and MCP gateway**.
+
+### Experimental Domain Modules: Space & NatSatCom
 
 Experimental application-layer protocol implementations across Python ([abir_guard/space_satcom.py](abir_guard/space_satcom.py)) and Rust ([src/space_satcom.rs](src/space_satcom.rs)) — **inspired by CCSDS concepts, not validated against formal CCSDS test specifications** (custom schemes requiring independent cryptographic review):
 
 - **SDLS-Style Link Protection (`SdlsSpaceFrameSeal` / `SdlsFrameSealer`)**: Application-layer authenticated `TM`/`TC`/`AOS`/`USLP` frame sealing inspired by CCSDS 355.0-B with a 64-bit sliding anti-replay window.
 - **NatSatCom Beam Handover (`NatSatComBeamHandover` / `BeamHandoverManager`)**: Monotonic-epoch beam handover key derivation and HMAC-SHA256 signed `BeamHandoverTicket` tokens.
 - **Custom Cauchy `GF(256)` Erasure Coding (`Gf256ErasureCodec`)**: Systematic erasure coding over `GF(2^8)` (`0x11d`) across `k + m` shards.
-- **Stateful Merkle-OTS Signing (`MerkleOtsSigner` / `MerkleOtsKeypair`)**: Stateful Winternitz-SHA256 Merkle tree signing. Supports atomic `state_file` (`fsync` + `rename`, HMAC-SHA256) counter persistence, **which still requires hardware NV counters if VM snapshot/backup restores can occur**.
+- **Stateful Merkle-OTS Signing (`MerkleOtsSigner` / `MerkleOtsKeypair`)**: Stateful Winternitz-SHA256 Merkle tree signing. Supports atomic `state_file` (`fsync` + `rename`, HMAC-SHA256) counter persistence before returning a signature, **which still requires hardware NV counters if VM snapshot/backup restores can occur**.
 
 ```python
 from abir_guard.space_satcom import Gf256ErasureCodec, MerkleOtsSigner, SdlsSpaceFrameSeal
@@ -466,9 +522,7 @@ sig = ots.sign(b"OBC-FIRMWARE-v3.5.0")
 assert MerkleOtsSigner.verify(b"OBC-FIRMWARE-v3.5.0", sig, ots.root)
 ```
 
----
-
-## Experimental Domain Modules: Energy, Telecom & Tactical Protocols
+### Experimental Domain Modules: Energy, Telecom & Tactical Protocols
 
 Experimental application-layer protocol models across Python ([abir_guard/energy_grid.py](abir_guard/energy_grid.py), [abir_guard/critical_domains.py](abir_guard/critical_domains.py)) and Rust ([src/energy_grid.rs](src/energy_grid.rs), [src/critical_domains.rs](src/critical_domains.rs)) — **not externally validated against formal utility/telecom standards**:
 
@@ -488,9 +542,7 @@ reports = [agg.blind_reading("M1", 1200, 1), agg.blind_reading("M2", 3400, 1), a
 assert agg.aggregate(reports, epoch=1) == 5400
 ```
 
----
-
-## Experimental Protocol Extensions (`Telco`, `TESLA`, `Ratchet`)
+### Experimental Protocol Extensions (`Telco`, `TESLA`, `Ratchet`)
 
 Custom application-layer protocol modules needing formal cryptanalytic review:
 
@@ -512,70 +564,11 @@ env = engine.seal(b"k" * 32, b"rtu-payload", aad=b"plc-zone-2")
 assert engine.open(b"k" * 32, env, aad=b"plc-zone-2") == b"rtu-payload"
 ```
 
----
+### Experimental Research & Simulation Abstractions (`QKD`, `Commitments`, `Enclave`)
 
-## Enterprise Cloud, HSM & Kubernetes
-
-- **Cloud KMS Envelope (`abir_guard/cloud_kms.py`)**: `CloudKmsEnvelope` supporting AWS KMS, GCP KMS, and local mock adapters.
-- **HashiCorp Vault Transit (`abir_guard/hashicorp_vault.py`)**: `VaultTransitClient` and `VaultTransitConfig` for transit encrypt/decrypt workflows.
-- **Multi-HSM Cluster (`abir_guard/hsm_cluster.py`)**: `HsmCluster` and `ClusterProvider` for regional health-aware HSM routing and failover, alongside local keystore abstraction in `abir_guard/abir_hsm.py`.
-- **Kubernetes & Telemetry (`abir_guard/kubernetes_operator.py`, `abir_guard/telemetry.py`)**: `KubernetesOperator` deployment/sidecar/rotation specs and `VaultTelemetry` metric capture.
-- **Multi-Tenant RBAC (`abir_guard/rbac.py`)**: `RbacManager`, `Role`, `Permission`, and `Principal` workspace isolation.
-
----
-
-## Compliance, Governance & Red-Team Validation
-
-- **Model Weight Protection (`abir_guard/model_weight_encryption.py`)**: `ModelWeightEncryptor` streaming envelope encryption with AAD metadata binding.
-- **Prompt Injection Shield (`abir_guard/prompt_injection_shield.py`)**: `PromptInjectionShield` detection, HMAC prompt signing, and quarantine/restore.
-- **Regulatory Compliance (`abir_guard/compliance.py`)**: `ComplianceManager` supporting retention tagging, GDPR right-to-erasure, and structured audit exports.
-- **Multi-Agent Quorum (`abir_guard/multi_agent_key_sharing.py`)**: `MultiAgentKeySharing` threshold key splitting and recovery across agent quorums.
-- **Simulated Compliance Commitments (`abir_guard/zk_compliance.py`)**: `CommitmentComplianceDemo` and `CommitmentComplianceVerifier` (`ZkComplianceProver` kept as deprecated alias until `v5.0`) provide SHA-256 hash-commitment compliance demos, not zero-knowledge proofs.
-- **Adversarial Red-Team Runner (`abir_guard/ai_red_team.py`)**: `AIRedTeamRunner` scenario harness and pass-rate scoring.
-
----
-
-## Federated Sync, QKD & Hardware Trust
-
-- **Federated Vault Mesh (`abir_guard/federated_vault.py`)**: `FederatedVaultNode` signed LWW-CRDT delta replication with deterministic conflict resolution.
-- **BB84 QKD Network (`abir_guard/qkd_network.py`)**: `Bb84Network` QBER acceptance gate (`<= 0.11`) and packed-bit transport key derivation.
-- **Hybrid PQ-TLS (`abir_guard/pq_tls.py`)**: `PostQuantumTls` combining ML-KEM-1024 and X25519 into TLS 1.3 exporter secrets.
-- **DID & Verifiable Credentials (`abir_guard/did_identity.py`)**: `DidIdentityManager` issuing and verifying W3C DID documents and credentials.
-- **Hardware Keystores & Enclaves**: `abir_guard/tpm2_seal.py` (`TPM2Sealer`), `abir_guard/yubikey_integration.py` (`YubiKeyManager`), `abir_guard/hardware_enclave.py` (`HardwareEnclave`), `abir_guard/native_enclave.py` (`AppleSecureEnclaveNative`, `IntelSgxNative`), and `abir_guard/secure_enclave_llm.py` (`SecureEnclaveLLM`).
-- **WASM Edge Targets (`abir_guard/wasm_edge.py`)**: `WasmEdgeBuilder` deployment target configurations for browser, Deno, and Cloudflare Workers.
-
----
-
-## Rust Cryptographic Primitives
-
-The Rust crate ([src/lib.rs](src/lib.rs)) ships core, domain, hardware-abstraction, and compliance modules:
-
-- `quantum_kernel`: ML-KEM-1024 + AES-256-GCM vault with 200 ms timing watchdog.
-- `ml_dsa`: NIST FIPS 204 ML-DSA-65 signatures.
-- `kdf` & `performance`: Argon2id KDF, bounded LRU `DerivedKeyCache`, batch ML-DSA sign/verify.
-- `shamir` & `advanced_secret_sharing`: `GF(251)` Shamir secret sharing, VSS commitments, HMAC-authenticated shares, and zero-constant polynomial `ProactiveRefresher`.
-- `space_satcom`, `energy_grid`, `critical_domains`: Full Rust implementations matching Python domain protocols.
-- `audit`, `revocation`, `rotation`, `differential_privacy`, `entropy_inject`, `zero_copy`, `persistent_vault`, `mcp_gateway`.
-- `blockchain`, `interop`, `qkd`, `confidential_computing`: Anchoring/DPKI/contract facades, JWK/DID serialization, BB84 simulator, SGX/TrustZone/MPC attestation abstractions (TEE/smart-contract/QKD layers are software simulations/abstractions).
-
----
-
-## MCP Server & Agent Integrations
-
-### MCP JSON-RPC & HTTP Gateway
-
-- JSON-RPC methods (`src/mcp_gateway.rs`, `abir_guard/__init__.py`): `generate_key`, `encrypt`, `decrypt`, `list_keys`, `delete_key`, `add_canary`, `check_canary`, `audit_log`, `clear_cache`, `verify_integrity`, `fips_mode`, `info`.
-- HTTP server (`abir_guard/mcp_http.py`): `POST /` (Bearer auth + rate limit), `GET /health`, `GET /audit`. Refuses unauthenticated `0.0.0.0` binding unless explicitly overridden.
-
-### Agent Framework Tools
-
-```python
-from abir_guard.langchain import get_langchain_tools
-from abir_guard.crewai import get_crewai_tools
-
-lc_tools = get_langchain_tools()
-crew_tools = get_crewai_tools()
-```
+- **Shamir Secret Sharing (`shamir`, `advanced_secret_sharing`):** Custom `GF(251)` Shamir splitting, Feldman-style commitments, HMAC-bound shares, and zero-constant proactive refresh (requires formal review before production secret escrow).
+- **Simulated Compliance Commitments (`abir_guard/zk_compliance.py`):** `CommitmentComplianceDemo` and `CommitmentComplianceVerifier` (`ZkComplianceProver` kept as deprecated alias until `v5.0`) provide SHA-256 hash-commitment demos (`is_simulated=True`), not zero-knowledge proofs.
+- **Software Simulations & Facades (`qkd_network`, `qkd`, `blockchain`, `interop`, `confidential_computing`, `hardware_enclave`, `native_enclave`, `secure_enclave_llm`):** BB84 QKD simulators (`Bb84Network`), SGX/TrustZone/Apple SE attestation abstractions, JWK/DID serialization (`interop`), and smart-contract anchoring facades (`blockchain/smart_contract.rs`) are software abstractions requiring real hardware/vendor drivers for production trust.
 
 ---
 
@@ -612,13 +605,13 @@ docker run -d --name abir-guard -p 9090:9090 \
 
 | Indicator | Current Verified State |
 |---|---|
-| **Latest Version** | `v4.2.0` (synchronized across Python, Rust, Go, JavaScript/TS, `Cargo.toml`, `pyproject.toml`, `CITATION.cff`) |
+| **Latest Version** | `v4.2.1` (synchronized across Python, Rust, Go, JavaScript/TS, `Cargo.toml`, `pyproject.toml`, `CITATION.cff`) |
 | **Live CI Status (`master`)** | [![CI/CD (master)](https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml/badge.svg?branch=master)](https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml) ([Workflow Runs](https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml)) |
-| **Latest Release Evidence (`v4.1.0`)** | [Tag Run 49179303579](https://github.com/Abiress/abir-guard/actions/runs/49179303579) · [Release Assets](https://github.com/Abiress/abir-guard/releases/tag/v4.1.0) |
+| **Prior Verified Release (`v4.2.0`)** | [Tag Run 49182003603](https://github.com/Abiress/abir-guard/actions/runs/49182003603) · [Release Assets](https://github.com/Abiress/abir-guard/releases/tag/v4.2.0) |
 | **Supported Languages** | Python `3.10+`, Rust `1.85+`, Go `1.25+` (`crypto/mlkem` + `circl` ML-DSA-44/65/87 + `NewPQCVault`), JavaScript / TypeScript (`NoblePQCProvider`, `abir_guard.d.ts`, Node.js `20.19+`) |
 | **Cryptographic Profiles** | `ABIR-GUARD-STANDARD`, `ABIR-GUARD-HYBRID`, `ABIR-GUARD-POST-QUANTUM`, `ABIR-GUARD-HIGH-ASSURANCE`, `ABIR-GUARD-CNSA-2.0-INTEROP` (`profiles.py`, `profiles.rs`) |
 | **NIST Standardized PQC Active** | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `SHA-2`, `SHA-3`, `SHAKE` (`hashing.py`, `hashing.rs`, `pqc_signatures.py`, `pqc_signatures.rs`, `sdk/go/pqc.go`, `sdk/go/mldsa.go`, `sdk/js/abir_guard.js`) |
-| **Reproducible Self-Tests (`2026-12-13T23:56:27Z`)** | Run `./scripts/verify_reproducible_audit.sh` — Rust: `202 passed` · Python: `210 passed, 1 skipped` (`211` total) · Go: `20 unit + 693,745 fuzz runs` (`-race`) · JS: `NoblePQCProvider` + 4-SDK KATs · `cargo audit` / `pip-audit` / `npm audit`: `0` CVEs · `bandit -ll`: `0` Med/High |
+| **Reproducible Self-Tests (`2026-12-14T00:08:08Z`)** | Run `./scripts/verify_reproducible_audit.sh` — Rust: `202 passed` · Python: `211 passed, 1 skipped` (`212` total with `pqcrypto`; CI `no-pqc` verifies `212 passed`) · Go: `20 unit + 484,259 fuzz runs` (`-race`) · JS: `NoblePQCProvider` + 4-SDK KATs · `cargo audit` / `pip-audit` / `npm audit`: `0` CVEs · `bandit -ll`: `0` Med/High |
 | **Evidence & Reports** | [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) · [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md) · [SECURITY_REMEDIATION_LOG.md](SECURITY_REMEDIATION_LOG.md) · [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) · [SECURITY_TEST_LOGS/](SECURITY_TEST_LOGS/) · [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md) |
 | **Independent External Audit** | **Not yet conducted** — no independent third-party penetration test or formal external cryptographic audit has taken place; [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) prepares the external assessor package |
 | **Certification & Endorsement Status** | **Uncertified** — implementing FIPS-standardized algorithms (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `AES-GCM`, `SHA-384/512`) does not constitute NIST CMVP validation or NSA CNSA 2.0 approval |

@@ -1,5 +1,4 @@
-# Timestamp UTC: 2026-12-13T23:56:27Z
-$ (cd sdk/js && npm test && npm audit --audit-level=high)
+# Timestamp UTC: 2026-12-14T00:08:08Z
 
 > @aqdi/abir-guard@4.2.0 test
 > node abir_guard_test.js

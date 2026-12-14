@@ -4,6 +4,17 @@ All notable changes to Abir-Guard are documented in this file. The format is bas
 
 ---
 
+## [4.2.1] - 2026-12-14
+
+### Fixed & Changed
+
+- **Once-Per-Process `FutureWarning` (`abir_guard/__init__.py`):** `Vault()` classical-default `FutureWarning` is now gated by `_CLASSICAL_DEFAULT_WARNED` so it emits at most once per Python process, with `McpServer(..., use_pq=..., profile=...)` support and documented suppression via `use_pq=True` or `profile="ABIR-GUARD-HYBRID"`.
+- **Both-Mode Python CI Matrix (`.github/workflows/ci-cd.yml`):** Added explicit `no-pqc` and `with-pqc` legs so CI guarantees `test_fips_blocks_x25519_fallback` executes (`PASSED`, not skipped) when `pqcrypto` is absent AND verifies full `pqcrypto` ML-KEM-1024/ML-DSA paths on Python 3.12.
+- **Merkle-OTS Atomic Persist-Before-Return Test (`tests/test_adversarial_v36.py`):** Added fault-injection regression test confirming `MerkleOtsSigner.sign()` raises before returning if `os.replace()` fails mid-persist.
+- **Core-First README Restructure & MCP+Shield Example (`README.md`, `examples/secure_mcp_agent.py`):** Fixed README TOC anchors, grouped all experimental/simulated modules cleanly under a single labeled non-core section, and added an end-to-end `PromptInjectionShield` + `McpServer(use_pq=True)` workflow example.
+
+---
+
 ## [4.2.0] - 2026-12-14
 
 ### Changed & Deprecations
