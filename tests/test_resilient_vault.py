@@ -18,12 +18,15 @@ from abir_guard.pqc_signatures import PqcSigner
 from abir_guard.resilient_vault import (
     ApprovalDeniedError,
     CustodianRelease,
+    EpochDestructionError,
     EpochError,
+    ProductionIsolationError,
     RecordAuthenticationError,
     RemoteServiceCustodian,
     ResilientVault,
     RevealRateLimitError,
     RevealRequest,
+    ShareRefreshError,
     ShareVerificationError,
     _compute_share_commitment,
 )
@@ -318,3 +321,154 @@ def test_resilient_vault_fails_closed_without_pq_library(monkeypatch: pytest.Mon
     monkeypatch.setattr("builtins.__import__", _no_oqs)
     with pytest.raises(SecurityException):
         ResilientVault(n=3, t=2, approval_hook=ALLOW_ALL)
+
+
+def test_production_isolation_gate_blocks_in_process_local_custodians(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rv_dev = ResilientVault(n=3, t=2, production_mode=False, approval_hook=ALLOW_ALL)
+    assert rv_dev.custody_classification == "DEVELOPMENT_IN_PROCESS"
+
+    with pytest.raises(ProductionIsolationError, match="in-process"):
+        ResilientVault(n=3, t=2, production_mode=True, approval_hook=ALLOW_ALL)
+
+    monkeypatch.setenv("ABIR_GUARD_ENV", "production")
+    with pytest.raises(ProductionIsolationError, match="in-process"):
+        ResilientVault(n=3, t=2, approval_hook=ALLOW_ALL)
+
+    # RemoteServiceCustodian passes production_mode=True cleanly
+    store: Dict[tuple[str, int], str] = {}
+    rv_prod = ResilientVault(
+        n=3,
+        t=2,
+        production_mode=True,
+        custodian_factory=lambda cid: RemoteServiceCustodian(
+            cid,
+            lambda c, ep, p: store.__setitem__((c, ep), p) or {"c": c, "ep": ep},
+            lambda c, ep: {"payload_b64": store[(c, ep)]},
+            lambda c, ep: store.pop((c, ep), None),
+        ),
+        approval_hook=ALLOW_ALL,
+    )
+    assert rv_prod.custody_classification == "REMOTE_ISOLATED"
+
+
+def test_staged_refresh_failure_injection_at_every_custodian_position_and_retry() -> None:
+    for fail_pos in range(5):
+        rv = ResilientVault(n=5, t=3, approval_hook=ALLOW_ALL)
+        rec = rv.protect("staged", b"quorum-must-survive")
+        target_cid = f"custodian-{fail_pos + 1}"
+        orig_prepare = rv.custodians[target_cid].prepare_refresh
+
+        def _failing_prepare(*args: Any, _orig=orig_prepare, **kwargs: Any) -> str:
+            raise TimeoutError("simulated custodian RPC timeout")
+
+        rv.custodians[target_cid].prepare_refresh = _failing_prepare  # type: ignore[method-assign]
+        with pytest.raises(ShareRefreshError) as exc_info:
+            rv.refresh_shares(1)
+        assert exc_info.value.stage == "prepare"
+        assert target_cid in exc_info.value.failed_custodians
+        assert rv.refresh_generation == 1
+
+        # All 5 custodians rolled back cleanly; any 3 still reveal secret!
+        assert rv.reveal(rec, _collect_releases(rv, 3, epoch=1)) == b"quorum-must-survive"
+        assert rv.reveal(rec, [rv.custodians[c].release(1) for c in list(rv.custodians)[2:]]) == (
+            b"quorum-must-survive"
+        )
+
+        # Retry after transient fault clears succeeds cleanly to gen 2
+        rv.custodians[target_cid].prepare_refresh = orig_prepare  # type: ignore[method-assign]
+        assert rv.refresh_shares(1) == 2
+        assert rv.reveal(rec, _collect_releases(rv, 3, epoch=1)) == b"quorum-must-survive"
+
+
+def test_partial_commit_failure_and_process_restart_recovery(tmp_path) -> None:
+    remote_store: Dict[tuple[str, int], str] = {}
+    commit_fail = {"custodian-4": True}
+
+    def mk_cust(cid: str) -> RemoteServiceCustodian:
+        def t_prepare(c: str, ep: int, gen: int, payload: str) -> None:
+            remote_store[(c, ep * 1_000_000 + gen)] = payload
+
+        def t_commit(c: str, ep: int, gen: int) -> None:
+            if commit_fail.get(c):
+                raise RuntimeError("partial commit crash / network partition")
+            staged = remote_store.pop((c, ep * 1_000_000 + gen), None)
+            if staged is not None:
+                remote_store[(c, ep)] = staged
+
+        def t_rollback(c: str, ep: int, gen: int) -> None:
+            remote_store.pop((c, ep * 1_000_000 + gen), None)
+
+        return RemoteServiceCustodian(
+            cid,
+            lambda c, ep, p: remote_store.__setitem__((c, ep), p) or {"c": c, "ep": ep},
+            lambda c, ep: {"payload_b64": remote_store[(c, ep)]},
+            lambda c, ep: remote_store.pop((c, ep), None),
+            transport_prepare=t_prepare,
+            transport_commit=t_commit,
+            transport_rollback=t_rollback,
+        )
+
+    state_file = tmp_path / "coord_state.json"
+    rv = ResilientVault(
+        n=5,
+        t=3,
+        production_mode=True,
+        custodian_factory=mk_cust,
+        approval_hook=ALLOW_ALL,
+        state_path=state_file,
+    )
+    rec = rv.protect("restart-key", b"persist-across-restart")
+
+    # Fault triggers mid-commit: custodians 1..3 already committed gen 2, 4 failed, 5 uncommitted
+    with pytest.raises(ShareRefreshError) as exc_info:
+        rv.refresh_shares(1)
+    assert exc_info.value.stage == "commit"
+    assert exc_info.value.recoverable is True
+
+    # Simulate full process restart from persisted coordinator state + clear transient fault
+    commit_fail["custodian-4"] = False
+    restarted = ResilientVault.from_coordinator_state(
+        state_file, custodian_factory=mk_cust, approval_hook=ALLOW_ALL, production_mode=True
+    )
+    assert restarted.refresh_generation == 1  # Not flipped until all commits confirmed
+    assert restarted.resume_pending_refresh() == 2
+    assert restarted.refresh_generation == 2
+
+    # All 5 custodians now cleanly serve gen 2
+    last_three = [restarted.custodians[f"custodian-{i}"].release(1) for i in (3, 4, 5)]
+    assert restarted.reveal(rec, last_three) == b"persist-across-restart"
+
+
+def test_destruction_blocks_copied_handles_and_propagates_revocation_errors() -> None:
+    import copy
+
+    rv = ResilientVault(n=5, t=3, approval_hook=ALLOW_ALL)
+    rec = rv.protect("destroy-test", b"sensitive-epoch-payload")
+
+    # Attacker copies encrypted custodian handle BEFORE destroy_epoch(1)
+    cust1 = rv.custodians["custodian-1"]
+    copied_handle = copy.deepcopy(cust1.get_sealed_handle(1))
+    copied_sealed_sk = rv.get_sealed_sk_handle(1)
+    assert len(copied_sealed_sk[1]) > 16
+
+    # Destroy cleanly -> CRL revoked + slot deleted + copied handle un-decryptable
+    rv.destroy_epoch(1)
+    assert cust1._vault._crl.is_revoked("epoch_1_gen_1_share")
+    with pytest.raises(ValueError, match="revoked"):
+        cust1._vault.retrieve("epoch_1_gen_1_share", copied_handle)
+    with pytest.raises(EpochError):
+        rv.reveal(rec, [])
+
+    # Simulated revocation failure must NEVER report destruction success
+    rv2 = ResilientVault(n=4, t=2, approval_hook=ALLOW_ALL)
+
+    def _broken_revoke(*_a: Any, **_kw: Any) -> None:
+        raise OSError("HSM zeroize/revoke I/O error")
+
+    rv2.custodians["custodian-2"]._vault.revoke_key = _broken_revoke  # type: ignore[method-assign]
+    with pytest.raises(EpochDestructionError) as exc_info:
+        rv2.destroy_epoch(1)
+    assert "custodian-2" in exc_info.value.failed_custodians
+    assert rv2.audit.get_entries()[-1]["ok"] is False

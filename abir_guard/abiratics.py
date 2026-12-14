@@ -13,18 +13,15 @@ Equations:
      given per-custodian constant hazard rate h (compromises/custodian/year)
      and intraclass correlation rho in [0, 1).
   2. Abir Security Level (ASL): Weakest-link security level in NIST PQC
-     categories (0, 1, 3, 5) when k custodians are compromised against threshold t.
+     categories (0, 1, 3, 5) when k custodians are compromised against threshold t,
+     enforcing strict role-separated algorithm allowlists.
      Defaults safely to the MIN rule for hybrid KEM components unless
      docs/COMBINER_ANALYSIS.md explicitly records Status: COMPLETE.
   3. Abir Exposure (AEX): Expected records exposed per compromised epoch under
      write rate w (records/year), uniform compromise arrival time inside [0, T],
      and detection+closure latency delta (years). Combined with AQH into
-     expected annual cost rate J(T) = (P_breach(T) * v * E(T) + c_rot) / T.
-
-Prior art built upon (see docs/IP_AND_PRIOR_ART.md):
-  - Shamir (1979); Ostrovsky & Yung (1991) mobile adversary; Herzberg et al. (1995)
-    proactive secret sharing; beta-binomial correlated reliability models; NIST
-    Post-Quantum Cryptography security categories (1, 3, 5).
+     expected annual cost rate J(T) = (P_breach(T) * v * E(T) + c_rot) / T,
+     supporting configurable grid resolution + continuous Golden-Section search.
 """
 
 from __future__ import annotations
@@ -35,7 +32,7 @@ import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 DEFAULT_COMBINER_ANALYSIS_PATH = (
     Path(__file__).resolve().parent.parent / "docs" / "COMBINER_ANALYSIS.md"
@@ -48,6 +45,7 @@ class LevelSpec:
 
     algorithm: str
     category: int
+    role: str
     source: str
     is_assumption: bool
     notes: str = ""
@@ -56,57 +54,100 @@ class LevelSpec:
         return {
             "algorithm": self.algorithm,
             "category": self.category,
+            "role": self.role,
             "source": self.source,
             "is_assumption": self.is_assumption,
             "notes": self.notes,
         }
 
 
-# Documented security category inputs (NIST PQC evaluation categories 0, 1, 3, 5).
-# Entries without formal NIST category mapping are explicitly marked "assumption".
-LEVEL_SPECS: Dict[str, LevelSpec] = {
+# Role-separated cryptographic level tables (AG-D05).
+KEM_PQ_SPECS: Dict[str, LevelSpec] = {
+    "NONE": LevelSpec("NONE", 0, "kem_pq", "No post-quantum KEM component configured", False),
     "ML-KEM-512": LevelSpec(
-        "ML-KEM-512", 1, "NIST FIPS 203 (Security Category 1 >= AES-128 search)", False
+        "ML-KEM-512", 1, "kem_pq", "NIST FIPS 203 (Security Category 1 >= AES-128 search)", False
     ),
     "ML-KEM-768": LevelSpec(
-        "ML-KEM-768", 3, "NIST FIPS 203 (Security Category 3 >= AES-192 search)", False
+        "ML-KEM-768", 3, "kem_pq", "NIST FIPS 203 (Security Category 3 >= AES-192 search)", False
     ),
     "ML-KEM-1024": LevelSpec(
-        "ML-KEM-1024", 5, "NIST FIPS 203 (Security Category 5 >= AES-256 search)", False
+        "ML-KEM-1024", 5, "kem_pq", "NIST FIPS 203 (Security Category 5 >= AES-256 search)", False
+    ),
+}
+
+KEM_CLASSICAL_SPECS: Dict[str, LevelSpec] = {
+    "NONE": LevelSpec(
+        "NONE", 0, "kem_classical", "No classical KEM component configured (pure PQ)", False
     ),
     "X25519": LevelSpec(
         "X25519",
         0,
+        "kem_classical",
+        "Shor (1994) / NIST SP 800-131A PQC transition: ECDLP broken by CRQC",
+        False,
+    ),
+    "ECDH-P256": LevelSpec(
+        "ECDH-P256",
+        0,
+        "kem_classical",
         "Shor (1994) / NIST SP 800-131A PQC transition: ECDLP broken by CRQC",
         False,
     ),
     "RSA-2048": LevelSpec(
         "RSA-2048",
         0,
+        "kem_classical",
         "Shor (1994) / NIST SP 800-131A PQC transition: IFP broken by CRQC",
         False,
     ),
+}
+
+AEAD_SPECS: Dict[str, LevelSpec] = {
     "AES-128-GCM": LevelSpec(
         "AES-128-GCM",
         1,
+        "aead",
         "NIST PQC CFP (benchmark for Category 1 against Grover/exhaustive search)",
         False,
     ),
     "AES-192-GCM": LevelSpec(
         "AES-192-GCM",
         3,
+        "aead",
         "NIST PQC CFP (benchmark for Category 3 against Grover/exhaustive search)",
         False,
     ),
     "AES-256-GCM": LevelSpec(
         "AES-256-GCM",
         5,
+        "aead",
         "NIST PQC CFP (benchmark for Category 5 against Grover/exhaustive search)",
         False,
     ),
+    "AES-256-GCM-SIV": LevelSpec(
+        "AES-256-GCM-SIV",
+        5,
+        "aead",
+        "RFC 8452 (256-bit key symmetric AEAD; nonce-misuse resistant)",
+        False,
+    ),
+    "ChaCha20-Poly1305": LevelSpec(
+        "ChaCha20-Poly1305",
+        5,
+        "aead",
+        (
+            "assumption: 256-bit ChaCha20 key search margin treated as Category 5 "
+            "per RFC 8439; non-NIST algorithm"
+        ),
+        True,
+    ),
+}
+
+KDF_SPECS: Dict[str, LevelSpec] = {
     "HKDF-SHA256": LevelSpec(
         "HKDF-SHA256",
         5,
+        "kdf",
         (
             "assumption: 256-bit PRF extract/expand margin treated as Category 5; "
             "verify for collision-sensitive uses"
@@ -116,13 +157,77 @@ LEVEL_SPECS: Dict[str, LevelSpec] = {
     "HKDF-SHA384": LevelSpec(
         "HKDF-SHA384",
         5,
+        "kdf",
         (
             "assumption: SHA-384 digest + 256-bit derived key PRF margin treated as "
             "Category 5; aligned with CNSA 2.0 hash guidance"
         ),
         True,
     ),
+    "HKDF-SHA512": LevelSpec(
+        "HKDF-SHA512",
+        5,
+        "kdf",
+        (
+            "assumption: SHA-512 digest + 256-bit derived key PRF margin treated as "
+            "Category 5; aligned with CNSA 2.0 hash guidance"
+        ),
+        True,
+    ),
 }
+
+WRAP_SPECS: Dict[str, LevelSpec] = {
+    "AES-128-GCM": LevelSpec(
+        "AES-128-GCM",
+        1,
+        "wrap",
+        "NIST PQC CFP (benchmark for Category 1 against Grover/exhaustive search)",
+        False,
+    ),
+    "AES-192-GCM": LevelSpec(
+        "AES-192-GCM",
+        3,
+        "wrap",
+        "NIST PQC CFP (benchmark for Category 3 against Grover/exhaustive search)",
+        False,
+    ),
+    "AES-256-GCM": LevelSpec(
+        "AES-256-GCM",
+        5,
+        "wrap",
+        "NIST PQC CFP (benchmark for Category 5 against Grover/exhaustive search)",
+        False,
+    ),
+    "AES-256-GCM-SIV": LevelSpec(
+        "AES-256-GCM-SIV",
+        5,
+        "wrap",
+        "RFC 8452 (256-bit key wrap AEAD)",
+        False,
+    ),
+    "AES-256-KW": LevelSpec(
+        "AES-256-KW",
+        5,
+        "wrap",
+        "NIST SP 800-38F (256-bit deterministic AES Key Wrap)",
+        False,
+    ),
+}
+
+ROLE_SPECS: Dict[str, Dict[str, LevelSpec]] = {
+    "kem_pq": KEM_PQ_SPECS,
+    "kem_classical": KEM_CLASSICAL_SPECS,
+    "aead": AEAD_SPECS,
+    "kdf": KDF_SPECS,
+    "wrap": WRAP_SPECS,
+}
+
+# Merged mapping retained for convenience lookups (role checks still strictly enforce ROLE_SPECS)
+LEVEL_SPECS: Dict[str, LevelSpec] = {}
+for _specs in ROLE_SPECS.values():
+    for _k, _v in _specs.items():
+        if _k != "NONE" and _k not in LEVEL_SPECS:
+            LEVEL_SPECS[_k] = _v
 
 LEVEL: Dict[str, int] = {k: v.category for k, v in LEVEL_SPECS.items()}
 
@@ -171,9 +276,6 @@ def aqh(n: int, t: int, h: float, T: float, rho: float) -> float:
       h: Per-custodian constant hazard rate (compromises / custodian / year, >= 0)
       T: Epoch duration (years, > 0; must match time unit of 1/h)
       rho: Intraclass compromise correlation across custodians in [0, 1)
-
-    Returns:
-      Probability in [0.0, 1.0]. For rho -> 0, equals the independent Binomial tail.
     """
     n_i = _require_int("n", n)
     t_i = _require_int("t", t)
@@ -218,10 +320,6 @@ def aex(w: float, T: float, delta: float) -> float:
       w: Secret write rate (records / year, >= 0)
       T: Epoch duration (years, > 0)
       delta: Breach detection + epoch-closure delay (years, >= 0)
-
-    Returns:
-      Expected count of records written in the epoch before closure given a
-      uniform breach arrival U ~ Uniform(0, T): E = w * E[min(T, U + delta)].
     """
     w_f = _require_finite_float("w", w)
     T_f = _require_finite_float("T", T)
@@ -259,6 +357,89 @@ def rotation_cost_rate(
     return (p_breach * v_f * exposed + c_f) / float(T)
 
 
+def _golden_section_min(
+    fn: Callable[[float], float],
+    low: float,
+    high: float,
+    tol: float,
+    max_iter: int = 120,
+) -> Tuple[float, float]:
+    """Derivative-free continuous 1D minimization on [low, high]."""
+    if high <= low:
+        val = fn(low)
+        return low, val
+    phi = (math.sqrt(5.0) - 1.0) / 2.0
+    c = high - phi * (high - low)
+    d = low + phi * (high - low)
+    fc = fn(c)
+    fd = fn(d)
+    for _ in range(max_iter):
+        if abs(high - low) <= tol:
+            break
+        if fc < fd:
+            high = d
+            d = c
+            fd = fc
+            c = high - phi * (high - low)
+            fc = fn(c)
+        else:
+            low = c
+            c = d
+            fc = fd
+            d = low + phi * (high - low)
+            fd = fn(d)
+    x_best = 0.5 * (low + high)
+    return x_best, fn(x_best)
+
+
+@dataclass(frozen=True)
+class RotationResult:
+    """Result from optimal_rotation(), supporting both tuple unpacking and precision inspection."""
+
+    optimal_T: float
+    min_cost_rate: float
+    optimal_days: float
+    grid_best_T: float
+    grid_best_days: float
+    grid_best_cost_rate: float
+    resolution_days: float
+    min_days: float
+    max_days: float
+    continuous_refined: bool
+    continuous_gap_cost: float
+    precision_days: float
+    hit_lower_bound: bool
+    hit_upper_bound: bool
+
+    def __iter__(self) -> Iterator[float]:
+        yield self.optimal_T
+        yield self.min_cost_rate
+
+    def __getitem__(self, index: int) -> float:
+        return (self.optimal_T, self.min_cost_rate)[index]
+
+    def __len__(self) -> int:
+        return 2
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "optimal_T_years": self.optimal_T,
+            "optimal_days": self.optimal_days,
+            "min_cost_rate_per_yr": self.min_cost_rate,
+            "grid_best_T_years": self.grid_best_T,
+            "grid_best_days": self.grid_best_days,
+            "grid_best_cost_rate_per_yr": self.grid_best_cost_rate,
+            "resolution_days": self.resolution_days,
+            "min_days": self.min_days,
+            "max_days": self.max_days,
+            "continuous_refined": self.continuous_refined,
+            "continuous_gap_cost": self.continuous_gap_cost,
+            "precision_days": self.precision_days,
+            "hit_lower_bound": self.hit_lower_bound,
+            "hit_upper_bound": self.hit_upper_bound,
+        }
+
+
 def optimal_rotation(
     n: int,
     t: int,
@@ -269,29 +450,100 @@ def optimal_rotation(
     delta: float,
     c_rot: float,
     grid: Optional[Iterable[float]] = None,
-) -> Tuple[float, float]:
+    *,
+    step_days: float = 1.0,
+    min_days: float = 1.0,
+    max_days: float = 365.0,
+    refine_continuous: bool = True,
+    tol_days: float = 1e-6,
+) -> RotationResult:
     """Minimize J(T) = (P_breach(T) * v * E(T) + c_rot) / T over T (years).
 
-    Defaults to searching 1..365 days in years. Returns (optimal_T_years, min_cost_per_year).
+    Scans the configured search grid (default 1..365 days at `step_days` resolution)
+    and optionally refines continuously via Golden-Section search within the enclosing
+    grid bracket `[max(min_T, grid_best - step), min(max_T, grid_best + step)]`,
+    reporting resolution, continuous improvement gap, and domain boundary hits.
+    Supports unpacking as `(T_opt, J_min) = optimal_rotation(...)`.
     """
     v_f = _require_finite_float("v", v)
     c_f = _require_finite_float("c_rot", c_rot)
     if v_f < 0.0 or c_f < 0.0:
         raise ValueError("v and c_rot must be >= 0")
-    candidates = list(grid) if grid is not None else [d / 365.0 for d in range(1, 366)]
-    if not candidates:
-        raise ValueError("grid must not be empty")
 
-    best_t: Optional[float] = None
-    best_j: Optional[float] = None
-    for T_raw in candidates:
-        T_val = _require_finite_float("grid T", T_raw)
+    step_f = _require_finite_float("step_days", step_days)
+    min_d_f = _require_finite_float("min_days", min_days)
+    max_d_f = _require_finite_float("max_days", max_days)
+    tol_d_f = _require_finite_float("tol_days", tol_days)
+    if step_f <= 0.0 or min_d_f <= 0.0 or max_d_f < min_d_f or tol_d_f <= 0.0:
+        raise ValueError("Require step_days > 0, 0 < min_days <= max_days, tol_days > 0")
+
+    if grid is not None:
+        candidates = sorted(_require_finite_float("grid T", g) for g in grid)
+        if not candidates:
+            raise ValueError("grid must not be empty")
+        est_res_days = (
+            min(b - a for a, b in zip(candidates, candidates[1:])) * 365.0
+            if len(candidates) > 1
+            else 0.0
+        )
+        bound_low = candidates[0]
+        bound_high = candidates[-1]
+    else:
+        n_steps = int(math.floor((max_d_f - min_d_f) / step_f + 1e-12))
+        candidates = [(min_d_f + i * step_f) / 365.0 for i in range(n_steps + 1)]
+        est_res_days = step_f
+        bound_low = min_d_f / 365.0
+        bound_high = max_d_f / 365.0
+
+    best_idx = 0
+    best_t = candidates[0]
+    best_j = rotation_cost_rate(n, t, h, best_t, rho, w, v_f, delta, c_f)
+    for idx, T_val in enumerate(candidates[1:], start=1):
         j_val = rotation_cost_rate(n, t, h, T_val, rho, w, v_f, delta, c_f)
-        if best_j is None or j_val < best_j:
+        if j_val < best_j:
+            best_idx = idx
             best_t = T_val
             best_j = j_val
-    assert best_t is not None and best_j is not None
-    return best_t, best_j
+
+    grid_best_t, grid_best_j = best_t, best_j
+    opt_t, opt_j = grid_best_t, grid_best_j
+
+    if refine_continuous and len(candidates) > 1:
+        bracket_lo = candidates[max(0, best_idx - 1)]
+        bracket_hi = candidates[min(len(candidates) - 1, best_idx + 1)]
+        cont_t, cont_j = _golden_section_min(
+            lambda t_yr: rotation_cost_rate(n, t, h, t_yr, rho, w, v_f, delta, c_f),
+            bracket_lo,
+            bracket_hi,
+            tol=tol_d_f / 365.0,
+        )
+        # Check domain boundary endpoints too in case optimum is strictly at boundary
+        for edge_t in (bound_low, bound_high):
+            ej = rotation_cost_rate(n, t, h, edge_t, rho, w, v_f, delta, c_f)
+            if ej < cont_j:
+                cont_t, cont_j = edge_t, ej
+        if cont_j < opt_j:
+            opt_t, opt_j = cont_t, cont_j
+
+    opt_days = opt_t * 365.0
+    precision_days = tol_d_f if refine_continuous else (0.5 * est_res_days)
+    tol_edge = max(tol_d_f * 2.0, 1e-6)
+    return RotationResult(
+        optimal_T=opt_t,
+        min_cost_rate=opt_j,
+        optimal_days=opt_days,
+        grid_best_T=grid_best_t,
+        grid_best_days=grid_best_t * 365.0,
+        grid_best_cost_rate=grid_best_j,
+        resolution_days=est_res_days,
+        min_days=bound_low * 365.0,
+        max_days=bound_high * 365.0,
+        continuous_refined=refine_continuous and len(candidates) > 1,
+        continuous_gap_cost=max(0.0, grid_best_j - opt_j),
+        precision_days=precision_days,
+        hit_lower_bound=abs(opt_t - bound_low) * 365.0 <= tol_edge,
+        hit_upper_bound=abs(opt_t - bound_high) * 365.0 <= tol_edge,
+    )
 
 
 @dataclass(frozen=True)
@@ -338,11 +590,14 @@ def asl(
 ) -> AslResult:
     """Eq. 2 — Abir Security Level when k custodians are compromised vs threshold t.
 
+    Role validation (AG-D05):
+      Enforces distinct allowed sets per role (`kem_pq`, `kem_classical`, `aead`, `kdf`, `wrap`)
+      and rejects invalid cross-role or semantically invalid combinations.
+
     SAFE DEFAULT:
       Unless docs/COMBINER_ANALYSIS.md explicitly marks Status: COMPLETE, `hybrid_rule`
-      defaults to "min" (taking min(PQ, classical)) instead of "at_least_one".
-      Callers may pass hybrid_rule="at_least_one" explicitly for conditional analysis,
-      and the returned AslResult records both the rule and the unverified assumption.
+      defaults to "min" (taking min(PQ, classical) whenever both KEM components are present)
+      instead of "at_least_one".
     """
     k_i = _require_int("k", k)
     t_i = _require_int("t", t)
@@ -351,15 +606,24 @@ def asl(
     if t_i < 2:
         raise ValueError(f"t must be >= 2, got {t}")
 
-    for label, alg in (
+    role_inputs = (
         ("kem_pq", kem_pq),
         ("kem_classical", kem_classical),
         ("aead", aead),
         ("kdf", kdf),
         ("wrap", wrap),
-    ):
-        if alg not in LEVEL_SPECS:
-            raise ValueError(f"Unknown algorithm for {label}: {alg!r}")
+    )
+    resolved_specs: Dict[str, LevelSpec] = {}
+    for role, alg in role_inputs:
+        allowed = ROLE_SPECS[role]
+        if alg not in allowed:
+            raise ValueError(
+                f"Invalid algorithm {alg!r} for role {role!r}; allowed: {sorted(allowed.keys())}"
+            )
+        resolved_specs[role] = allowed[alg]
+
+    if kem_pq == "NONE" and kem_classical == "NONE":
+        raise ValueError("Semantically invalid KEM: kem_pq and kem_classical cannot both be 'NONE'")
 
     analysis_done = is_combiner_analysis_complete(combiner_analysis_path)
     resolved_rule = (
@@ -368,7 +632,16 @@ def asl(
     if resolved_rule not in {"min", "at_least_one"}:
         raise ValueError(f"hybrid_rule must be 'min' or 'at_least_one', got {resolved_rule!r}")
 
-    if resolved_rule == "min":
+    q_pq = resolved_specs["kem_pq"].category
+    q_cl = resolved_specs["kem_classical"].category
+    if kem_classical == "NONE":
+        kem_h = q_pq
+        assumption_note = f"Pure post-quantum KEM ({kem_pq}); no hybrid classical combiner used."
+    elif kem_pq == "NONE":
+        kem_h = q_cl
+        assumption_note = f"Classical-only KEM ({kem_classical}); broken at CRQC => 0."
+    elif resolved_rule == "min":
+        kem_h = min(q_pq, q_cl)
         assumption_note = (
             "SAFE FALLBACK ('min' rule): hybrid KEM level uses min(PQ, classical) because "
             "docs/COMBINER_ANALYSIS.md is not marked COMPLETE; classical ECDH breaks at CRQC => 0."
@@ -376,6 +649,7 @@ def asl(
             else "Caller explicitly selected conservative 'min' rule for hybrid KEM."
         )
     else:
+        kem_h = max(q_pq, q_cl)
         assumption_note = (
             "PROVEN COMBINER: docs/COMBINER_ANALYSIS.md is marked COMPLETE."
             if analysis_done
@@ -383,22 +657,18 @@ def asl(
             "preserves max(PQ, classical) security; docs/COMBINER_ANALYSIS.md is NOT yet COMPLETE."
         )
 
-    q_pq = LEVEL_SPECS[kem_pq].category
-    q_cl = LEVEL_SPECS[kem_classical].category
-    kem_h = max(q_pq, q_cl) if resolved_rule == "at_least_one" else min(q_pq, q_cl)
-
     comp_levels = {
         "kem_hybrid": kem_h,
-        "aead": LEVEL_SPECS[aead].category,
-        "kdf": LEVEL_SPECS[kdf].category,
-        "wrap": LEVEL_SPECS[wrap].category,
+        "aead": resolved_specs["aead"].category,
+        "kdf": resolved_specs["kdf"].category,
+        "wrap": resolved_specs["wrap"].category,
     }
     comp_sources = {
-        "kem_pq": f"{kem_pq}: {LEVEL_SPECS[kem_pq].source}",
-        "kem_classical": f"{kem_classical}: {LEVEL_SPECS[kem_classical].source}",
-        "aead": f"{aead}: {LEVEL_SPECS[aead].source}",
-        "kdf": f"{kdf}: {LEVEL_SPECS[kdf].source}",
-        "wrap": f"{wrap}: {LEVEL_SPECS[wrap].source}",
+        "kem_pq": f"{kem_pq}: {resolved_specs['kem_pq'].source}",
+        "kem_classical": f"{kem_classical}: {resolved_specs['kem_classical'].source}",
+        "aead": f"{aead}: {resolved_specs['aead'].source}",
+        "kdf": f"{kdf}: {resolved_specs['kdf'].source}",
+        "wrap": f"{wrap}: {resolved_specs['wrap'].source}",
     }
 
     if k_i >= t_i:
@@ -465,11 +735,11 @@ def cli_main(argv: Optional[Sequence[str]] = None) -> int:
     sub = parser.add_subparsers(dest="subcommand", required=True)
 
     p_asl = sub.add_parser("asl", help="Evaluate weakest-link Abir Security Level (Eq. 2)")
-    p_asl.add_argument("--kem-pq", default="ML-KEM-1024", choices=sorted(LEVEL_SPECS))
-    p_asl.add_argument("--kem-classical", default="X25519", choices=sorted(LEVEL_SPECS))
-    p_asl.add_argument("--aead", default="AES-256-GCM", choices=sorted(LEVEL_SPECS))
-    p_asl.add_argument("--kdf", default="HKDF-SHA384", choices=sorted(LEVEL_SPECS))
-    p_asl.add_argument("--wrap", default="AES-256-GCM", choices=sorted(LEVEL_SPECS))
+    p_asl.add_argument("--kem-pq", default="ML-KEM-1024", choices=sorted(KEM_PQ_SPECS))
+    p_asl.add_argument("--kem-classical", default="X25519", choices=sorted(KEM_CLASSICAL_SPECS))
+    p_asl.add_argument("--aead", default="AES-256-GCM", choices=sorted(AEAD_SPECS))
+    p_asl.add_argument("--kdf", default="HKDF-SHA384", choices=sorted(KDF_SPECS))
+    p_asl.add_argument("--wrap", default="AES-256-GCM", choices=sorted(WRAP_SPECS))
     p_asl.add_argument("-k", type=int, default=0, help="Compromised custodians count")
     p_asl.add_argument("-t", type=int, default=3, help="Reconstruction threshold")
     p_asl.add_argument("--hybrid-rule", choices=["min", "at_least_one"], default=None)
@@ -485,6 +755,14 @@ def cli_main(argv: Optional[Sequence[str]] = None) -> int:
     p_rot.add_argument("-v", type=float, default=50.0, help="Assumed cost per exposed record")
     p_rot.add_argument("--delta-days", type=float, default=3.0, help="Detection delay (days)")
     p_rot.add_argument("--c-rot", type=float, default=500.0, help="Assumed cost per rotation")
+    p_rot.add_argument("--step-days", type=float, default=1.0, help="Grid resolution in days")
+    p_rot.add_argument("--min-days", type=float, default=1.0, help="Search lower bound in days")
+    p_rot.add_argument("--max-days", type=float, default=365.0, help="Search upper bound in days")
+    p_rot.add_argument(
+        "--no-continuous",
+        action="store_true",
+        help="Disable Golden-Section continuous refinement inside grid bracket",
+    )
     p_rot.add_argument("--format", choices=["json", "html", "text"], default="json")
     p_rot.add_argument("--out", help="Optional output file path")
 
@@ -515,8 +793,19 @@ def cli_main(argv: Optional[Sequence[str]] = None) -> int:
         payload: Dict[str, Any] = res.to_dict()
     elif args.subcommand == "rotate":
         delta_yr = args.delta_days / 365.0
-        t_opt, j_min = optimal_rotation(
-            args.n, args.t, args.hazard, args.rho, args.w, args.v, delta_yr, args.c_rot
+        rot = optimal_rotation(
+            args.n,
+            args.t,
+            args.hazard,
+            args.rho,
+            args.w,
+            args.v,
+            delta_yr,
+            args.c_rot,
+            step_days=args.step_days,
+            min_days=args.min_days,
+            max_days=args.max_days,
+            refine_continuous=not args.no_continuous,
         )
         title = "Abiratics Eq. 1 + Eq. 3 — Optimal Epoch Rotation"
         payload = {
@@ -529,11 +818,9 @@ def cli_main(argv: Optional[Sequence[str]] = None) -> int:
             "cost_per_record": args.v,
             "delta_days": args.delta_days,
             "cost_per_rotation": args.c_rot,
-            "optimal_epoch_days": round(t_opt * 365.0, 2),
-            "optimal_epoch_years": t_opt,
-            "expected_cost_per_yr": j_min,
-            "breach_prob_per_epoch": aqh(args.n, args.t, args.hazard, t_opt, args.rho),
-            "expected_records_exposed": aex(args.w, t_opt, delta_yr),
+            **rot.to_dict(),
+            "breach_prob_per_epoch": aqh(args.n, args.t, args.hazard, rot.optimal_T, args.rho),
+            "expected_records_exposed": aex(args.w, rot.optimal_T, delta_yr),
         }
     else:
         t_yr = args.epoch_days / 365.0
@@ -569,10 +856,17 @@ def cli_main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 __all__ = [
+    "AEAD_SPECS",
+    "KDF_SPECS",
+    "KEM_CLASSICAL_SPECS",
+    "KEM_PQ_SPECS",
     "LEVEL",
     "LEVEL_SPECS",
+    "ROLE_SPECS",
+    "WRAP_SPECS",
     "AslResult",
     "LevelSpec",
+    "RotationResult",
     "aex",
     "aqh",
     "asl",

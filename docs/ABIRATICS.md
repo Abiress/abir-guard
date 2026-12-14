@@ -48,7 +48,7 @@ where:
 
 - **Safe default (`min` rule):** $\text{KEM}_h = \min(\text{PQ}, \text{classical})$ unless [COMBINER_ANALYSIS.md](COMBINER_ANALYSIS.md) explicitly records `Status: COMPLETE`. Against a cryptographically relevant quantum computer (CRQC), `X25519` is category `0`, so the safe default yields `0` until the hybrid combiner proof is formally completed.
 - **Conditional mode (`at_least_one`):** When passed explicitly (`hybrid_rule="at_least_one"`), assumes the hybrid KEM transcript combiner preserves $\max(\text{PQ}, \text{classical})$. Both the signature and returned `AslResult` record this unverified assumption explicitly.
-- **Component inputs (`LEVEL_SPECS`):** Entries not formally standardized to a NIST category (e.g., `HKDF-SHA256`, `HKDF-SHA384`) are explicitly tagged `"assumption"` with their rationale.
+- **Role-separated allowlists (`ROLE_SPECS`):** `asl()` validates each role (`kem_pq`, `kem_classical`, `aead`, `kdf`, `wrap`) strictly against its own allowed set and rejects cross-role or invalid `("NONE", "NONE")` configurations (`AG-D05`). Entries not formally standardized to a NIST category (e.g., `HKDF-SHA256`, `HKDF-SHA384`, `ChaCha20-Poly1305`) are explicitly tagged `"assumption"`.
 
 ### Equation 3 — Abir Exposure (`aex`) & Rotation Cost Objective
 
@@ -72,6 +72,8 @@ $$E(w, T, \delta) = \begin{cases} w \left(\dfrac{T}{2} + \delta - \dfrac{\delta^
 With assumed per-record breach cost $v$ and rotation operational cost $c_{\text{rot}}$, `optimal_rotation()` minimizes expected total cost per unit time over $T$:
 
 $$J(T) = \frac{P_{\text{breach}}(T) \cdot v \cdot E(T) + c_{\text{rot}}}{T}$$
+
+`optimal_rotation()` accepts explicit search bounds (`min_days`, `max_days`), grid resolution (`step_days`), and refines continuously inside the enclosing grid bracket using derivative-free Golden-Section search (`tol_days`, default `1e-6`), returning `RotationResult` with both grid and continuous optima, `continuous_gap_cost`, `precision_days`, and `hit_lower_bound` / `hit_upper_bound` flags (`AG-D06`).
 
 > [!WARNING]
 > Example runs in engineering documentation use **illustrative assumed cost inputs** (e.g., \$50/record, \$500/rotation). Never quote assumed cost numbers as measured financial loss guarantees.

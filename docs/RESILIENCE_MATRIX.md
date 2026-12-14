@@ -1,13 +1,13 @@
 # Compromise-Resilient Vault Attack & Verification Matrix
 
-- **Generated (UTC):** `2026-12-14T12:38:59Z`
-- **Commit SHA:** `1511f948d8905491579407a257a6ebd5bd4ce929`
+- **Generated (UTC):** `2026-12-14T13:24:44Z`
+- **Commit SHA:** `2ab869bf87673bfbb12aaead1c30290c2d3decfd`
 - **Source Script:** [generate_resilience_matrix.py](../scripts/generate_resilience_matrix.py)
 - **Execution Log:** [resilience_matrix.log](../SECURITY_TEST_LOGS/resilience_matrix.log)
 - **Default Profile:** Hybrid `ML-KEM-1024 + X25519` (`public_key = 1600 B`, `kem_ct = 1600 B`), `AES-256-GCM`, `HKDF-SHA384`, `ML-DSA-87` write auth & salted `SHA3-256` commitments.
 
 > [!NOTE]
-> Threshold boundary note: when `t` custodian shares + approval are obtained, `reveal()` reconstructs `K` and the epoch KEM secret key transiently in host RAM for decapsulation. Enclave/HSM threshold decryption remains open research.
+> Architecture & memory limits: (1) `LocalVaultCustodian` is **DEVELOPMENT / TESTING ONLY** (single process fault domain; `production_mode=True` requires remote/hardware custodians); (2) when `t` custodian shares + approval are obtained, `reveal()` reconstructs `K` and the epoch KEM secret key in requesting-host RAM (enclave/HSM threshold decryption remains open research); (3) Python `_best_effort_clear_bytearray()` clears temporary mutable buffers only — immutable `bytes` objects remain subject to CPython GC until native Rust (`zeroize`) isolation is used.
 
 | Attack / Scenario | Attacker Has | Attacker Learns | Verdict |
 |---|---|---|---|
@@ -23,5 +23,7 @@
 | A7a old data + old shares (pre-destroy) | t old shares + copied Epoch-1 ciphertext | plaintext exposed (rotation cannot un-leak copied ciphertext) | **LIMIT (pre-destroy copy)** |
 | A7b new data + old shares | t old Epoch-1 shares + Epoch-2 ciphertext | nothing (epoch mismatch) | **SAFE (post-compromise recovery)** |
 | A7c mixed-epoch shares | 2 Epoch-1 shares + 1 Epoch-2 share | nothing (epoch mismatch) | **SAFE** |
-| Post-destroy Epoch 1 | Epoch-1 shares + Epoch-1 record after destroy_epoch(1) | nothing (EpochError) | **SAFE (epoch secret destroyed)** |
+| Post-destroy Epoch 1 & copied handle | copied Ciphertext handle + Epoch-1 record after destroy_epoch | nothing (EpochError; CRL revoked, handle blocked) | **SAFE (epoch secret destroyed)** |
 | Strict mode default-deny | valid t shares without approval_hook | denied (ApprovalDeniedError) | **SAFE** |
+| Production gate on local custodians | production_mode=True with in-process LocalVaultCustodian | blocked (ProductionIsolationError) | **SAFE (dev/test vs prod boundary enforced)** |
+| Staged refresh partial timeout | simulated timeout at custodian-4 during prepare_refresh | aborted (ShareRefreshError); all 5 rolled back, quorum intact | **SAFE (two-phase prepare/rollback)** |

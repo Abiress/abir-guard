@@ -1,6 +1,6 @@
 Abir Guard ResilientVault Security Matrix Execution Log
-UTC Timestamp: 2026-12-14T12:38:59Z
-Git Commit:    1511f948d8905491579407a257a6ebd5bd4ce929
+UTC Timestamp: 2026-12-14T13:24:44Z
+Git Commit:    2ab869bf87673bfbb12aaead1c30290c2d3decfd
 Hybrid KEM:    ML-KEM-1024 + X25519 (pk=1600 B, ct=1600 B)
 
 ATTACK                               | ATTACKER HAS                                     | LEARNS                                                   | VERDICT
@@ -17,5 +17,7 @@ Proactive refresh & replay           | stale pre-refresh / mixed-generation shar
 A7a old data + old shares (pre-destroy) | t old shares + copied Epoch-1 ciphertext         | plaintext exposed (rotation cannot un-leak copied cipher | LIMIT (pre-destroy copy)
 A7b new data + old shares            | t old Epoch-1 shares + Epoch-2 ciphertext        | nothing (epoch mismatch)                                 | SAFE (post-compromise recovery)
 A7c mixed-epoch shares               | 2 Epoch-1 shares + 1 Epoch-2 share               | nothing (epoch mismatch)                                 | SAFE
-Post-destroy Epoch 1                 | Epoch-1 shares + Epoch-1 record after destroy_ep | nothing (EpochError)                                     | SAFE (epoch secret destroyed)
+Post-destroy Epoch 1 & copied handle | copied Ciphertext handle + Epoch-1 record after  | nothing (EpochError; CRL revoked, handle blocked)        | SAFE (epoch secret destroyed)
 Strict mode default-deny             | valid t shares without approval_hook             | denied (ApprovalDeniedError)                             | SAFE
+Production gate on local custodians  | production_mode=True with in-process LocalVaultC | blocked (ProductionIsolationError)                       | SAFE (dev/test vs prod boundary enforced)
+Staged refresh partial timeout       | simulated timeout at custodian-4 during prepare_ | aborted (ShareRefreshError); all 5 rolled back, quorum i | SAFE (two-phase prepare/rollback)

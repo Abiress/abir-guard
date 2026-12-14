@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import datetime
 import secrets
 import subprocess
@@ -21,8 +22,10 @@ from abir_guard.resilient_vault import (  # noqa: E402
     ApprovalDeniedError,
     CustodianRelease,
     EpochError,
+    ProductionIsolationError,
     RecordAuthenticationError,
     ResilientVault,
+    ShareRefreshError,
     ShareVerificationError,
 )
 
@@ -216,8 +219,12 @@ def main() -> None:
     ok_a7a, _ = _outcome(lambda: rv.reveal(rec, ref_three))
     ok_a7b, _ = _outcome(lambda: rv.reveal(ep2_rec, ref_three))
     ok_a7c, _ = _outcome(lambda: rv.reveal(ep2_rec, [ref_three[0], ref_three[1], ep2_three[2]]))
+    copied_handle = copy.deepcopy(rv.custodians["custodian-1"].get_sealed_handle(1))
     rv.destroy_epoch(1)
     ok_dest, _ = _outcome(lambda: rv.reveal(rec, ref_three))
+    ok_copied, _ = _outcome(
+        lambda: rv.custodians["custodian-1"]._vault.retrieve("epoch_1_gen_2_share", copied_handle)
+    )
     rows.append(
         (
             "A7a old data + old shares (pre-destroy)",
@@ -244,10 +251,10 @@ def main() -> None:
     )
     rows.append(
         (
-            "Post-destroy Epoch 1",
-            "Epoch-1 shares + Epoch-1 record after destroy_epoch(1)",
-            f"nothing ({EpochError.__name__})",
-            "SAFE (epoch secret destroyed)" if not ok_dest else "BROKEN",
+            "Post-destroy Epoch 1 & copied handle",
+            "copied Ciphertext handle + Epoch-1 record after destroy_epoch",
+            f"nothing ({EpochError.__name__}; CRL revoked, handle blocked)",
+            "SAFE (epoch secret destroyed)" if not (ok_dest or ok_copied) else "BROKEN",
         )
     )
 
@@ -262,6 +269,40 @@ def main() -> None:
             "valid t shares without approval_hook",
             f"denied ({ApprovalDeniedError.__name__})",
             "SAFE" if not ok_strict else "BROKEN",
+        )
+    )
+
+    # Staged refresh fault rollback + Production isolation gate
+    ok_prod, _ = _outcome(lambda: ResilientVault(n=3, t=2, production_mode=True))
+    rows.append(
+        (
+            "Production gate on local custodians",
+            "production_mode=True with in-process LocalVaultCustodian",
+            f"blocked ({ProductionIsolationError.__name__})",
+            "SAFE (dev/test vs prod boundary enforced)" if not ok_prod else "BROKEN",
+        )
+    )
+
+    rv_stage = ResilientVault(n=5, t=3, approval_hook=lambda _req: True)
+    stage_rec = rv_stage.protect("tx", b"staged-quorum-ok")
+    rv_stage.custodians["custodian-4"].prepare_refresh = lambda *_a, **_kw: (_ for _ in ()).throw(
+        TimeoutError("rpc timeout")
+    )
+    ok_ref_fail, _ = _outcome(lambda: rv_stage.refresh_shares(1))
+    quorum_intact = (
+        rv_stage.reveal(
+            stage_rec, [rv_stage.custodians[f"custodian-{i}"].release(1) for i in (1, 2, 5)]
+        )
+        == b"staged-quorum-ok"
+    )
+    rows.append(
+        (
+            "Staged refresh partial timeout",
+            "simulated timeout at custodian-4 during prepare_refresh",
+            f"aborted ({ShareRefreshError.__name__}); all 5 rolled back, quorum intact",
+            "SAFE (two-phase prepare/rollback)"
+            if (not ok_ref_fail and quorum_intact)
+            else "BROKEN",
         )
     )
 
@@ -289,9 +330,14 @@ def main() -> None:
         "`AES-256-GCM`, `HKDF-SHA384`, `ML-DSA-87` write auth & salted `SHA3-256` commitments.",
         "",
         "> [!NOTE]",
-        "> Threshold boundary note: when `t` custodian shares + approval are obtained, "
-        "`reveal()` reconstructs `K` and the epoch KEM secret key transiently in host RAM for "
-        "decapsulation. Enclave/HSM threshold decryption remains open research.",
+        "> Architecture & memory limits: (1) `LocalVaultCustodian` is **DEVELOPMENT / "
+        "TESTING ONLY** (single process fault domain; `production_mode=True` requires "
+        "remote/hardware custodians); (2) when `t` custodian shares + approval are obtained, "
+        "`reveal()` reconstructs `K` and the epoch KEM secret key in requesting-host RAM "
+        "(enclave/HSM threshold decryption remains open research); (3) Python "
+        "`_best_effort_clear_bytearray()` clears temporary mutable buffers only — "
+        "immutable `bytes` objects remain subject to CPython GC until native Rust "
+        "(`zeroize`) isolation is used.",
         "",
         "| Attack / Scenario | Attacker Has | Attacker Learns | Verdict |",
         "|---|---|---|---|",

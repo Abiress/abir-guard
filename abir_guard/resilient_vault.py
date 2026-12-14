@@ -5,29 +5,35 @@ Architecture:
     configurable) is safe to publish: anyone with the public key + an authorized
     ML-DSA write key can protect() secrets without waking a custodian quorum.
   - The epoch KEM secret key (sk) is AES-256-GCM encrypted under a fresh 256-bit
-    master key K generated strictly inside RAM and zeroized/deleted immediately
-    after splitting. No ground-truth K is retained anywhere on the vault instance.
+    master key K generated transiently in RAM and discarded immediately after
+    splitting. No ground-truth K is retained anywhere on the vault instance.
   - K is split t-of-n over GF(2^521 - 1) using MultiAgentKeySharing and distributed
-    across pluggable Custodian instances, each sealing its share + commitment salt
-    at rest under its own dedicated hybrid Vault (with hardware/remote interfaces
-    for external KMS/PKCS#11/TPM integration).
+    across pluggable Custodian instances:
+      * LocalVaultCustodian runs in-process (CLASSIFICATION: DEVELOPMENT / TESTING ONLY)
+        and seals each share + salt inside its own Hybrid Vault instance.
+      * RemoteServiceCustodian / hardware-backed custodians run across independent
+        remote processes, cloud accounts, and hardware boundaries (required when
+        production_mode=True or ABIR_GUARD_ENV=production).
   - Post-quantum verifiable share commitments: each share gets a 32-byte random salt
-    and a SHA3-256 commitment signed by the vault's ML-DSA-87 coordinator key
-    (avoiding discrete-log Feldman/Pedersen commitments that are vulnerable to Shor).
-    Corrupt shares submitted by a malicious custodian are rejected and the culprit
-    custodian ID is explicitly identified before reconstruction.
-  - Protected records are signed with ML-DSA over the canonical envelope + AAD so
-    possession of the public encryption key alone cannot forge accepted records.
-  - Supports proactive share refresh (zero-constant random polynomial over
-    GF(2^521 - 1) applied across custodians without reconstructing K in memory),
-    epoch rotation, re_protect(), strict-mode default-deny approval hooks,
-    sliding-window reveal rate limiting, and tamper-evident audit logging.
+    and a SHA3-256 commitment signed by the coordinator's ML-DSA-87 key (no
+    Shor-vulnerable discrete-log VSS). Corrupt shares are rejected and culprit
+    custodian IDs are explicitly reported before reconstruction.
+  - Protected records are authenticated with ML-DSA over the canonical envelope + AAD
+    so possession of the public KEM key alone cannot forge accepted records.
+  - Staged two-phase proactive share refresh (prepare -> commit / rollback) updates
+    shares via a zero-constant random polynomial over GF(2^521 - 1) without
+    reconstructing K in memory and preserves recoverability across failures/restarts.
+  - Verified epoch destruction revokes custodian slot keys with valid RevocationReason
+    ("retired"), verifies key deletion + CRL state, and never swallows errors.
 
-Documented architectural limit:
-  - reveal() reconstructs K and sk transiently in the requesting host's RAM in
-    order to run HybridKem.decapsulate(). Eliminating single-host secret assembly
-    requires distributed/threshold decryption or attested hardware-enclave / HSM
-    execution (listed as open research in docs/CERTIFICATION_ROADMAP.md).
+Documented architectural & Python memory limits:
+  - Best-effort buffer clearing only: CPython creates immutable bytes objects (`K`,
+    `sk`, `ss`, `dek`, `plaintext`) and C-extension heap buffers that cannot reliably
+    be overwritten from pure Python. `_best_effort_clear_bytearray()` clears only
+    temporary mutable bytearray buffers; move sensitive key assembly into native
+    Rust (`zeroize`) or HSM/enclave execution for strong memory-wipe guarantees.
+  - reveal() transiently assembles K and the epoch KEM secret key on the requesting
+    host; enclave/HSM distributed threshold decryption remains open research.
 """
 
 from __future__ import annotations
@@ -36,12 +42,15 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import threading
 import time
+import warnings
 from abc import ABC, abstractmethod
 from collections import deque
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Tuple, cast
 
 from cryptography.exceptions import InvalidTag
@@ -55,10 +64,15 @@ from .multi_agent_key_sharing import PRIME, AgentShare, MultiAgentKeySharing, Qu
 from .pqc_signatures import PqcSigner
 
 _MAX_DATA_SIZE = 10 * 1024 * 1024  # 10 MiB
+_DEV_CUSTODY_WARNED = False
 
 
 class ResilientVaultError(SecurityException):
     """Base error for compromise-resilient threshold vault failures."""
+
+
+class ProductionIsolationError(ResilientVaultError):
+    """Raised when in-process development custodians are used in production mode."""
 
 
 class ApprovalDeniedError(ResilientVaultError):
@@ -75,6 +89,30 @@ class RecordAuthenticationError(ResilientVaultError):
 
 class EpochError(ResilientVaultError):
     """Raised when referencing a missing, destroyed, or mismatched epoch."""
+
+
+class EpochDestructionError(EpochError):
+    """Raised when epoch key destruction or CRL verification fails on any custodian."""
+
+    def __init__(self, message: str, failed_custodians: Optional[Dict[str, str]] = None) -> None:
+        super().__init__(message)
+        self.failed_custodians: Dict[str, str] = dict(failed_custodians or {})
+
+
+class ShareRefreshError(ResilientVaultError):
+    """Raised when staged two-phase proactive share refresh fails in prepare or commit."""
+
+    def __init__(
+        self,
+        message: str,
+        stage: str = "prepare",
+        failed_custodians: Optional[Dict[str, str]] = None,
+        recoverable: bool = True,
+    ) -> None:
+        super().__init__(message)
+        self.stage = stage
+        self.failed_custodians: Dict[str, str] = dict(failed_custodians or {})
+        self.recoverable = recoverable
 
 
 class ShareVerificationError(ResilientVaultError):
@@ -138,10 +176,22 @@ class RevealRequest:
     approval_context: Dict[str, Any] = field(default_factory=dict)
 
 
-def _zeroize_bytearray(buf: bytearray) -> None:
-    """Best-effort overwrite of mutable Python buffer bytes (cannot clear CPython copies)."""
+def _best_effort_clear_bytearray(buf: bytearray) -> None:
+    """Best-effort overwrite of temporary mutable bytearray bytes.
+
+    LIMITATION: Python's immutable `bytes` objects (`K`, `sk`, `dek`, `ss`) and
+    C-extension crypto heap allocations cannot reliably be wiped by Python code.
+    """
     for idx in range(len(buf)):
         buf[idx] = 0
+
+
+def _atomic_write_json(path: Path, payload: Dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + f".tmp.{secrets.token_hex(6)}")
+    tmp.write_text(json.dumps(payload, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
 
 
 def _canonical_json_bytes(obj: Dict[str, Any]) -> bytes:
@@ -231,6 +281,9 @@ def _derive_dek(shared_secret: bytes, epoch: int, kem_level: int, aad: bytes) ->
 class Custodian(ABC):
     """Pluggable independent custodian holding at most one share per active epoch."""
 
+    is_process_isolated: bool = False
+    custody_mode: str = "development_in_process"
+
     def __init__(self, cid: str) -> None:
         self.cid = validate_key_id(cid)
 
@@ -243,6 +296,24 @@ class Custodian(ABC):
         """Authorize and unseal the stored share for the requested epoch."""
 
     @abstractmethod
+    def prepare_refresh(
+        self,
+        epoch: int,
+        old_refresh_gen: int,
+        new_refresh_gen: int,
+        delta_y: int,
+        new_salt: bytes,
+    ) -> str:
+        """Stage refreshed share y' = (y + delta_y) mod PRIME without deleting old generation."""
+
+    @abstractmethod
+    def commit_refresh(self, epoch: int, new_refresh_gen: int) -> None:
+        """Atomically promote prepared new_refresh_gen share and retire old generation."""
+
+    @abstractmethod
+    def rollback_refresh(self, epoch: int, new_refresh_gen: int) -> None:
+        """Abort and remove staged new_refresh_gen share, keeping old generation intact."""
+
     def apply_refresh_delta(
         self,
         epoch: int,
@@ -251,11 +322,16 @@ class Custodian(ABC):
         delta_y: int,
         new_salt: bytes,
     ) -> str:
-        """Proactively refresh stored share y' = (y + delta_y) mod PRIME without revealing K."""
+        """Single-step helper running prepare_refresh + commit_refresh."""
+        commit_hex = self.prepare_refresh(
+            epoch, old_refresh_gen, new_refresh_gen, delta_y, new_salt
+        )
+        self.commit_refresh(epoch, new_refresh_gen)
+        return commit_hex
 
     @abstractmethod
     def destroy_epoch(self, epoch: int) -> None:
-        """Securely destroy custodian share material for a retired epoch."""
+        """Securely destroy custodian share material and verify revocation."""
 
     @abstractmethod
     def get_sealed_handle(self, epoch: int) -> Any:
@@ -263,7 +339,15 @@ class Custodian(ABC):
 
 
 class LocalVaultCustodian(Custodian):
-    """Local custodian sealing each share inside its own isolated Hybrid Vault."""
+    """In-process development/testing custodian backed by an isolated Hybrid Vault.
+
+    SECURITY CLASSIFICATION: DEVELOPMENT / TESTING ONLY.
+    Multiple LocalVaultCustodian instances live in the same OS process and heap,
+    so a host or process compromise exposes all local custodians simultaneously.
+    """
+
+    is_process_isolated: bool = False
+    custody_mode: str = "development_in_process"
 
     def __init__(
         self,
@@ -275,12 +359,40 @@ class LocalVaultCustodian(Custodian):
         self._vault = vault or Vault(use_pq=True, require_pq=True)
         self._signer = PqcSigner(sig_algorithm)
         self._cust_pk, self._cust_sk = self._signer.generate_keypair()
-        self._sealed_by_epoch: Dict[int, Ciphertext] = {}
+        # (active_gen, ciphertext) per epoch
+        self._sealed_by_epoch: Dict[int, Tuple[int, Ciphertext]] = {}
+        # Staged two-phase refresh entries keyed by (epoch, new_refresh_gen):
+        # (staged_ct, commitment_hex, delta_y, new_salt)
+        self._staged_by_epoch: Dict[Tuple[int, int], Tuple[Ciphertext, str, int, bytes]] = {}
+        self._retired_slots_by_epoch: Dict[int, List[str]] = {}
         self._lock = threading.RLock()
 
     @staticmethod
-    def _slot_key(epoch: int) -> str:
-        return f"epoch_{epoch}_share"
+    def _slot_key(epoch: int, refresh_gen: int) -> str:
+        return f"epoch_{epoch}_gen_{refresh_gen}_share"
+
+    def _revoke_and_verify(self, slot: str) -> None:
+        """Revoke slot key with a valid RevocationReason and verify complete removal."""
+        if (
+            slot in self._vault.secret_keys
+            or slot in self._vault._key_versions
+            or slot in self._vault._kem_secret_versions
+        ):
+            self._vault.revoke_key(slot, reason="retired", revoked_by=f"custodian:{self.cid}")
+        if (
+            slot in self._vault.secret_keys
+            or slot in self._vault._key_versions
+            or slot in self._vault._kem_secret_versions
+        ):
+            raise EpochDestructionError(
+                f"Custodian {self.cid} failed key removal verification for {slot}",
+                failed_custodians={self.cid: f"key material still present for {slot}"},
+            )
+        if not self._vault._crl.is_revoked(slot):
+            raise EpochDestructionError(
+                f"Custodian {self.cid} CRL revocation check failed for {slot}",
+                failed_custodians={self.cid: f"CRL entry missing for {slot}"},
+            )
 
     def seal_share(
         self, share: AgentShare, salt: bytes, epoch: int, refresh_gen: int
@@ -288,21 +400,27 @@ class LocalVaultCustodian(Custodian):
         if share.agent_id != self.cid:
             raise ValueError(f"Custodian {self.cid} refused share meant for {share.agent_id}")
         with self._lock:
-            slot = self._slot_key(epoch)
+            slot = self._slot_key(epoch, refresh_gen)
             raw = _serialize_sealed_share(share, salt, epoch, refresh_gen)
             ct = self._vault.store(slot, raw)
-            self._sealed_by_epoch[epoch] = ct
+            prev = self._sealed_by_epoch.get(epoch)
+            if prev is not None and prev[0] != refresh_gen:
+                self._retired_slots_by_epoch.setdefault(epoch, []).append(
+                    self._slot_key(epoch, prev[0])
+                )
+            self._sealed_by_epoch[epoch] = (refresh_gen, ct)
             return ct
 
     def release(self, epoch: int) -> CustodianRelease:
         with self._lock:
-            ct = self._sealed_by_epoch.get(epoch)
-            if ct is None:
+            entry = self._sealed_by_epoch.get(epoch)
+            if entry is None:
                 raise EpochError(f"Custodian {self.cid} holds no share for epoch {epoch}")
-            raw = self._vault.retrieve(self._slot_key(epoch), ct)
+            active_gen, ct = entry
+            raw = self._vault.retrieve(self._slot_key(epoch, active_gen), ct)
             share, salt, stored_epoch, refresh_gen = _deserialize_sealed_share(raw)
-            if stored_epoch != epoch:
-                raise EpochError(f"Custodian {self.cid} epoch mismatch")
+            if stored_epoch != epoch or refresh_gen != active_gen:
+                raise EpochError(f"Custodian {self.cid} epoch/generation mismatch")
             commit_hex = _compute_share_commitment(stored_epoch, refresh_gen, share, salt)
             sig = self._signer.sign(commit_hex.encode("ascii"), self._cust_sk)
             return CustodianRelease(
@@ -314,7 +432,7 @@ class LocalVaultCustodian(Custodian):
                 custodian_verify_pk=self._cust_pk,
             )
 
-    def apply_refresh_delta(
+    def prepare_refresh(
         self,
         epoch: int,
         old_refresh_gen: int,
@@ -323,15 +441,30 @@ class LocalVaultCustodian(Custodian):
         new_salt: bytes,
     ) -> str:
         with self._lock:
-            ct = self._sealed_by_epoch.get(epoch)
-            if ct is None:
+            staged_key = (epoch, new_refresh_gen)
+            if staged_key in self._staged_by_epoch:
+                _sct, staged_commit, staged_delta, staged_salt = self._staged_by_epoch[staged_key]
+                if staged_delta == delta_y and hmac.compare_digest(staged_salt, new_salt):
+                    return staged_commit
+                raise ShareVerificationError(
+                    f"Conflicting staged refresh parameters on custodian {self.cid}",
+                    culprits=[self.cid],
+                )
+
+            entry = self._sealed_by_epoch.get(epoch)
+            if entry is None:
                 raise EpochError(f"Custodian {self.cid} holds no share for epoch {epoch}")
-            slot = self._slot_key(epoch)
-            raw = self._vault.retrieve(slot, ct)
+            active_gen, ct = entry
+            if active_gen != old_refresh_gen:
+                raise ShareVerificationError(
+                    f"Refresh generation mismatch on custodian {self.cid}",
+                    culprits=[self.cid],
+                )
+            raw = self._vault.retrieve(self._slot_key(epoch, active_gen), ct)
             share, _old_salt, stored_epoch, stored_gen = _deserialize_sealed_share(raw)
             if stored_epoch != epoch or stored_gen != old_refresh_gen:
                 raise ShareVerificationError(
-                    f"Refresh generation mismatch on custodian {self.cid}",
+                    f"Stored generation mismatch on custodian {self.cid}",
                     culprits=[self.cid],
                 )
             refreshed = AgentShare(
@@ -339,36 +472,98 @@ class LocalVaultCustodian(Custodian):
                 x=share.x,
                 y=(share.y + delta_y) % PRIME,
             )
-            self._sealed_by_epoch[epoch] = self._vault.store(
-                slot, _serialize_sealed_share(refreshed, new_salt, epoch, new_refresh_gen)
+            commit_hex = _compute_share_commitment(epoch, new_refresh_gen, refreshed, new_salt)
+            new_slot = self._slot_key(epoch, new_refresh_gen)
+            staged_ct = self._vault.store(
+                new_slot, _serialize_sealed_share(refreshed, new_salt, epoch, new_refresh_gen)
             )
-            return _compute_share_commitment(epoch, new_refresh_gen, refreshed, new_salt)
+            self._staged_by_epoch[staged_key] = (staged_ct, commit_hex, delta_y, new_salt)
+            return commit_hex
+
+    def commit_refresh(self, epoch: int, new_refresh_gen: int) -> None:
+        with self._lock:
+            staged_key = (epoch, new_refresh_gen)
+            staged = self._staged_by_epoch.get(staged_key)
+            if staged is None:
+                active = self._sealed_by_epoch.get(epoch)
+                if active is not None and active[0] == new_refresh_gen:
+                    return  # Idempotent retry of already-committed generation
+                raise ShareRefreshError(
+                    f"Custodian {self.cid} has no prepared refresh gen {new_refresh_gen} "
+                    f"for epoch {epoch}",
+                    stage="commit",
+                    failed_custodians={self.cid: "missing prepared stage"},
+                )
+
+            staged_ct, _commit_hex, _delta, _salt = staged
+            prev = self._sealed_by_epoch.get(epoch)
+            self._sealed_by_epoch[epoch] = (new_refresh_gen, staged_ct)
+            self._staged_by_epoch.pop(staged_key, None)
+            if prev is not None and prev[0] != new_refresh_gen:
+                old_slot = self._slot_key(epoch, prev[0])
+                if old_slot in self._vault.secret_keys:
+                    self._vault.revoke_key(old_slot, reason="rotated", revoked_by=self.cid)
+
+    def rollback_refresh(self, epoch: int, new_refresh_gen: int) -> None:
+        with self._lock:
+            staged_key = (epoch, new_refresh_gen)
+            if staged_key not in self._staged_by_epoch:
+                return  # Idempotent no-op if not staged
+            self._staged_by_epoch.pop(staged_key, None)
+            staged_slot = self._slot_key(epoch, new_refresh_gen)
+            # Remove uncommitted staged key material without adding to permanent CRL
+            # so a retried refresh_shares() can re-stage new_refresh_gen cleanly.
+            if (
+                staged_slot in self._vault.secret_keys
+                or staged_slot in self._vault._key_versions
+                or staged_slot in self._vault._kem_secret_versions
+            ):
+                self._vault.remove_keypair(staged_slot)
 
     def destroy_epoch(self, epoch: int) -> None:
         with self._lock:
+            slots_to_destroy: List[str] = []
+            entry = self._sealed_by_epoch.get(epoch)
+            if entry is not None:
+                slots_to_destroy.append(self._slot_key(epoch, entry[0]))
+            for ep, gen in list(self._staged_by_epoch.keys()):
+                if ep == epoch:
+                    slots_to_destroy.append(self._slot_key(epoch, gen))
+            slots_to_destroy.extend(self._retired_slots_by_epoch.get(epoch, []))
+
+            # Also scan Vault for any versioned slot of this epoch (excluding already-revoked slots)
+            prefix = f"epoch_{epoch}_"
+            for k in list(self._vault.secret_keys.keys()):
+                if k.startswith(prefix) and k not in slots_to_destroy:
+                    slots_to_destroy.append(k)
+
+            for slot in slots_to_destroy:
+                self._revoke_and_verify(slot)
+
+            # Remove active/staged references only after verified revocation + removal
             self._sealed_by_epoch.pop(epoch, None)
-            slot = self._slot_key(epoch)
-            try:
-                self._vault.revoke_key(slot, reason="epoch_destroyed")
-            except Exception:
-                pass
+            for key in [k for k in self._staged_by_epoch if k[0] == epoch]:
+                self._staged_by_epoch.pop(key, None)
+            self._retired_slots_by_epoch.pop(epoch, None)
 
     def get_sealed_handle(self, epoch: int) -> Ciphertext:
         with self._lock:
-            ct = self._sealed_by_epoch.get(epoch)
-            if ct is None:
+            entry = self._sealed_by_epoch.get(epoch)
+            if entry is None:
                 raise EpochError(f"Custodian {self.cid} holds no sealed blob for epoch {epoch}")
-            return ct
+            return entry[1]
 
 
 class RemoteServiceCustodian(Custodian):
     """Adapter for remote custodian RPC/HTTP/KMS/HSM services.
 
-    Callers supply transport functions matching:
-      - transport_seal(cid, epoch, sealed_b64_payload) -> handle_dict
-      - transport_release(cid, epoch) -> {"payload_b64": ...}
-      - transport_destroy(cid, epoch) -> None
+    Supports both two-phase staging hooks (`transport_prepare`/`transport_commit`/
+    `transport_rollback`) and single-endpoint (`transport_seal`/`transport_release`/
+    `transport_destroy`) backends using isolated staging slot keys.
     """
+
+    is_process_isolated: bool = True
+    custody_mode: str = "remote_isolated"
 
     def __init__(
         self,
@@ -376,17 +571,30 @@ class RemoteServiceCustodian(Custodian):
         transport_seal: Callable[[str, int, str], Any],
         transport_release: Callable[[str, int], Dict[str, Any]],
         transport_destroy: Optional[Callable[[str, int], None]] = None,
+        transport_prepare: Optional[Callable[[str, int, int, str], Any]] = None,
+        transport_commit: Optional[Callable[[str, int, int], None]] = None,
+        transport_rollback: Optional[Callable[[str, int, int], None]] = None,
     ) -> None:
         super().__init__(cid)
         self._transport_seal = transport_seal
         self._transport_release = transport_release
         self._transport_destroy = transport_destroy
+        self._transport_prepare = transport_prepare
+        self._transport_commit = transport_commit
+        self._transport_rollback = transport_rollback
         self._handles: Dict[int, Any] = {}
+        self._staged: Dict[Tuple[int, int], Tuple[str, str, int, bytes]] = {}
+        self._committed_gens: Dict[int, int] = {}
+
+    @staticmethod
+    def _fallback_staging_slot(epoch: int, new_gen: int) -> int:
+        return epoch * 1_000_000 + new_gen
 
     def seal_share(self, share: AgentShare, salt: bytes, epoch: int, refresh_gen: int) -> Any:
         raw = _serialize_sealed_share(share, salt, epoch, refresh_gen)
         handle = self._transport_seal(self.cid, epoch, base64.b64encode(raw).decode("ascii"))
         self._handles[epoch] = handle
+        self._committed_gens[epoch] = refresh_gen
         return handle
 
     def release(self, epoch: int) -> CustodianRelease:
@@ -397,7 +605,7 @@ class RemoteServiceCustodian(Custodian):
             raise EpochError(f"Remote custodian {self.cid} returned mismatched share metadata")
         return CustodianRelease(share=share, salt=salt, epoch=stored_epoch, refresh_gen=refresh_gen)
 
-    def apply_refresh_delta(
+    def prepare_refresh(
         self,
         epoch: int,
         old_refresh_gen: int,
@@ -405,6 +613,15 @@ class RemoteServiceCustodian(Custodian):
         delta_y: int,
         new_salt: bytes,
     ) -> str:
+        staged_key = (epoch, new_refresh_gen)
+        if staged_key in self._staged:
+            _b64, cached_commit, cached_delta, cached_salt = self._staged[staged_key]
+            if cached_delta == delta_y and hmac.compare_digest(cached_salt, new_salt):
+                return cached_commit
+            raise ShareVerificationError(
+                f"Conflicting remote staged refresh on {self.cid}", culprits=[self.cid]
+            )
+
         rel = self.release(epoch)
         if rel.refresh_gen != old_refresh_gen:
             raise ShareVerificationError(
@@ -416,13 +633,87 @@ class RemoteServiceCustodian(Custodian):
             x=rel.share.x,
             y=(rel.share.y + delta_y) % PRIME,
         )
-        self.seal_share(refreshed, new_salt, epoch, new_refresh_gen)
-        return _compute_share_commitment(epoch, new_refresh_gen, refreshed, new_salt)
+        commit_hex = _compute_share_commitment(epoch, new_refresh_gen, refreshed, new_salt)
+        payload_b64 = base64.b64encode(
+            _serialize_sealed_share(refreshed, new_salt, epoch, new_refresh_gen)
+        ).decode("ascii")
+
+        if self._transport_prepare is not None:
+            self._transport_prepare(self.cid, epoch, new_refresh_gen, payload_b64)
+        else:
+            self._transport_seal(
+                self.cid, self._fallback_staging_slot(epoch, new_refresh_gen), payload_b64
+            )
+        self._staged[staged_key] = (payload_b64, commit_hex, delta_y, new_salt)
+        return commit_hex
+
+    def commit_refresh(self, epoch: int, new_refresh_gen: int) -> None:
+        staged_key = (epoch, new_refresh_gen)
+        staged = self._staged.get(staged_key)
+        if staged is None:
+            if self._committed_gens.get(epoch) == new_refresh_gen:
+                return
+            try:
+                rel = self.release(epoch)
+                if rel.refresh_gen == new_refresh_gen:
+                    self._committed_gens[epoch] = new_refresh_gen
+                    return
+            except Exception:
+                pass
+            # After coordinator restart, promote remotely-persisted staged payload idempotently
+            if self._transport_commit is not None:
+                self._transport_commit(self.cid, epoch, new_refresh_gen)
+                self._committed_gens[epoch] = new_refresh_gen
+                return
+            try:
+                staged_resp = self._transport_release(
+                    self.cid, self._fallback_staging_slot(epoch, new_refresh_gen)
+                )
+                staged_payload = staged_resp["payload_b64"]
+                self._handles[epoch] = self._transport_seal(self.cid, epoch, staged_payload)
+                if self._transport_destroy is not None:
+                    self._transport_destroy(
+                        self.cid, self._fallback_staging_slot(epoch, new_refresh_gen)
+                    )
+                self._committed_gens[epoch] = new_refresh_gen
+                return
+            except Exception as exc:
+                raise ShareRefreshError(
+                    f"Remote custodian {self.cid} missing prepared gen {new_refresh_gen}: {exc}",
+                    stage="commit",
+                    failed_custodians={self.cid: "missing prepared stage"},
+                ) from exc
+
+        payload_b64, _commit_hex, _delta, _salt = staged
+        if self._transport_commit is not None:
+            self._transport_commit(self.cid, epoch, new_refresh_gen)
+        else:
+            self._handles[epoch] = self._transport_seal(self.cid, epoch, payload_b64)
+            if self._transport_destroy is not None:
+                self._transport_destroy(
+                    self.cid, self._fallback_staging_slot(epoch, new_refresh_gen)
+                )
+        self._committed_gens[epoch] = new_refresh_gen
+        self._staged.pop(staged_key, None)
+
+    def rollback_refresh(self, epoch: int, new_refresh_gen: int) -> None:
+        staged_key = (epoch, new_refresh_gen)
+        had_stage = staged_key in self._staged
+        self._staged.pop(staged_key, None)
+        if self._transport_rollback is not None:
+            self._transport_rollback(self.cid, epoch, new_refresh_gen)
+        elif had_stage and self._transport_destroy is not None:
+            self._transport_destroy(self.cid, self._fallback_staging_slot(epoch, new_refresh_gen))
 
     def destroy_epoch(self, epoch: int) -> None:
-        self._handles.pop(epoch, None)
         if self._transport_destroy is not None:
             self._transport_destroy(self.cid, epoch)
+            for ep, gen in [k for k in self._staged if k[0] == epoch]:
+                self._transport_destroy(self.cid, self._fallback_staging_slot(ep, gen))
+        self._handles.pop(epoch, None)
+        self._committed_gens.pop(epoch, None)
+        for key in [k for k in self._staged if k[0] == epoch]:
+            self._staged.pop(key, None)
 
     def get_sealed_handle(self, epoch: int) -> Any:
         if epoch not in self._handles:
@@ -445,12 +736,49 @@ class _EpochState:
     destroyed: bool = False
 
 
+@dataclass
+class _PendingRefreshTx:
+    epoch: int
+    old_gen: int
+    new_gen: int
+    new_commitments: Dict[str, str]
+    new_commitments_sig: bytes
+    state: str  # "PREPARED" | "COMMITTING"
+    committed_cids: List[str] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "epoch": self.epoch,
+            "old_gen": self.old_gen,
+            "new_gen": self.new_gen,
+            "new_commitments": dict(self.new_commitments),
+            "new_commitments_sig_b64": base64.b64encode(self.new_commitments_sig).decode("ascii"),
+            "state": self.state,
+            "committed_cids": list(self.committed_cids),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> _PendingRefreshTx:
+        return cls(
+            epoch=int(data["epoch"]),
+            old_gen=int(data["old_gen"]),
+            new_gen=int(data["new_gen"]),
+            new_commitments=dict(data["new_commitments"]),
+            new_commitments_sig=base64.b64decode(data["new_commitments_sig_b64"]),
+            state=str(data["state"]),
+            committed_cids=list(data.get("committed_cids", [])),
+        )
+
+
 class ResilientVault:
     """Compromise-resilient threshold hybrid vault combining:
     - HybridKem (ML-KEM-1024 or ML-KEM-768 + X25519) for confidentiality,
     - AES-256-GCM wrapping of the epoch KEM secret key under an ephemeral 256-bit K,
     - MultiAgentKeySharing t-of-n Shamir split of K over GF(2^521 - 1),
     - ML-DSA-87 signed SHA3-256 salted share commitments (PQ VSS),
+    - Staged prepare/commit/rollback proactive refresh (`refresh_shares`),
+    - Verified custodian key revocation (`destroy_epoch`),
+    - Production fault-domain gate (`production_mode=True` rejects in-process local custodians),
     - ML-DSA authenticated records (writes cannot be forged with public_key alone),
     - Strict-mode default-deny reveal approval hook, rate limiter, and audit log.
     """
@@ -464,8 +792,11 @@ class ResilientVault:
         custodian_factory: Optional[Callable[[str], Custodian]] = None,
         approval_hook: Optional[Callable[[RevealRequest], bool]] = None,
         strict_mode: bool = True,
+        production_mode: Optional[bool] = None,
         max_reveals_per_minute: int = 60,
+        state_path: Optional[Path | str] = None,
         audit_logger: Optional[AuditLogger] = None,
+        _skip_initial_epoch: bool = False,
     ) -> None:
         if not isinstance(n, int) or not isinstance(t, int) or t < 2 or n < t:
             raise ValueError(f"Require integer n >= t >= 2; got n={n}, t={t}")
@@ -476,6 +807,8 @@ class ResilientVault:
         if max_reveals_per_minute < 1:
             raise ValueError("max_reveals_per_minute must be >= 1")
 
+        env_prod = os.environ.get("ABIR_GUARD_ENV", "").strip().lower() == "production"
+        self.production_mode = env_prod if production_mode is None else bool(production_mode)
         self.n = n
         self.t = t
         self.kem_level = kem_level
@@ -487,6 +820,7 @@ class ResilientVault:
         self._custodian_factory = custodian_factory or (
             lambda cid: LocalVaultCustodian(cid, sig_algorithm=sig_algorithm)
         )
+        self._state_path = Path(state_path) if state_path is not None else None
         self.audit = audit_logger or AuditLogger()
         self._lock = threading.RLock()
 
@@ -502,9 +836,40 @@ class ResilientVault:
 
         self._epoch_counter = 0
         self._epochs: Dict[int, _EpochState] = {}
+        self._pending_refresh: Optional[_PendingRefreshTx] = None
         self.custodians: Dict[str, Custodian] = {}
         self._init_custodians()
-        self.rotate(destroy_previous=False)
+
+        in_process = [c.cid for c in self.custodians.values() if not c.is_process_isolated]
+        if in_process:
+            self.custody_classification = "DEVELOPMENT_IN_PROCESS"
+            if self.production_mode:
+                raise ProductionIsolationError(
+                    "Production gate blocked initialization: custodian(s) "
+                    f"{in_process} run in-process without host/account isolation. "
+                    "Configure RemoteServiceCustodian / hardware-backed custodians."
+                )
+            global _DEV_CUSTODY_WARNED
+            if not _DEV_CUSTODY_WARNED:
+                _DEV_CUSTODY_WARNED = True
+                warnings.warn(
+                    "ResilientVault using LocalVaultCustodian (DEVELOPMENT / TESTING ONLY): "
+                    "custodians share one process address space; deploy independent remote or "
+                    "hardware-backed custodians with production_mode=True for production.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            self.audit.log(
+                "custody_mode",
+                ",".join(in_process),
+                True,
+                "DEVELOPMENT_IN_PROCESS: single-process custodians share fault domain",
+            )
+        else:
+            self.custody_classification = "REMOTE_ISOLATED"
+
+        if not _skip_initial_epoch:
+            self.rotate(destroy_previous=False)
 
     def _init_custodians(self) -> None:
         ids = [f"custodian-{i}" for i in range(1, self.n + 1)]
@@ -515,6 +880,107 @@ class ResilientVault:
                 raise ValueError(f"Duplicate custodian id {cust.cid}")
             created[cust.cid] = cust
         self.custodians = created
+
+    def export_coordinator_state(self) -> Dict[str, Any]:
+        """Serialize coordinator public metadata, wrapped epoch SKs, and pending refresh tx.
+
+        Does NOT contain raw master keys `K` or custodian shares. Includes coordinator
+        and writer signing keys ONLY if callers need same-identity restart recovery of
+        verification/commitments; external KMS signing is recommended for production.
+        """
+        with self._lock:
+            return {
+                "v": 1,
+                "n": self.n,
+                "t": self.t,
+                "kem_level": self.kem_level,
+                "sig_algorithm": self.sig_algorithm,
+                "epoch_counter": self._epoch_counter,
+                "coord_pk_b64": base64.b64encode(self._coord_pk).decode("ascii"),
+                "coord_sk_b64": base64.b64encode(self._coord_sk).decode("ascii"),
+                "writer_pks": {
+                    k: base64.b64encode(v).decode("ascii") for k, v in self._writer_pks.items()
+                },
+                "default_writer_sk_b64": base64.b64encode(self._default_writer_sk).decode("ascii"),
+                "epochs": {
+                    str(ep_id): {
+                        "epoch": ep.epoch,
+                        "kem_level": ep.kem_level,
+                        "public_key_b64": base64.b64encode(ep.public_key).decode("ascii"),
+                        "sealed_nonce_b64": base64.b64encode(ep.sealed_nonce).decode("ascii"),
+                        "sealed_sk_ct_b64": base64.b64encode(ep.sealed_sk_ct).decode("ascii"),
+                        "sealed_sk_aad_b64": base64.b64encode(ep.sealed_sk_aad).decode("ascii"),
+                        "refresh_gen": ep.refresh_gen,
+                        "custodian_ids": list(ep.custodian_ids),
+                        "commitments": dict(ep.commitments),
+                        "commitments_sig_b64": base64.b64encode(ep.commitments_sig).decode("ascii"),
+                        "destroyed": ep.destroyed,
+                    }
+                    for ep_id, ep in self._epochs.items()
+                },
+                "pending_refresh": (
+                    None if self._pending_refresh is None else self._pending_refresh.to_dict()
+                ),
+            }
+
+    def _persist_state(self) -> None:
+        if self._state_path is not None:
+            _atomic_write_json(self._state_path, self.export_coordinator_state())
+
+    @classmethod
+    def from_coordinator_state(
+        cls,
+        state_or_path: Dict[str, Any] | Path | str,
+        custodian_factory: Callable[[str], Custodian],
+        approval_hook: Optional[Callable[[RevealRequest], bool]] = None,
+        strict_mode: bool = True,
+        production_mode: Optional[bool] = None,
+        state_path: Optional[Path | str] = None,
+    ) -> ResilientVault:
+        """Reconstruct a coordinator after process restart against durable custodians."""
+        if isinstance(state_or_path, (str, Path)):
+            p = Path(state_or_path)
+            data = json.loads(p.read_text(encoding="utf-8"))
+            resolved_path: Optional[Path] = p if state_path is None else Path(state_path)
+        else:
+            data = state_or_path
+            resolved_path = Path(state_path) if state_path is not None else None
+
+        rv = cls(
+            n=int(data["n"]),
+            t=int(data["t"]),
+            kem_level=int(data["kem_level"]),
+            sig_algorithm=str(data["sig_algorithm"]),
+            custodian_factory=custodian_factory,
+            approval_hook=approval_hook,
+            strict_mode=strict_mode,
+            production_mode=production_mode,
+            state_path=resolved_path,
+            _skip_initial_epoch=True,
+        )
+        rv._epoch_counter = int(data["epoch_counter"])
+        rv._coord_pk = base64.b64decode(data["coord_pk_b64"])
+        rv._coord_sk = base64.b64decode(data["coord_sk_b64"])
+        rv._writer_pks = {k: base64.b64decode(v) for k, v in data["writer_pks"].items()}
+        rv._default_writer_sk = base64.b64decode(data["default_writer_sk_b64"])
+        rv._epochs = {}
+        for ep_str, ep_d in data["epochs"].items():
+            rv._epochs[int(ep_str)] = _EpochState(
+                epoch=int(ep_d["epoch"]),
+                kem_level=int(ep_d["kem_level"]),
+                public_key=base64.b64decode(ep_d["public_key_b64"]),
+                sealed_nonce=base64.b64decode(ep_d["sealed_nonce_b64"]),
+                sealed_sk_ct=base64.b64decode(ep_d["sealed_sk_ct_b64"]),
+                sealed_sk_aad=base64.b64decode(ep_d["sealed_sk_aad_b64"]),
+                refresh_gen=int(ep_d["refresh_gen"]),
+                custodian_ids=tuple(ep_d["custodian_ids"]),
+                commitments=dict(ep_d["commitments"]),
+                commitments_sig=base64.b64decode(ep_d["commitments_sig_b64"]),
+                destroyed=bool(ep_d.get("destroyed", False)),
+            )
+        raw_tx = data.get("pending_refresh")
+        rv._pending_refresh = None if raw_tx is None else _PendingRefreshTx.from_dict(raw_tx)
+        return rv
 
     @property
     def current_epoch(self) -> int:
@@ -550,6 +1016,7 @@ class ResilientVault:
             raise ValueError("writer public_key cannot be empty")
         with self._lock:
             self._writer_pks[clean_id] = bytes(public_key)
+            self._persist_state()
             self.audit.log("register_writer", clean_id, True, "authorized writer public key")
 
     def _get_epoch(self, epoch: int) -> _EpochState:
@@ -659,6 +1126,7 @@ class ResilientVault:
                     commitments_sig=commitments_sig,
                 )
                 self._epoch_counter = new_epoch
+                self._persist_state()
                 self.audit.log(
                     "rotate",
                     f"epoch_{new_epoch}",
@@ -666,8 +1134,8 @@ class ResilientVault:
                     f"rotated from epoch={prev_epoch}; destroy_previous={destroy_previous}",
                 )
             finally:
-                _zeroize_bytearray(k_buf)
-                _zeroize_bytearray(sk_buf)
+                _best_effort_clear_bytearray(k_buf)
+                _best_effort_clear_bytearray(sk_buf)
                 del sk
 
             if destroy_previous and prev_epoch > 0:
@@ -675,7 +1143,10 @@ class ResilientVault:
             return new_epoch
 
     def destroy_epoch(self, epoch: int) -> None:
-        """Destroy wrapped epoch SK blob, commitments, and custodian shares for `epoch`."""
+        """Destroy wrapped epoch SK blob and verify custodian revocation across every custodian.
+
+        Never swallows revocation exceptions or reports success if any custodian fails.
+        """
         with self._lock:
             ep = self._get_epoch(epoch)
             ep.sealed_sk_ct = b""
@@ -683,22 +1154,131 @@ class ResilientVault:
             ep.sealed_sk_aad = b""
             ep.commitments = {}
             ep.commitments_sig = b""
+
+            failures: Dict[str, str] = {}
+            for cid, cust in self.custodians.items():
+                try:
+                    cust.destroy_epoch(epoch)
+                except Exception as exc:
+                    failures[cid] = f"{type(exc).__name__}: {exc}"
+
+            if failures:
+                ep.destroyed = True  # Coordinator blob already wiped; report destruction error!
+                self._persist_state()
+                self.audit.log(
+                    "destroy_epoch_failed",
+                    f"epoch_{epoch}",
+                    False,
+                    f"custodian failures: {failures}",
+                )
+                raise EpochDestructionError(
+                    f"Failed to destroy epoch {epoch} on custodian(s): {sorted(failures)}",
+                    failed_custodians=failures,
+                )
+
             ep.destroyed = True
-            for cust in self.custodians.values():
-                cust.destroy_epoch(epoch)
-            self.audit.log("destroy_epoch", f"epoch_{epoch}", True, "epoch material destroyed")
+            self._persist_state()
+            self.audit.log(
+                "destroy_epoch",
+                f"epoch_{epoch}",
+                True,
+                "epoch material wiped and custodian key revocation verified",
+            )
+
+    def _rollback_all_custodians(self, epoch: int, new_gen: int, cids: Sequence[str]) -> None:
+        for cid in cids:
+            try:
+                self.custodians[cid].rollback_refresh(epoch, new_gen)
+            except Exception:
+                pass
+
+    def _execute_commit_phase(self, ep: _EpochState, tx: _PendingRefreshTx) -> int:
+        tx.state = "COMMITTING"
+        self._persist_state()
+        commit_failures: Dict[str, str] = {}
+        for cid in ep.custodian_ids:
+            if cid in tx.committed_cids:
+                continue
+            try:
+                self.custodians[cid].commit_refresh(tx.epoch, tx.new_gen)
+                tx.committed_cids.append(cid)
+                self._persist_state()
+            except Exception as exc:
+                commit_failures[cid] = f"{type(exc).__name__}: {exc}"
+
+        if commit_failures:
+            self.audit.log(
+                "refresh_commit_incomplete",
+                f"epoch_{tx.epoch}",
+                False,
+                f"committed={len(tx.committed_cids)}/{self.n} failures={commit_failures}",
+            )
+            raise ShareRefreshError(
+                f"Staged refresh commit incomplete on custodian(s) {sorted(commit_failures)}; "
+                "call resume_pending_refresh() to recover.",
+                stage="commit",
+                failed_custodians=commit_failures,
+                recoverable=True,
+            )
+
+        ep.refresh_gen = tx.new_gen
+        ep.commitments = dict(tx.new_commitments)
+        ep.commitments_sig = tx.new_commitments_sig
+        self._pending_refresh = None
+        self._persist_state()
+        self.audit.log(
+            "refresh_shares",
+            f"epoch_{tx.epoch}",
+            True,
+            f"proactive staged refresh {tx.old_gen}->{tx.new_gen}",
+        )
+        return tx.new_gen
+
+    def resume_pending_refresh(self) -> Optional[int]:
+        """Recover an interrupted two-phase refresh after partial commit or process restart."""
+        with self._lock:
+            tx = self._pending_refresh
+            if tx is None:
+                return None
+            ep = self._get_epoch(tx.epoch)
+            if ep.destroyed:
+                self._pending_refresh = None
+                self._persist_state()
+                raise EpochError(f"Cannot resume refresh on destroyed epoch {tx.epoch}")
+
+            if tx.state == "PREPARED" and not tx.committed_cids:
+                self._rollback_all_custodians(tx.epoch, tx.new_gen, ep.custodian_ids)
+                self._pending_refresh = None
+                self._persist_state()
+                self.audit.log(
+                    "refresh_aborted_recovered",
+                    f"epoch_{tx.epoch}",
+                    True,
+                    f"rolled back un-committed gen {tx.new_gen} back to {tx.old_gen}",
+                )
+                return None
+
+            return self._execute_commit_phase(ep, tx)
 
     def refresh_shares(self, epoch: Optional[int] = None) -> int:
-        """Proactively refresh t-of-n Shamir shares for an epoch without changing K.
+        """Two-phase prepare/commit proactive share refresh without changing K.
 
-        Generates a zero-constant random polynomial delta(x) over GF(2^521 - 1)
-        (constant term 0) and updates each custodian's sealed share in place:
-            y'_i = (y_i + delta(x_i)) mod PRIME
-        K is never reconstructed in memory during refresh. Increments refresh_gen
-        and mints fresh ML-DSA signed SHA3-256 commitments so pre-refresh shares
-        can no longer validate or mix with post-refresh shares.
+        Phase 1 (Prepare): stages refreshed shares (y + delta(x_i) mod PRIME, where
+          delta(0) == 0) across all n custodians while keeping old_gen intact. If
+          any custodian fails or times out, rolls back all staged shares cleanly so
+          quorum at old_gen remains intact.
+        Phase 2 (Commit): persists transaction state (`_pending_refresh`), commits all
+          n custodians idempotently, and retires old_gen. Interrupted commits are
+          recoverable via `resume_pending_refresh()` across retries/restarts.
         """
         with self._lock:
+            if self._pending_refresh is not None:
+                raise ShareRefreshError(
+                    "Another refresh transaction is pending; call resume_pending_refresh() first.",
+                    stage=self._pending_refresh.state.lower(),
+                    recoverable=True,
+                )
+
             target_epoch = self._epoch_counter if epoch is None else epoch
             ep = self._get_epoch(target_epoch)
             if ep.destroyed:
@@ -709,26 +1289,50 @@ class ResilientVault:
             # Zero-constant polynomial: coeffs[0] == 0 so delta(0) == 0 => same K.
             coeffs = [0] + [secrets.randbelow(PRIME - 1) + 1 for _ in range(self.t - 1)]
             new_commitments: Dict[str, str] = {}
-            for idx, cid in enumerate(ep.custodian_ids, start=1):
-                delta_y = 0
-                for power, coeff in enumerate(coeffs):
-                    if power == 0:
-                        continue
-                    delta_y = (delta_y + coeff * pow(idx, power, PRIME)) % PRIME
-                new_salt = secrets.token_bytes(32)
-                new_commitments[cid] = self.custodians[cid].apply_refresh_delta(
-                    target_epoch, old_gen, new_gen, delta_y, new_salt
-                )
-            ep.refresh_gen = new_gen
-            ep.commitments = new_commitments
-            ep.commitments_sig = self._sign_commitments(target_epoch, new_gen, new_commitments)
-            self.audit.log(
-                "refresh_shares",
-                f"epoch_{target_epoch}",
-                True,
-                f"proactive refresh {old_gen}->{new_gen}",
+            prepared_cids: List[str] = []
+            try:
+                for idx, cid in enumerate(ep.custodian_ids, start=1):
+                    delta_y = 0
+                    for power, coeff in enumerate(coeffs):
+                        if power == 0:
+                            continue
+                        delta_y = (delta_y + coeff * pow(idx, power, PRIME)) % PRIME
+                    new_salt = secrets.token_bytes(32)
+                    try:
+                        new_commitments[cid] = self.custodians[cid].prepare_refresh(
+                            target_epoch, old_gen, new_gen, delta_y, new_salt
+                        )
+                    except Exception as exc:
+                        self._rollback_all_custodians(target_epoch, new_gen, prepared_cids)
+                        self.audit.log(
+                            "refresh_aborted",
+                            f"epoch_{target_epoch}",
+                            False,
+                            f"prepare failed on {cid}: {exc}",
+                        )
+                        raise ShareRefreshError(
+                            f"Prepare phase failed on custodian {cid}: {exc}",
+                            stage="prepare",
+                            failed_custodians={cid: f"{type(exc).__name__}: {exc}"},
+                            recoverable=True,
+                        ) from exc
+                    prepared_cids.append(cid)
+            finally:
+                for i in range(len(coeffs)):
+                    coeffs[i] = 0
+
+            commitments_sig = self._sign_commitments(target_epoch, new_gen, new_commitments)
+            tx = _PendingRefreshTx(
+                epoch=target_epoch,
+                old_gen=old_gen,
+                new_gen=new_gen,
+                new_commitments=new_commitments,
+                new_commitments_sig=commitments_sig,
+                state="PREPARED",
             )
-            return new_gen
+            self._pending_refresh = tx
+            self._persist_state()
+            return self._execute_commit_phase(ep, tx)
 
     def protect(
         self,
@@ -879,7 +1483,6 @@ class ResilientVault:
 
         for item in releases:
             if isinstance(item, AgentShare):
-                # Raw AgentShare without commitment salt cannot verify against PQ commitments
                 culprits.append(item.agent_id)
                 continue
             if not isinstance(item, CustodianRelease):
@@ -952,7 +1555,8 @@ class ResilientVault:
     ) -> bytes:
         """Verify ML-DSA record signature, enforce approval policy & rate limits,
         verify t+ salted SHA3-256 custodian share commitments, recover ephemeral K
-        in RAM, decrypt sk, decapsulate DEK, verify record AEAD tag, and scrub buffers.
+        in host RAM, decrypt sk, decapsulate DEK, verify AEAD tag, and best-effort
+        clear temporary bytearray buffers.
         """
         with self._lock:
             rec_name = str(record.get("name", "<unknown>"))
@@ -1000,8 +1604,7 @@ class ResilientVault:
                     raise ApprovalDeniedError("reveal() denied by approval_hook")
 
             try:
-                valid_shares = self._verify_and_recover_shares(ep, releases)
-                k_buf, sk_buf = valid_shares
+                k_buf, sk_buf = self._verify_and_recover_shares(ep, releases)
             except ShareVerificationError as exc:
                 self.audit.log(
                     "reveal_share_corrupt",
@@ -1026,8 +1629,8 @@ class ResilientVault:
                 self.audit.log("reveal_aead_fail", rec_name, False, "AEAD tag verification failed")
                 raise RecordAuthenticationError("Record ciphertext or AAD tampered") from exc
             finally:
-                _zeroize_bytearray(k_buf)
-                _zeroize_bytearray(sk_buf)
+                _best_effort_clear_bytearray(k_buf)
+                _best_effort_clear_bytearray(sk_buf)
 
     def _verify_and_recover_shares(
         self,
@@ -1045,7 +1648,7 @@ class ResilientVault:
             )
             return k_buf, bytearray(sk_bytes)
         except Exception as exc:
-            _zeroize_bytearray(k_buf)
+            _best_effort_clear_bytearray(k_buf)
             raise ShareVerificationError(
                 f"Failed to unwrap epoch secret key (invalid quorum master key): {exc}"
             ) from exc
@@ -1069,13 +1672,16 @@ __all__ = [
     "ApprovalDeniedError",
     "Custodian",
     "CustodianRelease",
+    "EpochDestructionError",
     "EpochError",
     "LocalVaultCustodian",
+    "ProductionIsolationError",
     "RecordAuthenticationError",
     "RemoteServiceCustodian",
     "ResilientVault",
     "ResilientVaultError",
     "RevealRateLimitError",
     "RevealRequest",
+    "ShareRefreshError",
     "ShareVerificationError",
 ]

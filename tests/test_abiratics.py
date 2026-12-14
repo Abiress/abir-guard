@@ -18,6 +18,7 @@ from abir_guard.abiratics import (
     cli_main,
     is_combiner_analysis_complete,
     optimal_rotation,
+    rotation_cost_rate,
 )
 
 
@@ -165,7 +166,7 @@ def test_asl_safe_min_default_conditional_cases_and_level_sources(tmp_path: Path
     classical_only = [
         int(
             asl(
-                "X25519",
+                "NONE",
                 "X25519",
                 "AES-256-GCM",
                 "HKDF-SHA384",
@@ -178,6 +179,21 @@ def test_asl_safe_min_default_conditional_cases_and_level_sources(tmp_path: Path
         for k in (0, 1, 2, 3)
     ]
     assert classical_only == [0, 0, 0, 0]
+
+    pure_pq = asl("ML-KEM-1024", "NONE", "AES-256-GCM", "HKDF-SHA384", "AES-256-GCM", 0, 3)
+    assert pure_pq.level == 5
+
+    # AG-D05: reject cross-role and semantically invalid combinations
+    for bad_args in (
+        ("AES-256-GCM", "X25519", "AES-256-GCM", "HKDF-SHA384", "AES-256-GCM"),
+        ("X25519", "X25519", "AES-256-GCM", "HKDF-SHA384", "AES-256-GCM"),
+        ("ML-KEM-1024", "X25519", "ML-KEM-1024", "HKDF-SHA384", "AES-256-GCM"),
+        ("ML-KEM-1024", "X25519", "AES-256-GCM", "AES-256-GCM", "AES-256-GCM"),
+        ("ML-KEM-1024", "X25519", "AES-256-GCM", "HKDF-SHA384", "HKDF-SHA384"),
+        ("NONE", "NONE", "AES-256-GCM", "HKDF-SHA384", "AES-256-GCM"),
+    ):
+        with pytest.raises(ValueError):
+            asl(*bad_args, 0, 3)
 
     # When COMBINER_ANALYSIS.md is marked COMPLETE, default switches cleanly
     complete_doc = tmp_path / "COMBINER_ANALYSIS.md"
@@ -217,6 +233,40 @@ def test_abiratics_cli_json_and_html_outputs(tmp_path: Path, capsys) -> None:
     assert cli_main(["exposure", "--epoch-days", "30", "--rho", "0.2", "--format", "json"]) == 0
     out_exp = json.loads(capsys.readouterr().out)
     assert 0.08 < out_exp["breach_prob_per_epoch"] < 0.09
+
+    # AG-D06: optimal_rotation resolution, continuous refinement vs dense grid, and bounds
+    res_1d = optimal_rotation(
+        5, 3, 2.0, 0.0, 3_650_000.0, 50.0, 3 / 365.0, 500.0, step_days=1.0, min_days=1.0
+    )
+    t_unpack, j_unpack = res_1d
+    assert t_unpack == res_1d.optimal_T and j_unpack == res_1d.min_cost_rate
+    assert res_1d.continuous_refined is True
+    assert res_1d.min_cost_rate <= res_1d.grid_best_cost_rate
+    assert res_1d.precision_days <= 1e-5
+    assert res_1d.hit_lower_bound is False
+
+    dense = [d / 365.0 for d in [1.0 + 0.005 * i for i in range(2000)]]
+    dense_min_j = min(
+        rotation_cost_rate(5, 3, 2.0, g, 0.0, 3_650_000.0, 50.0, 3 / 365.0, 500.0) for g in dense
+    )
+    assert res_1d.min_cost_rate <= dense_min_j + 1e-6
+
+    clipped = optimal_rotation(
+        5, 3, 2.0, 0.2, 3_650_000.0, 50.0, 3 / 365.0, 500.0, min_days=1.0, step_days=1.0
+    )
+    assert clipped.hit_lower_bound is True
+    subday = optimal_rotation(
+        5, 3, 2.0, 0.2, 3_650_000.0, 50.0, 3 / 365.0, 500.0, min_days=0.05, step_days=0.05
+    )
+    assert subday.optimal_days < 1.0
+    assert subday.min_cost_rate < clipped.min_cost_rate
+
+    assert (
+        cli_main(["rotate", "--step-days", "0.25", "--min-days", "0.25", "--format", "json"]) == 0
+    )
+    out_rot = json.loads(capsys.readouterr().out)
+    assert out_rot["resolution_days"] == pytest.approx(0.25)
+    assert "continuous_gap_cost" in out_rot
 
 
 def test_abir_guard_main_dispatches_abiratics(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
