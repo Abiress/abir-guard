@@ -534,17 +534,22 @@ class Vault:
         fips_mode: bool = False,
         use_pq: bool = True,
         require_pq: Optional[bool] = None,
+        allow_classical_fallback: bool = False,
         profile: Optional[str] = None,
     ) -> None:
-        """Initialize an agent memory vault (v4.3+ Hybrid ML-KEM-1024 + X25519 default).
+        """Initialize an agent memory vault (Hybrid ML-KEM-1024 + X25519 default).
 
-        Explicit classical opt-in (``use_pq=False``) emits a loud non-quantum-safe
-        warning. Set ``require_pq=True`` or ``profile="ABIR-GUARD-HYBRID"`` to forbid
-        classical fallback when ``pqcrypto`` is unavailable.
+        Fails closed when ``use_pq=True`` and no PQ backend is available unless
+        ``allow_classical_fallback=True`` (or ``require_pq=False``) is explicitly passed.
+        Explicit classical opt-in emits a loud non-quantum-safe warning. See
+        [docs/MIGRATION_V4_3.md](docs/MIGRATION_V4_3.md).
         """
         global _CLASSICAL_DEFAULT_WARNED
         self.profile = None
-        resolved_require_pq = False if require_pq is None else require_pq
+        if require_pq is None:
+            resolved_require_pq = bool(use_pq and not allow_classical_fallback)
+        else:
+            resolved_require_pq = require_pq
         resolved_kdf_hash = "sha256"
         if profile is not None:
             from .profiles import ProfileDowngradeError, get_profile
@@ -967,9 +972,17 @@ class McpServer:
         self,
         fips_mode: bool = False,
         use_pq: bool = True,
+        require_pq: Optional[bool] = None,
+        allow_classical_fallback: bool = False,
         profile: Optional[str] = None,
     ):
-        self.vault = Vault(fips_mode=fips_mode, use_pq=use_pq, profile=profile)
+        self.vault = Vault(
+            fips_mode=fips_mode,
+            use_pq=use_pq,
+            require_pq=require_pq,
+            allow_classical_fallback=allow_classical_fallback,
+            profile=profile,
+        )
         self._owners_lock = threading.RLock()
         self._key_owners: Dict[str, str] = {}
 

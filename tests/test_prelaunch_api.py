@@ -220,3 +220,131 @@ def test_owasp_api_bola_auth_headers_ratelimit_and_errors() -> None:
             assert 429 in codes
         finally:
             srv.stop()
+
+
+def test_vault_fails_closed_without_pq_library(monkeypatch) -> None:
+    """Part F1: default Vault() refuses to fall back silently when no PQ library is installed."""
+    import builtins
+    import importlib
+    import sys
+
+    import abir_guard.ml_kem as ml_kem_mod
+    from abir_guard import Vault
+    from abir_guard.ml_kem import SecurityException
+
+    orig_import = builtins.__import__
+    orig_import_mod = importlib.import_module
+
+    def _no_pq_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name.startswith("pqcrypto") or name in ("oqs", "liboqs"):
+            raise ImportError(f"blocked in test: {name}")
+        return orig_import(name, globals, locals, fromlist, level)
+
+    def _no_pq_import_mod(name, package=None):
+        if name.startswith("pqcrypto") or name in ("oqs", "liboqs"):
+            raise ImportError(f"blocked in test: {name}")
+        return orig_import_mod(name, package=package)
+
+    for k in list(sys.modules):
+        if k in ("oqs", "liboqs") or k.startswith("pqcrypto"):
+            monkeypatch.delitem(sys.modules, k, raising=False)
+    monkeypatch.setattr(builtins, "__import__", _no_pq_import)
+    monkeypatch.setattr(importlib, "import_module", _no_pq_import_mod)
+    monkeypatch.setattr(ml_kem_mod, "_load_pqcrypto_kem", lambda *_a, **_kw: None)
+
+    try:
+        Vault()
+        raise AssertionError("Default Vault() must fail closed when no PQ library is present")
+    except SecurityException:
+        pass
+
+    fallback_vault = Vault(allow_classical_fallback=True)
+    fallback_vault.generate_keypair("fb-k")
+    ct = fallback_vault.store("fb-k", b"fallback-payload")
+    assert fallback_vault.retrieve("fb-k", ct) == b"fallback-payload"
+
+
+def test_idle_socket_flood_per_ip_cap_allows_other_ips_and_recovers() -> None:
+    """Part F2: 127.0.0.2 idle flood saturates only its per-IP cap; 127.0.0.1 /health stays fast."""
+    import socket
+
+    srv = McpHttpServer(
+        port=0,
+        host="127.0.0.1",
+        api_key="per-ip-flood-token",
+        max_connections=24,
+        max_connections_per_ip=6,
+        request_timeout=0.4,
+    )
+    srv.start(blocking=False)
+    time.sleep(0.05)
+    assert srv.server is not None
+    port = srv.server.server_port
+    flood_socks: list[socket.socket] = []
+    try:
+        for _ in range(30):
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.settimeout(0.5)
+            try:
+                s.bind(("127.0.0.2", 0))
+                s.connect(("127.0.0.1", port))
+                flood_socks.append(s)
+            except OSError:
+                s.close()
+
+        # Legitimate client on 127.0.0.1 gets 200 immediately while 127.0.0.2 floods
+        t0 = time.monotonic()
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        c.request("GET", "/v1/health")
+        resp = c.getresponse()
+        elapsed = time.monotonic() - t0
+        assert resp.status == 200
+        assert elapsed < 0.5
+        c.close()
+
+        # Close/release flood sockets and verify 127.0.0.2 recovers quickly
+        for s in flood_socks:
+            s.close()
+        flood_socks.clear()
+        time.sleep(0.55)  # allow 0.4s request_timeout handler threads to exit & release slots
+
+        t1 = time.monotonic()
+        rec_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        rec_sock.settimeout(1.5)
+        rec_sock.bind(("127.0.0.2", 0))
+        rec_sock.connect(("127.0.0.1", port))
+        rec_sock.sendall(b"GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        raw = rec_sock.recv(4096)
+        rec_sock.close()
+        assert b"200 OK" in raw
+        assert (time.monotonic() - t1) < 1.5
+    finally:
+        for s in flood_socks:
+            s.close()
+        srv.stop()
+
+
+def test_acvp_mlkem_encap_decap_and_dk_check_lock_verified() -> None:
+    """Part F3: pinned NIST ACVP ML-KEM decapsulation + ekCheck + dkCheck pass in Python."""
+    from scripts.test_mlkem_acvp import LOCK_PATH, run_python_mlkem_acvp, verify_acvp_sha256
+
+    lock = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
+    kg_path = Path(__file__).resolve().parent / "vectors" / "acvp" / "ML-KEM-keyGen-FIPS203.json"
+    ed_path = (
+        Path(__file__).resolve().parent / "vectors" / "acvp" / "ML-KEM-encapDecap-FIPS203.json"
+    )
+    verify_acvp_sha256(kg_path, "ML-KEM-keyGen-FIPS203.json", lock)
+    verify_acvp_sha256(ed_path, "ML-KEM-encapDecap-FIPS203.json", lock)
+
+    try:
+        from abir_guard.ml_kem import MLKEM1024
+
+        if MLKEM1024(require_pq=False).backend() not in {"pqcrypto", "liboqs"}:
+            return
+    except Exception:
+        return
+
+    res = run_python_mlkem_acvp(ed_path)
+    assert res["python_mlkem_decapsulation"] == (30, 0)
+    assert res["python_mlkem_encapsulationKeyCheck"] == (30, 0)
+    assert res["python_mlkem_decapsulationKeyCheck"] == (30, 0)

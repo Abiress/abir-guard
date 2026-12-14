@@ -40,9 +40,9 @@
 
 ---
 
-## HTTPS API Concurrency Benchmark (Local TLS 1.2+ Staging)
+## Local Loopback TLS Concurrency Benchmark (Same Host, Home-Made Python Runner)
 
-Measured on loopback `127.0.0.1` against `McpHttpServer` (`POST /v1/vault/protect`, Hybrid `ML-KEM-1024` + `AES-256-GCM`, fresh TLS 1.2+ handshake per connection) via Python `ThreadPoolExecutor` (`k6` binary not installed locally; portable `k6` script in [benchmarks/load_test_k6.js](benchmarks/load_test_k6.js); raw output in [SECURITY_TEST_LOGS/load_test_50vu.log](SECURITY_TEST_LOGS/load_test_50vu.log)):
+Measured via a **local loopback TLS load test (home-made Python runner, same host as server, `k6` not used)** against `McpHttpServer` on `127.0.0.1` (`POST /v1/vault/protect`, Hybrid `ML-KEM-1024` + `AES-256-GCM`, fresh TLS 1.2+ handshake per request; production results will differ — portable `k6` template in [benchmarks/load_test_k6.js](benchmarks/load_test_k6.js); raw output in [SECURITY_TEST_LOGS/load_test_50vu.log](SECURITY_TEST_LOGS/load_test_50vu.log)):
 
 | Stage | Concurrency (VUs) | Duration | Total Requests | Throughput (RPS) | p50 (ms) | p95 (ms) | p99 (ms) | Error Rate | Statuses |
 |---|---|---|---|---|---|---|---|---|---|

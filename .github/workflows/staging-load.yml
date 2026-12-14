@@ -1,0 +1,76 @@
+name: Remote Staging Deployment & k6 Load Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      vus_max:
+        description: "Peak concurrent virtual users (10/50/100)"
+        required: false
+        default: "100"
+
+jobs:
+  staging-load-and-owasp:
+    name: "Remote Docker Staging + k6 + OWASP + Slow-Socket Flood"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+
+      - name: Check remote staging secrets
+        id: check
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_API_TOKEN: ${{ secrets.STAGING_API_TOKEN }}
+        run: |
+          if [ -z "${STAGING_HOST:-}" ] || [ -z "${STAGING_SSH_KEY:-}" ] || [ -z "${STAGING_API_TOKEN:-}" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "SKIPPED: STAGING_HOST / STAGING_SSH_KEY / STAGING_API_TOKEN secrets are not configured."
+            echo "Docs must retain PENDING status; never reuse loopback throughput numbers as staging metrics."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy container to remote staging host
+        if: steps.check.outputs.ready == 'true'
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER || 'ubuntu' }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_API_TOKEN: ${{ secrets.STAGING_API_TOKEN }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key
+          chmod 600 ~/.ssh/staging_key
+          ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/staging_key "${STAGING_USER}@${STAGING_HOST}" \
+            "docker pull ghcr.io/${GITHUB_REPOSITORY,,}:latest && docker rm -f abir-guard-staging || true && docker run -d --name abir-guard-staging -p 8443:9090 -e ABIR_GUARD_API_KEY=${STAGING_API_TOKEN} -e ABIR_GUARD_REQUIRE_PQ=1 ghcr.io/${GITHUB_REPOSITORY,,}:latest"
+          rm -f ~/.ssh/staging_key
+
+      - name: Run k6 (keep-alive & per-request TLS), OWASP API curl checks & idle-socket flood
+        if: steps.check.outputs.ready == 'true'
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_API_TOKEN: ${{ secrets.STAGING_API_TOKEN }}
+        run: |
+          mkdir -p SECURITY_TEST_LOGS
+          OUT="SECURITY_TEST_LOGS/staging_remote_$(date -u +%Y%m%dT%H%M%SZ).log"
+          {
+            echo "Commit: ${GITHUB_SHA}"
+            echo "UTC: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "Target: https://${STAGING_HOST}:8443 (non-loopback)"
+          } > "$OUT"
+          sudo gpg -k && sudo apt-get update && sudo apt-get install -y k6 || true
+          if command -v k6 >/dev/null 2>&1; then
+            ABIR_GUARD_URL="https://${STAGING_HOST}:8443" ABIR_GUARD_TOKEN="${STAGING_API_TOKEN}" k6 run benchmarks/load_test_k6.js | tee -a "$OUT"
+          else
+            echo "k6 install failed; skipping load stage" | tee -a "$OUT"
+          fi
+          curl -sk -I "https://${STAGING_HOST}:8443/v1/health" | tee -a "$OUT"
+          ALG_NONE=$(python3 -c 'import base64; h=base64.urlsafe_b64encode(b"{\"alg\":\"none\",\"typ\":\"JWT\"}").decode().rstrip("="); p=base64.urlsafe_b64encode(b"{\"sub\":\"test\"}").decode().rstrip("="); print(f"{h}.{p}.")')
+          curl -sk -o /dev/null -w "alg_none:%{http_code}\n" -H "Authorization: Bearer ${ALG_NONE}" "https://${STAGING_HOST}:8443/v1/vault" | tee -a "$OUT"
+
+      - name: Upload remote staging logs
+        if: steps.check.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: staging-remote-logs
+          path: SECURITY_TEST_LOGS/staging_remote_*.log

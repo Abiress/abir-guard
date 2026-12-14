@@ -42,6 +42,7 @@ keywords = [
 dependencies = [
     "cryptography>=50.0.0,<52",
     "argon2-cffi>=23.0,<26",
+    "pqcrypto>=0.4.0,<1.0",
 ]
 
 [project.optional-dependencies]

@@ -34,10 +34,11 @@ DEFAULT_RATE_LIMIT = 100  # requests per minute per IP
 RATE_WINDOW = 60  # seconds
 DEFAULT_SOCKET_TIMEOUT = 10.0
 DEFAULT_MAX_CONNECTIONS = 64
+DEFAULT_MAX_CONNECTIONS_PER_IP = 16
 
 
 class _HardenedThreadingHttpServer(ThreadingHTTPServer):
-    """ThreadingHTTPServer with daemon workers and a hard cap on active connections."""
+    """ThreadingHTTPServer with daemon workers and global + per-IP connection caps."""
 
     daemon_threads = True
     allow_reuse_address = True
@@ -48,16 +49,39 @@ class _HardenedThreadingHttpServer(ThreadingHTTPServer):
         server_address: Tuple[str, int],
         RequestHandlerClass: Any,
         max_connections: int = DEFAULT_MAX_CONNECTIONS,
+        max_connections_per_ip: int = DEFAULT_MAX_CONNECTIONS_PER_IP,
         request_timeout: float = DEFAULT_SOCKET_TIMEOUT,
     ) -> None:
         self._conn_sem = threading.BoundedSemaphore(max(1, max_connections))
+        self.max_connections_per_ip = max(1, max_connections_per_ip)
+        self._ip_lock = threading.Lock()
+        self._ip_conns: Dict[str, int] = defaultdict(int)
         self.request_timeout = request_timeout
         self.trusted_proxy_ips: Set[str] = set()
         super().__init__(server_address, RequestHandlerClass)
 
+    def _release_ip(self, client_ip: str) -> None:
+        with self._ip_lock:
+            cur = self._ip_conns.get(client_ip, 0)
+            if cur <= 1:
+                self._ip_conns.pop(client_ip, None)
+            else:
+                self._ip_conns[client_ip] = cur - 1
+
     def process_request(self, request: Any, client_address: Any) -> None:
+        client_ip = str(client_address[0]) if client_address else "unknown"
+        with self._ip_lock:
+            if self._ip_conns.get(client_ip, 0) >= self.max_connections_per_ip:
+                try:
+                    self.shutdown_request(request)
+                except Exception:
+                    pass
+                return
+            self._ip_conns[client_ip] = self._ip_conns.get(client_ip, 0) + 1
+
         if not self._conn_sem.acquire(blocking=False):
             # Reject excess concurrent connections immediately instead of queuing unbounded threads
+            self._release_ip(client_ip)
             try:
                 self.shutdown_request(request)
             except Exception:
@@ -67,9 +91,11 @@ class _HardenedThreadingHttpServer(ThreadingHTTPServer):
             super().process_request(request, client_address)
         except Exception:
             self._conn_sem.release()
+            self._release_ip(client_ip)
             raise
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
+        client_ip = str(client_address[0]) if client_address else "unknown"
         try:
             if hasattr(request, "do_handshake"):
                 request.settimeout(self.request_timeout)
@@ -84,6 +110,7 @@ class _HardenedThreadingHttpServer(ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self._conn_sem.release()
+            self._release_ip(client_ip)
 
 
 class RateLimiter:
@@ -812,6 +839,7 @@ class McpHttpServer:
         allow_insecure_public: bool = False,
         allow_unauthenticated: bool = False,
         max_connections: int = DEFAULT_MAX_CONNECTIONS,
+        max_connections_per_ip: int = DEFAULT_MAX_CONNECTIONS_PER_IP,
         request_timeout: float = DEFAULT_SOCKET_TIMEOUT,
         trusted_proxy_ips: Optional[Iterable[str]] = None,
     ) -> None:
@@ -844,6 +872,7 @@ class McpHttpServer:
         self.require_mtls = has_mtls
         self.oauth2_validator = oauth2_validator
         self.max_connections = max_connections
+        self.max_connections_per_ip = max_connections_per_ip
         self.request_timeout = request_timeout
         self.trusted_proxy_ips: Set[str] = set(trusted_proxy_ips or ())
         self.server: Optional[_HardenedThreadingHttpServer] = None
@@ -895,6 +924,7 @@ class McpHttpServer:
             (self.host, self.port),
             handler_cls,
             max_connections=self.max_connections,
+            max_connections_per_ip=self.max_connections_per_ip,
             request_timeout=self.request_timeout,
         )
         server.trusted_proxy_ips = self.trusted_proxy_ips

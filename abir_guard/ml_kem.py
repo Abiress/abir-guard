@@ -23,6 +23,8 @@ a SecurityException is raised to prevent timing-based key extraction.
 Hybrid mode combines both: ML-KEM + X25519 secrets hashed together via SHA-256.
 """
 
+import hashlib
+import hmac
 import importlib
 import logging
 import os
@@ -89,6 +91,24 @@ def _validate_mlkem_ek(public_key: bytes, level: int = 1024) -> None:
             raise SecurityException(
                 f"Invalid ML-KEM-{level} encapsulation key: coefficient >= 3329 (FIPS 203 Sec 7.2)"
             )
+
+
+def _validate_mlkem_dk(secret_key: bytes, level: int = 1024) -> None:
+    """Validate FIPS 203 Section 7.3 decapsulation key length, embedded ek, and H(ek) hash."""
+    k, ek_len, dk_len, _ = _MLKEM_SPECS[level]
+    if len(secret_key) != dk_len:
+        raise SecurityException(
+            f"Invalid ML-KEM-{level} secret key length: expected {dk_len}, got {len(secret_key)}"
+        )
+    pke_len = 384 * k
+    ek = secret_key[pke_len : pke_len + ek_len]
+    _validate_mlkem_ek(ek, level)
+    expected_h = hashlib.sha3_256(ek).digest()
+    stored_h = secret_key[pke_len + ek_len : pke_len + ek_len + 32]
+    if not hmac.compare_digest(expected_h, stored_h):
+        raise SecurityException(
+            f"Invalid ML-KEM-{level} decapsulation key: H(ek) hash mismatch (FIPS 203 Sec 7.3)"
+        )
 
 
 class MLKEM1024:
@@ -244,17 +264,13 @@ class MLKEM1024:
                     f"Install pqcrypto or liboqs for ML-KEM-{lvl}."
                 )
             if self._backend in {"pqcrypto", "liboqs"}:
-                _, _, dk_len, ct_len = _MLKEM_SPECS[lvl]
+                _, _, _, ct_len = _MLKEM_SPECS[lvl]
                 if len(ciphertext) != ct_len:
                     raise SecurityException(
                         f"Invalid ML-KEM-{lvl} ciphertext length: "
                         f"expected {ct_len}, got {len(ciphertext)}"
                     )
-                if len(secret_key) != dk_len:
-                    raise SecurityException(
-                        f"Invalid ML-KEM-{lvl} secret key length: "
-                        f"expected {dk_len}, got {len(secret_key)}"
-                    )
+                _validate_mlkem_dk(secret_key, lvl)
             start_time = time.perf_counter()
 
             try:

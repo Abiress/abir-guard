@@ -1,7 +1,15 @@
-Python abir_guard Decap KATs: 30 passed, 0 failed
-Python abir_guard EKCheck KATs: 30 passed, 0 failed
-JS @noble/post-quantum KeyGen KATs: 75 passed, 0 failed
-JS @noble/post-quantum Encap KATs: 75 passed, 0 failed
-JS @noble/post-quantum Decap KATs: 30 passed, 0 failed
+python_mlkem_decapsulation: 30 passed, 0 failed
+python_mlkem_encapsulationKeyCheck: 30 passed, 0 failed
+python_mlkem_decapsulationKeyCheck: 30 passed, 0 failed
+js_mlkem_keyGen: 75 passed, 0 failed
+js_mlkem_encapsulation: 75 passed, 0 failed
+js_mlkem_decapsulation: 30 passed, 0 failed
+js_mldsa_keyGen: 75 passed, 0 failed, 0 unsupported/skipped
+js_mldsa_sigGen: 45 passed, 0 failed, 315 unsupported/skipped
+js_mldsa_sigVer: 45 passed, 0 failed, 135 unsupported/skipped
+python_mldsa_sigVer: 4 passed, 0 failed, 176 unsupported/skipped
+js_slhdsa_keyGen: 120 passed, 0 failed, 0 unsupported/skipped
+js_slhdsa_sigVer: 168 passed, 0 failed, 336 unsupported/skipped
+python_slhdsa_sigVer: 0 passed, 0 failed, 504 unsupported/skipped
 Hybrid ML-KEM-1024 -> HKDF-SHA384 -> AES-256-GCM + 1-bit tamper rejection: PASSED
-ALL ACVP KATs & HYBRID TAMPER CHECKS PASSED.
+ALL LOCKED ACVP KATs & HYBRID TAMPER CHECKS PASSED.

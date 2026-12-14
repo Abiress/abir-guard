@@ -1,10 +1,10 @@
 {
-  "programme": "ABIR GUARD v4.4 Security Validation & API Pre-Launch Evidence Manifest",
+  "programme": "ABIR GUARD v4.4 Security Validation & Pre-Launch Evidence Manifest",
   "organization": "Artificial Quantum Dyson Intelligence Private Limited (AQDI)",
   "assessment_type": "Type A (Automated) + Type B (Internal Adversarial); Type C external assessment NOT YET PERFORMED; Type D certifications NOT PERFORMED",
-  "git_commit_baseline": "1c20e66ca72da799cc983cd40db379a6cba6a338",
+  "git_commit_baseline": "0aaa52c3863e52ab4ad7d95f643c19c74e958aa3",
   "working_tree_dirty_before_commit": true,
-  "utc_timestamp": "2026-12-14T06:57:53Z",
+  "utc_timestamp": "2026-12-14T07:24:46Z",
   "toolchain": {
     "python": "3.14.4",
     "cryptography": "51.0.1",
@@ -17,19 +17,19 @@
     "npm": "11.19.1"
   },
   "signature_algorithm": "ML-DSA-87 (NIST FIPS 204)",
-  "public_key_b64": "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",
+  "public_key_b64": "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",
   "artifacts": {
     "SECURITY_AUDIT_REPORT.md": {
-      "sha256": "0518829fb1a0b82d3b20f9151bad1c75ba0895e0a065c96daa5e54358fc44c15",
-      "bytes": 9366
+      "sha256": "dad488aef071ec39a601e2ce6f858f21790861e4fbb0b58115061a7ad7b50db7",
+      "bytes": 10705
     },
     "SECURITY_REMEDIATION_LOG.md": {
-      "sha256": "e66c3c586127838cb409c49be634346ef27309f99ee296c4f3f4a484589b6547",
-      "bytes": 5065
+      "sha256": "262ec022c7209945a7ced66bdde65194ace9e1451e43d8886e49f66ef2bcc3d5",
+      "bytes": 6857
     },
     "SECURITY_TEST_LOGS/acvp_mlkem_kat.log": {
-      "sha256": "1a138c4d8a0b23478230b98a63d01fb032b0b7de926972837fdec2d05f1719a0",
-      "bytes": 395
+      "sha256": "d40e6eef68ad67574c5954840d25f8575b58b7554371b5df1e04ab5106a68b4c",
+      "bytes": 860
     },
     "SECURITY_TEST_LOGS/bandit.log": {
       "sha256": "6838cf6173b8a759a45f2fea7aff892cc81582ef87b389efd243c0573b3ffa0a",
@@ -52,8 +52,8 @@
       "bytes": 13757
     },
     "SECURITY_TEST_LOGS/go_race_fuzz.log": {
-      "sha256": "4d08a7f6ae8a55d26b7911e0fea2de20ed2f5873392e1165804abc14efcc41b5",
-      "bytes": 2586
+      "sha256": "6de2fad948461a38e8e85a7941701dc339da41494374edaa088e154043446998",
+      "bytes": 2509
     },
     "SECURITY_TEST_LOGS/js_sdk_test.log": {
       "sha256": "10ab20371d74c34ef3f6e06ab6968023fb51e399131f913c92616882d339f211",
@@ -76,24 +76,44 @@
       "bytes": 140
     },
     "SECURITY_TEST_LOGS/pytest_full.log": {
-      "sha256": "690730fd68f92b0f7c75e1fba686c43c9ff2c8de85970cafc015d98d33a01e1b",
-      "bytes": 24803
+      "sha256": "64340c30fe4d36c9ee65a01cdbf3ed996d6b64f972e976a847a87958d9936ec7",
+      "bytes": 25454
     },
     "SECURITY_TEST_LOGS/sbom-python.json": {
       "sha256": "c3582e9de7acceceb990930be2404ab8e6c613d36f660b86cdef4ba9a08d2a4e",
       "bytes": 12677
     },
     "SECURITY_TEST_RESULTS.md": {
-      "sha256": "f0ea06c890f73b356444ce0c15eade9b21e6522bf0f97c0952cbd0ba986e8677",
-      "bytes": 3294
+      "sha256": "1b186964228105165b76224a64f0fec30f7b2b94605b9149d5272e68368de4ad",
+      "bytes": 3711
     },
     "THREAT_MODEL.md": {
-      "sha256": "4d8564ed344b23a6a7582fb6d0915ac67c4c5d8c8e87d9646801f7e61caeb2fd",
-      "bytes": 22505
+      "sha256": "3135d17cf4572c5610f1d2e2cb842e205b882ba7992ef77cda69cd33d60b841c",
+      "bytes": 23730
+    },
+    "docs/ACVP_COVERAGE.md": {
+      "sha256": "c01ff62860a2ab6f5c7608ca97e6446474ccc5b0ec8d88faab78d9e425867db6",
+      "bytes": 2702
     },
     "docs/API_PRELAUNCH_TEST_SUMMARY.md": {
-      "sha256": "ee9cff6a2d7621f2a7e3ff1917595ff26b9250b7879f40680de1dfa2a0387f05",
-      "bytes": 4424
+      "sha256": "ed689168f76887983bd9aa34a1c79398b19e9e4603a42c03184f99996e6463b2",
+      "bytes": 5101
+    },
+    "docs/CERTIFICATION_ROADMAP.md": {
+      "sha256": "06701c1641b642e76a68fde1b0c138108b0e566851d8fe711385033cde6074d6",
+      "bytes": 4060
+    },
+    "docs/CLAIMS_REGISTER.md": {
+      "sha256": "df4325376c37cb382b4d68111b6e00b515d24d7276fe7fbd179b1d8f24f7314d",
+      "bytes": 6373
+    },
+    "docs/PITCH_CLAIMS.md": {
+      "sha256": "0d57fda2ec46545412bab7ff15f49ab718f57ec0ff74e520657c3dc03096e591",
+      "bytes": 3658
+    },
+    "docs/TEST_STATUS.md": {
+      "sha256": "f2f45ecfe53c56cdaf6c49587439df62ec0549863b6dcd601ceab64ee502a11e",
+      "bytes": 1307
     },
     "docs/v4.4/CROSS_SDK_INTEROP_REPORT.md": {
       "sha256": "52002e84f180c87e35a5e75fe438526b32f63696a987dd4896b425f94f7a5f2b",
@@ -103,29 +123,37 @@
       "sha256": "6b7b6882486abd112f37f07ebc26b43ca5327a1fd4337ccd2a459e9bd7b53d34",
       "bytes": 4040
     },
+    "docs/v4.4/EVIDENCE_MANIFEST.md": {
+      "sha256": "fecaaf42997a13c1fc63e2fc8eceba6ced8ad3d4baf40ab1be8a62dfb13cacad",
+      "bytes": 2390
+    },
     "docs/v4.4/FUZZING_AND_SANITIZER_REPORT.md": {
       "sha256": "88734f9599deee4fb53cb76d554bb27954d4c92e2d25a52c6d6418926c7c95d0",
       "bytes": 1682
     },
     "docs/v4.4/INDEPENDENT_SECURITY_ASSESSMENT_REPORT.md": {
-      "sha256": "9cb50f7dcf92227f32e0685eedb00ff8d655a2a6c2d25267b5ad8843311a0118",
-      "bytes": 5773
+      "sha256": "286fce213a28667edb26c7b695a44e5bbcb4133f7b2f035dc074d4a86fcf22a3",
+      "bytes": 517
+    },
+    "docs/v4.4/INTERNAL_SECURITY_ASSESSMENT_REPORT.md": {
+      "sha256": "07c7cf77fd6cbf02ed4f89a2b8d293b3df6e090350c2a1f4ea691d459c16d446",
+      "bytes": 6373
     },
     "docs/v4.4/KAT_RESULTS.md": {
-      "sha256": "187c86b105494ddf9a0b6c1b850232c5ec05bbf684156e8f95760bd0efc5f797",
-      "bytes": 2209
+      "sha256": "9018a40b335da3b35c04fc93ac4634217761c0407eeebd795d53854ac7345c2b",
+      "bytes": 4245
     },
     "docs/v4.4/PENETRATION_TESTING_REPORT.md": {
       "sha256": "2d8e87f25ff5ceff7939d5c8d54ccbb116408cdbdae08bf3c0de42fb44d9fd12",
       "bytes": 4414
     },
     "docs/v4.4/RELEASE_READINESS_ASSESSMENT.md": {
-      "sha256": "c442e3d7539e6f15d4e113923ff84783eaa9b161e322d696734efd1efa55fa80",
-      "bytes": 2547
+      "sha256": "0c311cbb5b0671ab83548bdb780e8f5fb09e947d8d1dc89a6b32c7ff6fbc0e6b",
+      "bytes": 2646
     },
     "docs/v4.4/VULNERABILITY_REGISTER.md": {
-      "sha256": "64b9ba4f317e10dedd17b8b20d617f4571a0445732bb6b6eb8805950f1573ac2",
-      "bytes": 10402
+      "sha256": "319b72544f4edec45be09c2e3c756fbd615b4d03758c4ce95f1945618464aa18",
+      "bytes": 12466
     }
   }
 }

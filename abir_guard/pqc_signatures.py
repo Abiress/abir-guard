@@ -119,10 +119,12 @@ class PqcSigner:
             candidates.append(self.spec.pqcrypto_v1_module)
 
         loaded: Any = None
+        loaded_name = ""
         last_exc: Exception | None = None
         for mod_name in candidates:
             try:
                 loaded = importlib.import_module(mod_name)
+                loaded_name = mod_name
                 break
             except ImportError as exc:
                 last_exc = exc
@@ -134,7 +136,15 @@ class PqcSigner:
             ) from last_exc
 
         self._mod: Any = loaded
+        self._loaded_module_name = loaded_name
         self._is_v1 = hasattr(self._mod, "keygen") and not hasattr(self._mod, "generate_keypair")
+
+    @property
+    def is_final_fips205(self) -> bool:
+        """False when SLH-DSA falls back to pqcrypto 0.4.x pre-final SPHINCS+ R3.1 bindings."""
+        if not self.spec.algorithm.upper().startswith("SLH-DSA"):
+            return True
+        return "slh_dsa_" in self._loaded_module_name
 
     def generate_keypair(self) -> Tuple[bytes, bytes]:
         """Return (public_key, secret_key)."""

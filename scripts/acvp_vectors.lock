@@ -1,0 +1,54 @@
+{
+  "source": "https://github.com/usnistgov/ACVP-Server",
+  "files": {
+    "ML-KEM-keyGen-FIPS203.json": {
+      "sha256": "1708c2d54d17a53577cd56694c002ef7a6687baaf05d567a077fee770a56d713",
+      "bytes": 558841,
+      "total_vectors": 75,
+      "vendored_path": "tests/vectors/acvp/ML-KEM-keyGen-FIPS203.json",
+      "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/master/gen-val/json-files/ML-KEM-keyGen-FIPS203/internalProjection.json"
+    },
+    "ML-KEM-encapDecap-FIPS203.json": {
+      "sha256": "42d4cf0816c9998fd43259ffd28773944be096a94dff2140346fa3f6de75f055",
+      "bytes": 1466549,
+      "total_vectors": 165,
+      "vendored_path": "tests/vectors/acvp/ML-KEM-encapDecap-FIPS203.json",
+      "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/master/gen-val/json-files/ML-KEM-encapDecap-FIPS203/internalProjection.json"
+    },
+    "ML-DSA-keyGen-FIPS204.json": {
+      "sha256": "d4f2771fcb883f8cb77503b6e10416b0e2d4f7c20f5cd4998fa387a3b8ac9c8c",
+      "bytes": 882437,
+      "total_vectors": 75,
+      "vendored_path": null,
+      "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/master/gen-val/json-files/ML-DSA-keyGen-FIPS204/internalProjection.json"
+    },
+    "ML-DSA-sigGen-FIPS204.json": {
+      "sha256": "ba88872cab864233a00a440bd8702fc6592ab28c46f556d608c82e36a6b0d3b6",
+      "bytes": 8959562,
+      "total_vectors": 360,
+      "vendored_path": null,
+      "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/master/gen-val/json-files/ML-DSA-sigGen-FIPS204/internalProjection.json"
+    },
+    "ML-DSA-sigVer-FIPS204.json": {
+      "sha256": "4854f7925098fab1a5d934ad9d18c7173588257fded326749977630d5fe9173a",
+      "bytes": 4641144,
+      "total_vectors": 180,
+      "vendored_path": null,
+      "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/master/gen-val/json-files/ML-DSA-sigVer-FIPS204/internalProjection.json"
+    },
+    "SLH-DSA-keyGen-FIPS205.json": {
+      "sha256": "37e3005b8c9592ea602157e46eb7d9cd17d95455b9c5fc0c1a1a4726609c8592",
+      "bytes": 75294,
+      "total_vectors": 120,
+      "vendored_path": null,
+      "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/master/gen-val/json-files/SLH-DSA-keyGen-FIPS205/internalProjection.json"
+    },
+    "SLH-DSA-sigVer-FIPS205.json": {
+      "sha256": "fc63f0985992bad1e68d24a74b3eec2b82199b4a94b06ba7195b61c44ec092d0",
+      "bytes": 30797642,
+      "total_vectors": 504,
+      "vendored_path": null,
+      "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/master/gen-val/json-files/SLH-DSA-sigVer-FIPS205/internalProjection.json"
+    }
+  }
+}

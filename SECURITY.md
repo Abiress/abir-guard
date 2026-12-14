@@ -91,4 +91,11 @@ We take the security of Abir-Guard seriously. If you believe you have found a se
 - **Runtime Security:** 200 ms latency watchdog, zero-copy memory and Rust `zeroize`, differential privacy entropy, fail-closed attestation, constant-time comparisons
 - **Key Lifecycle:** Length-prefixed HMAC-SHA256 CRL revocation, version-preserving automatic rotation, FIPS 140-3 mode, canary keys
 
+### Known Operational Limits (Pre-Audit Disclosure)
+- **Idle-Connection Flood (~300 Sockets):** Without a reverse proxy or per-IP socket cap, ~300 simultaneous idle connections can block new clients for ~9–10s until `request_timeout` reclaim (deploy behind Nginx/Envoy and use `max_connections_per_ip` added in Part F2).
+- **Stateful Merkle-OTS Rollback:** Local filesystem `state_file` persistence does not detect VM snapshot or backup restores without `counter_hook` / TPM NV monotonic counters.
+- **Prompt Screen Heuristic:** `KeywordPromptScreen` (`50.0% TPR / 50.0% FPR` in `BENCHMARK_RESULTS/keyword_screen_eval.json`) is a heuristic pre-filter only, not a semantic security boundary.
+- **Uncached Go Verification:** Always pass `go test -count=1 -v -race ./...` when collecting Go evidence so cached passes are not reported as fresh runs.
+- **Evidence Manifest Scope:** `docs/v4.4/EVIDENCE_MANIFEST.json` documents its exact file-pinning and key-anchoring boundaries in `docs/v4.4/EVIDENCE_MANIFEST.md`.
+
 See [THREAT_MODEL.md](THREAT_MODEL.md) for the complete threat model.

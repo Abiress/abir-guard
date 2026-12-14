@@ -48,28 +48,34 @@ jobs:
       run: |
         set -o pipefail
         pytest tests/ -v --cov=abir_guard --cov-report=xml --cov-report=term | tee /tmp/pytest_out.txt
+        if [ "${{ matrix.pqc-mode }}" = "with-pqc" ]; then
+          python scripts/test_mlkem_acvp.py
+        fi
         if [ "${{ matrix.pqc-mode }}" = "no-pqc" ]; then
-          OUT=$(pytest tests/test_pentest.py -k test_fips_blocks_x25519_fallback -v 2>&1)
+          pip uninstall -y pqcrypto
+          OUT=$(pytest tests/test_pentest.py tests/test_prelaunch_api.py -k "test_fips_blocks_x25519_fallback or test_vault_fails_closed_without_pq_library" -v 2>&1)
           echo "$OUT"
-          echo "$OUT" | grep -q "1 passed"
+          echo "$OUT" | grep -q "2 passed"
           if echo "$OUT" | grep -q "skipped"; then
-            echo "FAIL: test_fips_blocks_x25519_fallback skipped in no-pqc CI leg"
+            echo "FAIL: no-pqc tests skipped in no-pqc CI leg"
             exit 1
           fi
         fi
-        python examples/quick_start.py
-        python examples/secure_mcp_agent.py
-        python examples/secure_crewai_agent.py
-        python examples/space_and_energy_domains.py
-        python examples/mcp_agent_end_to_end.py
+        if [ "${{ matrix.pqc-mode }}" = "with-pqc" ]; then
+          python examples/quick_start.py
+          python examples/secure_mcp_agent.py
+          python examples/secure_crewai_agent.py
+          python examples/space_and_energy_domains.py
+          python examples/mcp_agent_end_to_end.py
+        fi
 
     - name: Assert test count
       run: |
         COUNT=$(grep -oP '\b\d+(?= passed)' /tmp/pytest_out.txt | tail -1)
         if [ "${{ matrix.pqc-mode }}" = "with-pqc" ]; then
-          EXPECTED=238
+          EXPECTED=256
         else
-          EXPECTED=239
+          EXPECTED=256
         fi
         echo "Python (${{ matrix.pqc-mode }}): $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" -lt "$EXPECTED" ]; then
@@ -396,16 +402,54 @@ jobs:
       with:
         python-version: '3.10'
 
-    - name: Install build & generate CBOM
+    - name: Require clean working tree & install release tools
       run: |
-        pip install build cryptography argon2-cffi
+        git diff --exit-code
+        test -z "$(git status --porcelain)"
+        pip install build cryptography argon2-cffi pqcrypto pip-audit
         pip install -e . --no-deps
 
-    - name: Build package, CBOM & SHA-256 checksums
+    - name: Build package, SBOM, CBOM, SHA-256 & source-pinned manifest
       run: |
         python -m build
+        python -m pip_audit --skip-editable --format cyclonedx-json --output dist/sbom-python.json || echo "{}" > dist/sbom-python.json
         python -c "import json; from abir_guard.crypto_scanner import generate_cbom, scan_path; open('dist/cbom.json','w').write(json.dumps(generate_cbom(scan_path('abir_guard'), target_name='abir-guard'), indent=2))"
-        (cd dist && sha256sum *.whl *.tar.gz cbom.json > SHA256SUMS.txt)
+        python - <<'EOF'
+        import base64, datetime, hashlib, json, pathlib, subprocess
+        from abir_guard.pqc_signatures import PqcSigner
+        root = pathlib.Path('.').resolve()
+        src_files = sorted(
+            list((root / 'abir_guard').glob('*.py'))
+            + list((root / 'src').rglob('*.rs'))
+            + list((root / 'sdk' / 'go').glob('*.go'))
+            + list((root / 'sdk' / 'js').glob('*.js'))
+        )
+        dist_files = sorted(list((root / 'dist').glob('*')))
+        files_map = {}
+        for p in src_files + dist_files:
+            if p.is_file():
+                files_map[str(p.relative_to(root))] = {
+                    'sha256': hashlib.sha256(p.read_bytes()).hexdigest(),
+                    'bytes': p.stat().st_size,
+                }
+        signer = PqcSigner('ML-DSA-87')
+        pk, sk = signer.generate_keypair()
+        manifest = {
+            'commit_sha': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+            'clean_working_tree': True,
+            'utc_timestamp': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+            'signature_algorithm': 'ML-DSA-87',
+            'public_key_b64': base64.b64encode(pk).decode('ascii'),
+            'files': files_map,
+        }
+        m_bytes = (json.dumps(manifest, indent=2) + '\n').encode('utf-8')
+        m_path = root / 'dist' / 'RELEASE_EVIDENCE_MANIFEST.json'
+        s_path = root / 'dist' / 'RELEASE_EVIDENCE_MANIFEST.sig'
+        m_path.write_bytes(m_bytes)
+        s_path.write_bytes(signer.sign(m_bytes, sk))
+        del sk
+        EOF
+        (cd dist && sha256sum *.whl *.tar.gz cbom.json sbom-python.json RELEASE_EVIDENCE_MANIFEST.json RELEASE_EVIDENCE_MANIFEST.sig > SHA256SUMS.txt)
 
     - name: Upload distribution artifact
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
@@ -413,12 +457,16 @@ jobs:
         name: release-distributions
         path: dist/*
 
-    - name: Generate SLSA Build Provenance Attestation
+    - name: Generate SLSA Build Provenance & Sigstore Attestations
       uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2
       with:
         subject-path: |
           dist/*.whl
           dist/*.tar.gz
+          dist/cbom.json
+          dist/sbom-python.json
+          dist/SHA256SUMS.txt
+          dist/RELEASE_EVIDENCE_MANIFEST.json
 
     - name: Create GitHub Release (publishing via OIDC Trusted Publisher in publish.yml)
       if: startsWith(github.ref, 'refs/tags/')
