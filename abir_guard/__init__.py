@@ -310,6 +310,26 @@ __all__ = [
     "register_pqc_provider",
     "get_pqc_provider",
     "list_pqc_providers",
+    "ResilientVault",
+    "Custodian",
+    "CustodianRelease",
+    "LocalVaultCustodian",
+    "RemoteServiceCustodian",
+    "RevealRequest",
+    "ResilientVaultError",
+    "ApprovalDeniedError",
+    "RevealRateLimitError",
+    "RecordAuthenticationError",
+    "EpochError",
+    "ShareVerificationError",
+    "aqh",
+    "aex",
+    "asl",
+    "AslResult",
+    "optimal_rotation",
+    "rotation_cost_rate",
+    "LEVEL",
+    "LEVEL_SPECS",
 ]
 
 
@@ -1158,7 +1178,7 @@ def main() -> None:
         print("Usage: abir-guard [command]")
         print(
             "Commands: demo, info, verify-audit, scan, init, "
-            "protect-file, unprotect-file, scan-secrets"
+            "protect-file, unprotect-file, scan-secrets, abiratics"
         )
         return
 
@@ -1250,6 +1270,10 @@ def main() -> None:
                 print(f"LEAKED SECRET ({item['kind']}): {item['file']}:{item['line']}")
             sys.exit(1)
         print("No plaintext secret leaks detected.")
+    elif command == "abiratics":
+        from .abiratics import cli_main as abiratics_cli_main
+
+        sys.exit(abiratics_cli_main(sys.argv[2:]))
     else:
         print(f"Unknown command: {command}")
 
@@ -1800,5 +1824,79 @@ def __getattr__(name: str) -> Any:
             "create_wsgi_app": create_wsgi_app,
             "asgi_app_from_env": asgi_app_from_env,
             "wsgi_app_from_env": wsgi_app_from_env,
+        }[name]
+    elif name in {
+        "ResilientVault",
+        "Custodian",
+        "CustodianRelease",
+        "LocalVaultCustodian",
+        "RemoteServiceCustodian",
+        "RevealRequest",
+        "ResilientVaultError",
+        "ApprovalDeniedError",
+        "RevealRateLimitError",
+        "RecordAuthenticationError",
+        "EpochError",
+        "ShareVerificationError",
+    }:
+        from .resilient_vault import (
+            ApprovalDeniedError,
+            Custodian,
+            CustodianRelease,
+            EpochError,
+            LocalVaultCustodian,
+            RecordAuthenticationError,
+            RemoteServiceCustodian,
+            ResilientVault,
+            ResilientVaultError,
+            RevealRateLimitError,
+            RevealRequest,
+            ShareVerificationError,
+        )
+
+        return {
+            "ResilientVault": ResilientVault,
+            "Custodian": Custodian,
+            "CustodianRelease": CustodianRelease,
+            "LocalVaultCustodian": LocalVaultCustodian,
+            "RemoteServiceCustodian": RemoteServiceCustodian,
+            "RevealRequest": RevealRequest,
+            "ResilientVaultError": ResilientVaultError,
+            "ApprovalDeniedError": ApprovalDeniedError,
+            "RevealRateLimitError": RevealRateLimitError,
+            "RecordAuthenticationError": RecordAuthenticationError,
+            "EpochError": EpochError,
+            "ShareVerificationError": ShareVerificationError,
+        }[name]
+    elif name in {
+        "aqh",
+        "aex",
+        "asl",
+        "AslResult",
+        "optimal_rotation",
+        "rotation_cost_rate",
+        "LEVEL",
+        "LEVEL_SPECS",
+    }:
+        from .abiratics import (
+            LEVEL,
+            LEVEL_SPECS,
+            AslResult,
+            aex,
+            aqh,
+            asl,
+            optimal_rotation,
+            rotation_cost_rate,
+        )
+
+        return {
+            "aqh": aqh,
+            "aex": aex,
+            "asl": asl,
+            "AslResult": AslResult,
+            "optimal_rotation": optimal_rotation,
+            "rotation_cost_rate": rotation_cost_rate,
+            "LEVEL": LEVEL,
+            "LEVEL_SPECS": LEVEL_SPECS,
         }[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

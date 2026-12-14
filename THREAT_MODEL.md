@@ -337,6 +337,11 @@ Agent Request → [Plaintext data] → Abir-Guard → [Encrypt locally] → [Cip
 2. **Merkle-OTS Rollback Risk:** `MerkleOtsSigner` / `MerkleOtsKeypair` state rollback via VM snapshots or disk backup restores cannot be detected by local `state_file` persistence unless wired to `counter_hook` or TPM NV monotonic counters.
 3. **KeywordPromptScreen Heuristic Scope:** `KeywordPromptScreen` is a 7-regex heuristic pre-filter only (`50.0% TPR / 50.0% FPR` on a 24-sample evaluation set in [BENCHMARK_RESULTS/keyword_screen_eval.json](BENCHMARK_RESULTS/keyword_screen_eval.json)); security relies on Vault key isolation, `ToolManifestRegistry`, `SecretBroker`, and HMAC prompt signing.
 4. **Uncached Go SDK Verification Requirement:** Running Go SDK checks without `-count=1` can reuse cached unit passes from prior builds; formal evidence runs use `go test -count=1 -v -race ./...`.
+5. **Compromise-Resilient Vault (`ResilientVault`), Mobile Adversary & Correlation (`\rho`) Assumptions:**
+   - **Mobile Adversary Across Epochs:** Ephemeral 256-bit `K` is zeroized/deleted immediately after Shamir split (`_zeroize_bytearray`); `refresh_shares()` updates custodian shares in place via a zero-constant random polynomial over $\mathrm{GF}(2^{521}-1)$ without reconstructing `K` in RAM; `rotate()` / `destroy_epoch()` bound cross-epoch share accumulation, while copied pre-destroy ciphertexts + stolen pre-destroy `t` shares remain exposed (`A7a`).
+   - **Host RAM Assembly Limit:** `reveal()` transiently reconstructs `K` and the epoch KEM secret key in host RAM during `HybridKem.decapsulate()`; single-host memory extraction during `reveal()` requires future enclave/HSM threshold decryption.
+   - **Correlated Failures Dominate ($\rho$):** As quantified in [docs/ABIRATICS.md](docs/ABIRATICS.md), shared cloud accounts, shared IAM/SSO tenants, or shared CI/CD across $\ge t$ custodians raises epoch breach probability disproportionately relative to shorter rotation periods.
+   - **Verifiable Shares & Write Authentication:** `ResilientVault` avoids Shor-vulnerable discrete-log VSS and pairs ML-DSA-87 manifest signatures with salted `SHA3-256` share commitments plus ML-DSA record authentication. See verified results in [docs/RESILIENCE_MATRIX.md](docs/RESILIENCE_MATRIX.md).
 
 ---
 

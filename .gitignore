@@ -49,3 +49,6 @@ htmlcov/
 
 # Node dependencies (lockfile sdk/js/package-lock.json stays tracked)
 node_modules/
+
+# Local reference / scratch files (not shipped)
+scratch/

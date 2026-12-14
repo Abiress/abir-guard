@@ -29,6 +29,8 @@ Never write these phrases about Abir Guard today:
    > "Built by AQDI (India), Abir Guard pairs NIST FIPS 203/204/205 primitives with multi-tenant MCP authorization boundaries, ML-DSA-signed tool manifests, short-lived capability tokens, CycloneDX CBOM scanning, and reproducible multi-language CI checks — with external audit and formal lab validation tracked openly on our certification roadmap."
 3. **Technical Benchmark / Pre-Launch Qualification:**
    > "On local loopback TLS tests, Abir Guard enforced cross-tenant BOLA checks (`403`), rejected `alg:none` and expired JWTs (`401`), triggered `429` rate limits past threshold, and handled 50 concurrent loopback workers (`p95 = 77.36 ms`, `0.0%` errors via our Python runner); remote multi-host staging tests and independent external penetration testing remain pending."
+4. **Threshold Custody (`ResilientVault`):**
+   > "Compromise of any single key, server or custodian reveals nothing; reading requires a quorum of independent custodians." *(Also disclose: reading via `reveal()` currently reconstructs the epoch secret in requesting-host RAM; keep custodians across independent fault domains so correlation $\rho \to 0$, and never market Abiratics risk equations as new cryptography or "quantum-proof math".)*
 
 ---
 
