@@ -601,7 +601,8 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         tenant_id: Optional[str],
         remaining: int,
     ) -> None:
-        assert self.server_instance is not None
+        if self.server_instance is None:
+            raise RuntimeError("McpHttpHandler missing server_instance")
         raw_data = payload.get("data")
         if not isinstance(raw_data, str):
             self._send_error_json(
@@ -752,7 +753,8 @@ class McpHttpHandler(BaseHTTPRequestHandler):
                 self._log_audit("vault_auth_failure", client_ip, False)
                 self._send_error_json(401, {"error": "Unauthorized"}, head_only=head_only)
                 return
-            assert self.server_instance is not None
+            if self.server_instance is None:
+                raise RuntimeError("McpHttpHandler missing server_instance")
             if path == "/v1/vault":
                 self._send_json(
                     self.server_instance.rest_vault_list(tenant_id=tenant_id),

@@ -13,15 +13,19 @@ echo "=== Abir Guard Reproducible Multi-Language Audit Verification ==="
 echo "UTC Timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "Git Commit:    $(git rev-parse HEAD)"
 
-echo "[1/6] Doc Drift Check..."
+echo "[1/6] Doc Drift & Log Hygiene Check..."
 for mod in $(grep -oP '^pub mod \K\w+' src/lib.rs | sort -u); do
   grep -q "$mod" README.md
 done
-echo "  PASS: All Rust pub modules documented in README.md"
+if grep -rnE "/home/|/Users/" SECURITY_TEST_LOGS/; then
+  echo "  FAIL: local filesystem paths detected inside SECURITY_TEST_LOGS/"
+  exit 1
+fi
+echo "  PASS: All Rust pub modules documented in README.md and logs sanitized"
 
 echo "[2/6] Python Tests, Lint, Strict Types, SAST & Audits..."
-"$PYTHON_BIN" -m ruff check abir_guard/ tests/test_adversarial_v36.py tests/test_p0_gates.py tests/test_p1_mcp_agent.py tests/test_p2_readiness.py tests/test_security_hardening.py tests/test_resilient_vault.py tests/test_abiratics.py scripts/generate_resilience_matrix.py examples/ benchmarks/
-"$PYTHON_BIN" -m ruff format --check abir_guard/ tests/test_adversarial_v36.py tests/test_p0_gates.py tests/test_p1_mcp_agent.py tests/test_p2_readiness.py tests/test_security_hardening.py tests/test_resilient_vault.py tests/test_abiratics.py scripts/generate_resilience_matrix.py examples/ benchmarks/
+"$PYTHON_BIN" -m ruff check abir_guard/ tests/test_adversarial_v36.py tests/test_p0_gates.py tests/test_p1_mcp_agent.py tests/test_p2_readiness.py tests/test_security_hardening.py tests/test_resilient_vault.py tests/test_abiratics.py scripts/generate_resilience_matrix.py scripts/sanitize_logs.py examples/ benchmarks/
+"$PYTHON_BIN" -m ruff format --check abir_guard/ tests/test_adversarial_v36.py tests/test_p0_gates.py tests/test_p1_mcp_agent.py tests/test_p2_readiness.py tests/test_security_hardening.py tests/test_resilient_vault.py tests/test_abiratics.py scripts/generate_resilience_matrix.py scripts/sanitize_logs.py examples/ benchmarks/
 "$PYTHON_BIN" -m mypy abir_guard/ --ignore-missing-imports --no-site-packages
 "$PYTHON_BIN" -m pytest tests/ -q
 "$PYTHON_BIN" examples/quick_start.py >/dev/null

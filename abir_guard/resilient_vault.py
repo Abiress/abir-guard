@@ -1185,12 +1185,23 @@ class ResilientVault:
                 "epoch material wiped and custodian key revocation verified",
             )
 
-    def _rollback_all_custodians(self, epoch: int, new_gen: int, cids: Sequence[str]) -> None:
+    def _rollback_all_custodians(
+        self, epoch: int, new_gen: int, cids: Sequence[str]
+    ) -> Dict[str, str]:
+        failures: Dict[str, str] = {}
         for cid in cids:
             try:
                 self.custodians[cid].rollback_refresh(epoch, new_gen)
-            except Exception:
-                pass
+            except Exception as exc:
+                failures[cid] = f"{type(exc).__name__}: {exc}"
+        if failures:
+            self.audit.log(
+                "refresh_rollback_failed",
+                f"epoch_{epoch}",
+                False,
+                f"rollback failures on gen {new_gen}: {failures}",
+            )
+        return failures
 
     def _execute_commit_phase(self, ep: _EpochState, tx: _PendingRefreshTx) -> int:
         tx.state = "COMMITTING"

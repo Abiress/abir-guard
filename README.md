@@ -300,6 +300,8 @@ docker run -d -p 9090:9090 -e ABIR_GUARD_API_KEY="your-secret" abir-guard:latest
 
 ## Quick Start
 
+> For a full end-to-end walkthrough (Vault rotation, `ResilientVault` dev vs `production_mode=True`, authenticated MCP HTTP gateway, `.env` protection, and Abiratics modelling), see [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
+
 ### Python Vault
 
 ```python
@@ -782,6 +784,7 @@ Original technical documentation grounded in implemented modules and NIST/CNSA 2
 See [ROADMAP.md](ROADMAP.md) for shipped `v4.3.0`–`v4.3.1` deliverables (Hybrid `ML-KEM-1024 + X25519` default, ASGI/WSGI MCP gateway, JS SLH-DSA & Go/JS binary Shamir parity, supply-chain pinning/provenance/CBOM, compliance & individual CLI).
 
 ### Architecture, Compliance & Operational Guides
+- [docs/USER_GUIDE.md](docs/USER_GUIDE.md) — **Step-by-step usage guide** covering `Vault` hybrid encryption/rotation, `ResilientVault` dev vs `production_mode=True`, authenticated `McpHttpServer` + `SecretBroker`, `.env` file protection, and Abiratics CLI workflows
 - [docs/AGENTIC_SECURITY_MAPPING.md](docs/AGENTIC_SECURITY_MAPPING.md) — OWASP Agentic Top 10 (2026) & CSA MCP guidance mapping
 - [docs/COMPLIANCE_MAPPING.md](docs/COMPLIANCE_MAPPING.md) & [docs/CERTIFICATION_PATH.md](docs/CERTIFICATION_PATH.md) — NIST FIPS 203/204/205, SP 800-208, CNSA 2.0, India DST PQC roadmap, CERT-In, DPDP Act & lab validation plan
 - [docs/DEPLOYMENT_AIRGAPPED.md](docs/DEPLOYMENT_AIRGAPPED.md) — offline wheelhouse, zero-telemetry guarantee & reverse-proxy TLS deployment
@@ -795,7 +798,7 @@ See [ROADMAP.md](ROADMAP.md) for shipped `v4.3.0`–`v4.3.1` deliverables (Hybri
 
 - **`ResilientVault` ([abir_guard/resilient_vault.py](abir_guard/resilient_vault.py)):** Protects secrets with a public hybrid KEM key (`ML-KEM-1024 + X25519` default, configurable `768` profile) where `protect()` requires no quorum, while `reveal()` requires `t`-of-`n` releases from pluggable `Custodian` backends (`LocalVaultCustodian` — **development/testing mode only**; `production_mode=True` or `ABIR_GUARD_ENV=production` rejects in-process custodians and requires `RemoteServiceCustodian` or hardware-backed custody), ML-DSA write authentication on records (preventing public-key-only forgery), ML-DSA-signed salted `SHA3-256` share commitments (identifying corrupt custodians), staged two-phase `prepare`/`commit`/`rollback` proactive zero-constant polynomial `refresh_shares()` (with crash/restart recovery via `resume_pending_refresh()`), epoch `rotate()`/`re_protect()`/CRL-verified `destroy_epoch()`, strict-mode default-deny approval hooks, sliding-window reveal rate limits, and audit entries. **Known limits:** `reveal()` transiently reconstructs `K` and the epoch KEM secret key in host RAM (enclave/HSM threshold decryption remains open research), and Python memory clearing via `_best_effort_clear_bytearray()` is best-effort only (move sensitive assembly to native Rust `zeroize` or HSMs for hard memory guarantees). Verified scenarios are recorded in [docs/RESILIENCE_MATRIX.md](docs/RESILIENCE_MATRIX.md).
 - **Custodian Independence Guidance:** Quorum breach risk is dominated by intraclass correlation $\rho$ between custodians rather than rotation frequency alone. Deploy custodians across **separate cloud accounts/regions, separate administrative personnel, separate identity/credential domains, and separate CI/CD pipelines** ([docs/ABIRATICS.md](docs/ABIRATICS.md)).
-- **Abiratics Modelling Toolkit ([abir_guard/abiratics.py](abir_guard/abiratics.py)):** Operational modelling CLI (`abir-guard abiratics asl|rotate|exposure --format json|html|text`) implementing Abir Quorum Hazard (`aqh`), Abir Security Level (`asl`, defaulting safely to the `min` rule while [docs/COMBINER_ANALYSIS.md](docs/COMBINER_ANALYSIS.md) is incomplete), and Abir Exposure (`aex`). **Notice:** Abiratics is risk accounting, not cryptography, and adds no hardness assumption ([docs/IP_AND_PRIOR_ART.md](docs/IP_AND_PRIOR_ART.md)).
+- **Abiratics Modelling Toolkit ([abir_guard/abiratics.py](abir_guard/abiratics.py)):** Operational modelling CLI (`abir-guard abiratics asl|rotate|exposure|estimate --format json|html|text`) implementing Abir Quorum Hazard (`aqh`), Abir Security Level (`asl`, defaulting safely to the `min` rule while [docs/COMBINER_ANALYSIS.md](docs/COMBINER_ANALYSIS.md) is incomplete, with role-separated `ROLE_SPECS` including optional `SIG_SPECS`), Abir Exposure (`aex`), `correlation_risk_multiplier`, and Beta-Binomial telemetry estimation (`estimate_hazard_and_correlation`). **Notice:** Abiratics is risk accounting, not cryptography, and adds no hardness assumption ([docs/IP_AND_PRIOR_ART.md](docs/IP_AND_PRIOR_ART.md)).
 
 ---
 

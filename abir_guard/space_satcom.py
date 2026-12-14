@@ -560,7 +560,8 @@ class MerkleOtsSigner:
         return hmac.new(self._state_key, msg, hashlib.sha256).hexdigest()
 
     def _load_or_init_state(self) -> None:
-        assert self._state_file is not None
+        if self._state_file is None:
+            raise RuntimeError("MerkleOtsSigner missing state_file path")
         if not self._state_file.exists():
             self._persist_state()
             return

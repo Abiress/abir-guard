@@ -48,7 +48,8 @@ where:
 
 - **Safe default (`min` rule):** $\text{KEM}_h = \min(\text{PQ}, \text{classical})$ unless [COMBINER_ANALYSIS.md](COMBINER_ANALYSIS.md) explicitly records `Status: COMPLETE`. Against a cryptographically relevant quantum computer (CRQC), `X25519` is category `0`, so the safe default yields `0` until the hybrid combiner proof is formally completed.
 - **Conditional mode (`at_least_one`):** When passed explicitly (`hybrid_rule="at_least_one"`), assumes the hybrid KEM transcript combiner preserves $\max(\text{PQ}, \text{classical})$. Both the signature and returned `AslResult` record this unverified assumption explicitly.
-- **Role-separated allowlists (`ROLE_SPECS`):** `asl()` validates each role (`kem_pq`, `kem_classical`, `aead`, `kdf`, `wrap`) strictly against its own allowed set and rejects cross-role or invalid `("NONE", "NONE")` configurations (`AG-D05`). Entries not formally standardized to a NIST category (e.g., `HKDF-SHA256`, `HKDF-SHA384`, `ChaCha20-Poly1305`) are explicitly tagged `"assumption"`.
+- **Role-separated allowlists (`ROLE_SPECS`):** `asl()` validates each role (`kem_pq`, `kem_classical`, `aead`, `kdf`, `wrap`, and optional `sig` via `SIG_SPECS`) strictly against its own allowed set and rejects cross-role or invalid `("NONE", "NONE")` configurations (`AG-D05`). Entries not formally standardized to a NIST category (e.g., `HKDF-SHA256`, `HKDF-SHA384`, `ChaCha20-Poly1305`) are explicitly tagged `"assumption"`.
+- **Large-$n$ stability:** Independent Binomial tails ($|\rho| \le 10^{-9}$) are evaluated using `math.lgamma` log-combinations so large custodian counts ($n > 1030$) do not hit floating-point overflow.
 
 ### Equation 3 — Abir Exposure (`aex`) & Rotation Cost Objective
 
@@ -111,4 +112,5 @@ $$\hat{\rho} = \max\!\left(0,\; \frac{\dfrac{s_K^2}{n \hat{\mu}_1 (1 - \hat{\mu}
 1. **Constant hazard & memoryless arrival:** Does not capture escalating APT lateral movement chains directly except through aggregate $\rho$.
 2. **Uniform compromise arrival time:** Real attacks may cluster around software updates or key ceremonies rather than uniform $U(0, T)$.
 3. **No empirical telemetry bundled:** Callers must supply domain-appropriate $h, \rho, w, v, \delta, c_{\text{rot}}$ inputs.
-4. **No cryptographic strength added:** `aqh`, `aex`, `asl`, and `optimal_rotation` evaluate architecture parameters; they do not harden keys or ciphertexts.
+4. **Optional telemetry estimator (`estimate_hazard_and_correlation`) & `correlation_risk_multiplier`:** Implemented directly in `abir_guard/abiratics.py` and exposed via `abir-guard abiratics estimate -n 5 --window-days 30 --incidents 0,1,0,2,0`, returning Jeffreys-smoothed `estimated_hazard_per_yr`, Beta-Binomial `estimated_rho`, and `correlation_risk_multiplier` compared against $\rho = 0$ independence.
+5. **No cryptographic strength added:** `aqh`, `aex`, `asl`, and `optimal_rotation` evaluate architecture parameters; they do not harden keys or ciphertexts.

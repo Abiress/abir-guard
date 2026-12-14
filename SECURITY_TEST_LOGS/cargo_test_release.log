@@ -1,4 +1,4 @@
-   Compiling abir_guard v4.3.2 (/home/abir/ai_dev/abir_guard)
+   Compiling abir_guard v4.3.2 (<REPO_ROOT>)
     Finished `release` profile [optimized] target(s) in 11.16s
      Running unittests src/lib.rs (target/release/deps/abir_guard-8a905f743dfbca15)
 

@@ -472,3 +472,18 @@ def test_destruction_blocks_copied_handles_and_propagates_revocation_errors() ->
         rv2.destroy_epoch(1)
     assert "custodian-2" in exc_info.value.failed_custodians
     assert rv2.audit.get_entries()[-1]["ok"] is False
+
+
+def test_rollback_custodians_logs_failure_instead_of_silent_pass() -> None:
+    rv = ResilientVault(n=4, t=2, approval_hook=ALLOW_ALL)
+    rv.protect("rb-test", b"secret")
+
+    def _broken_rollback(_epoch: int, _gen: int) -> None:
+        raise RuntimeError("custodian rollback timeout")
+
+    rv.custodians["custodian-1"].rollback_refresh = _broken_rollback  # type: ignore[method-assign]
+    failures = rv._rollback_all_custodians(1, 2, list(rv.custodians.keys()))
+    assert "custodian-1" in failures
+    assert "custodian rollback timeout" in failures["custodian-1"]
+    audit_actions = [e["action"] for e in rv.audit.get_entries()]
+    assert "refresh_rollback_failed" in audit_actions

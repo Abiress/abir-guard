@@ -16,6 +16,8 @@ from abir_guard.abiratics import (
     aqh,
     asl,
     cli_main,
+    correlation_risk_multiplier,
+    estimate_hazard_and_correlation,
     is_combiner_analysis_complete,
     optimal_rotation,
     rotation_cost_rate,
@@ -281,3 +283,68 @@ def test_abir_guard_main_dispatches_abiratics(monkeypatch: pytest.MonkeyPatch, c
     payload = json.loads(capsys.readouterr().out)
     assert payload["level"] == 0
     assert payload["hybrid_rule"] == "min"
+
+
+def test_aqh_large_n_no_overflow_and_sig_role_and_estimator(capsys) -> None:
+    # Large n (1500 > math.comb float overflow cutoff ~1030) must not OverflowError
+    prob = aqh(1500, 750, 2.0, 30 / 365.0, 0.0)
+    assert 0.0 <= prob <= 1.0
+
+    # Optional sig role validation + bottleneck check
+    res_ed = asl(
+        "ML-KEM-1024", "NONE", "AES-256-GCM", "HKDF-SHA384", "AES-256-GCM", 0, 3, sig="Ed25519"
+    )
+    assert res_ed.level == 0
+    assert "sig" in res_ed.components and "sig" in res_ed.bottleneck
+
+    res_pqc = asl(
+        "ML-KEM-1024", "NONE", "AES-256-GCM", "HKDF-SHA384", "AES-256-GCM", 0, 3, sig="ML-DSA-87"
+    )
+    assert res_pqc.level == 5
+    with pytest.raises(ValueError, match="sig"):
+        asl(
+            "ML-KEM-1024",
+            "NONE",
+            "AES-256-GCM",
+            "HKDF-SHA384",
+            "AES-256-GCM",
+            0,
+            3,
+            sig="AES-256-GCM",
+        )
+
+    # Estimator: zero incidents uses Jeffreys smoothing while preserving empirical_p=0.0
+    zero_est = estimate_hazard_and_correlation([0, 0, 0, 0], 30 / 365.0, 5)
+    assert zero_est["empirical_p"] == 0.0
+    assert zero_est["estimated_hazard_per_yr"] > 0.0
+    assert zero_est["estimated_rho"] == 0.0
+
+    # Estimator: clustered correlated breaches yield positive rho
+    corr_est = estimate_hazard_and_correlation([0, 0, 4, 0, 5, 0, 0, 3], 30 / 365.0, 5)
+    assert corr_est["estimated_rho"] > 0.2
+    assert corr_est["estimated_hazard_per_yr"] > 0.5
+
+    mult = correlation_risk_multiplier(5, 3, 2.0, 30 / 365.0, 0.2)
+    assert mult["risk_multiplier"] > 2.5
+
+    assert (
+        cli_main(
+            [
+                "estimate",
+                "-n",
+                "5",
+                "--window-days",
+                "30",
+                "--incidents",
+                "0,4,0,5",
+                "--format",
+                "json",
+            ]
+        )
+        == 0
+    )
+    est_cli = json.loads(capsys.readouterr().out)
+    assert est_cli["estimated_rho"] > 0.2
+    assert cli_main(["asl", "--kem-classical", "NONE", "--sig", "ML-DSA-87"]) == 0
+    asl_cli = json.loads(capsys.readouterr().out)
+    assert asl_cli["components"]["sig"] == 5

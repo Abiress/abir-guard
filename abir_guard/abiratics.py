@@ -214,12 +214,46 @@ WRAP_SPECS: Dict[str, LevelSpec] = {
     ),
 }
 
+SIG_SPECS: Dict[str, LevelSpec] = {
+    "ML-DSA-44": LevelSpec("ML-DSA-44", 2, "sig", "NIST FIPS 204 (Security Category 2)", False),
+    "ML-DSA-65": LevelSpec("ML-DSA-65", 3, "sig", "NIST FIPS 204 (Security Category 3)", False),
+    "ML-DSA-87": LevelSpec("ML-DSA-87", 5, "sig", "NIST FIPS 204 (Security Category 5)", False),
+    "SLH-DSA-SHA2-128f": LevelSpec(
+        "SLH-DSA-SHA2-128f", 1, "sig", "NIST FIPS 205 (Security Category 1)", False
+    ),
+    "SLH-DSA-SHA2-256f": LevelSpec(
+        "SLH-DSA-SHA2-256f", 5, "sig", "NIST FIPS 205 (Security Category 5)", False
+    ),
+    "Ed25519": LevelSpec(
+        "Ed25519",
+        0,
+        "sig",
+        "Shor (1994) / NIST SP 800-131A PQC transition: EdDSA broken by CRQC",
+        False,
+    ),
+    "ECDSA-P256": LevelSpec(
+        "ECDSA-P256",
+        0,
+        "sig",
+        "Shor (1994) / NIST SP 800-131A PQC transition: ECDSA broken by CRQC",
+        False,
+    ),
+    "RSA-2048-PSS": LevelSpec(
+        "RSA-2048-PSS",
+        0,
+        "sig",
+        "Shor (1994) / NIST SP 800-131A PQC transition: RSA broken by CRQC",
+        False,
+    ),
+}
+
 ROLE_SPECS: Dict[str, Dict[str, LevelSpec]] = {
     "kem_pq": KEM_PQ_SPECS,
     "kem_classical": KEM_CLASSICAL_SPECS,
     "aead": AEAD_SPECS,
     "kdf": KDF_SPECS,
     "wrap": WRAP_SPECS,
+    "sig": SIG_SPECS,
 }
 
 # Merged mapping retained for convenience lookups (role checks still strictly enforce ROLE_SPECS)
@@ -297,9 +331,12 @@ def aqh(n: int, t: int, h: float, T: float, rho: float) -> float:
     if p >= 1.0:
         return 1.0
     if rho_f <= 1e-9:
-        total = sum(
-            math.comb(n_i, j) * (p**j) * ((1.0 - p) ** (n_i - j)) for j in range(t_i, n_i + 1)
-        )
+        log_p = math.log(p)
+        log_q = math.log1p(-p)
+        total = 0.0
+        for j in range(t_i, n_i + 1):
+            log_comb = math.lgamma(n_i + 1) - math.lgamma(j + 1) - math.lgamma(n_i - j + 1)
+            total += math.exp(log_comb + j * log_p + (n_i - j) * log_q)
         return min(1.0, max(0.0, total))
 
     scale = (1.0 - rho_f) / rho_f
@@ -478,7 +515,7 @@ def optimal_rotation(
         raise ValueError("Require step_days > 0, 0 < min_days <= max_days, tol_days > 0")
 
     if grid is not None:
-        candidates = sorted(_require_finite_float("grid T", g) for g in grid)
+        candidates = sorted({_require_finite_float("grid T", g) for g in grid})
         if not candidates:
             raise ValueError("grid must not be empty")
         est_res_days = (
@@ -517,8 +554,10 @@ def optimal_rotation(
             bracket_hi,
             tol=tol_d_f / 365.0,
         )
-        # Check domain boundary endpoints too in case optimum is strictly at boundary
-        for edge_t in (bound_low, bound_high):
+        extra_pts: List[float] = [bound_low, bound_high]
+        if bound_low < delta < bound_high:
+            extra_pts.append(delta)
+        for edge_t in extra_pts:
             ej = rotation_cost_rate(n, t, h, edge_t, rho, w, v_f, delta, c_f)
             if ej < cont_j:
                 cont_t, cont_j = edge_t, ej
@@ -587,12 +626,13 @@ def asl(
     t: int,
     hybrid_rule: Optional[str] = None,
     combiner_analysis_path: Optional[Path] = None,
+    sig: Optional[str] = None,
 ) -> AslResult:
     """Eq. 2 — Abir Security Level when k custodians are compromised vs threshold t.
 
     Role validation (AG-D05):
-      Enforces distinct allowed sets per role (`kem_pq`, `kem_classical`, `aead`, `kdf`, `wrap`)
-      and rejects invalid cross-role or semantically invalid combinations.
+      Enforces distinct allowed sets per role (`kem_pq`, `kem_classical`, `aead`, `kdf`, `wrap`,
+      and optional `sig`) and rejects invalid cross-role or semantically invalid combinations.
 
     SAFE DEFAULT:
       Unless docs/COMBINER_ANALYSIS.md explicitly marks Status: COMPLETE, `hybrid_rule`
@@ -606,13 +646,15 @@ def asl(
     if t_i < 2:
         raise ValueError(f"t must be >= 2, got {t}")
 
-    role_inputs = (
+    role_inputs = [
         ("kem_pq", kem_pq),
         ("kem_classical", kem_classical),
         ("aead", aead),
         ("kdf", kdf),
         ("wrap", wrap),
-    )
+    ]
+    if sig is not None:
+        role_inputs.append(("sig", sig))
     resolved_specs: Dict[str, LevelSpec] = {}
     for role, alg in role_inputs:
         allowed = ROLE_SPECS[role]
@@ -670,6 +712,9 @@ def asl(
         "kdf": f"{kdf}: {resolved_specs['kdf'].source}",
         "wrap": f"{wrap}: {resolved_specs['wrap'].source}",
     }
+    if sig is not None:
+        comp_levels["sig"] = resolved_specs["sig"].category
+        comp_sources["sig"] = f"{sig}: {resolved_specs['sig'].source}"
 
     if k_i >= t_i:
         return AslResult(
@@ -726,8 +771,115 @@ def render_abiratics_html(title: str, summary: Dict[str, Any]) -> str:
     )
 
 
+def estimate_hazard_and_correlation(
+    incident_counts: Sequence[int],
+    window_years: float,
+    n: int,
+) -> Dict[str, Any]:
+    """
+    Estimate per-custodian hazard rate ``h`` (compromises/year) and intra-epoch
+    correlation ``rho`` from observed per-epoch compromised custodian counts.
+
+    Uses Beta-Binomial method-of-moments across epochs ``incident_counts``, where
+    each entry is the count ``c_i`` of compromised custodians (0 <= c_i <= n)
+    observed during an epoch of length ``window_years``. When zero incidents are
+    observed across all windows, ``h`` uses Jeffreys smoothing (0.5 / (K*n + 1))
+    so downstream planning does not collapse to h = 0, while also reporting
+    ``empirical_p = 0.0``.
+    """
+    n_i = _require_int("n", n)
+    if n_i < 2:
+        raise ValueError(f"n must be >= 2, got {n}")
+    w_yr = _require_finite_float("window_years", window_years)
+    if w_yr <= 0.0:
+        raise ValueError(f"window_years must be > 0, got {window_years}")
+    if not incident_counts:
+        raise ValueError("incident_counts must contain at least one epoch count")
+    counts: List[int] = []
+    for idx, c in enumerate(incident_counts):
+        c_i = _require_int(f"incident_counts[{idx}]", c)
+        if c_i < 0 or c_i > n_i:
+            raise ValueError(f"incident_counts[{idx}] must be in [0, {n_i}], got {c_i}")
+        counts.append(c_i)
+
+    k_epochs = len(counts)
+    total_trials = k_epochs * n_i
+    total_compromised = sum(counts)
+    p_empirical = total_compromised / float(total_trials)
+
+    if total_compromised == 0:
+        p_smoothed = 0.5 / float(total_trials + 1)
+        note = (
+            "Zero incidents observed: hazard_per_yr uses Jeffreys upper-bound smoothing "
+            "0.5/(K*n + 1); empirical_p is 0.0."
+        )
+    elif total_compromised == total_trials:
+        p_smoothed = (total_trials - 0.5) / float(total_trials + 1)
+        note = "All custodians compromised in every epoch: Jeffreys smoothing applied."
+    else:
+        p_smoothed = p_empirical
+        note = "Method-of-moments Beta-Binomial estimate."
+
+    h_est = -math.log1p(-p_smoothed) / w_yr
+
+    if k_epochs >= 2 and 0 < total_compromised < total_trials:
+        mean_c = total_compromised / float(k_epochs)
+        sample_var = sum((c - mean_c) ** 2 for c in counts) / float(k_epochs - 1)
+        denom = float(n_i) * p_empirical * (1.0 - p_empirical)
+        if denom > 0.0:
+            raw_rho = (sample_var / denom - 1.0) / float(n_i - 1)
+            rho_est = max(0.0, min(0.999, raw_rho))
+        else:
+            rho_est = 0.0
+    else:
+        rho_est = 0.0
+        if k_epochs < 2:
+            note += " (Single epoch provided; rho defaults to 0.0 without cross-epoch variance.)"
+
+    return {
+        "epochs": k_epochs,
+        "custodians_n": n_i,
+        "window_years": w_yr,
+        "total_compromised": total_compromised,
+        "empirical_p": p_empirical,
+        "effective_p": p_smoothed,
+        "estimated_hazard_per_yr": h_est,
+        "estimated_rho": rho_est,
+        "note": note,
+    }
+
+
+def correlation_risk_multiplier(
+    n: int,
+    t: int,
+    h: float,
+    T: float,
+    rho: float,
+) -> Dict[str, float]:
+    """
+    Compare correlated AQH breach probability against the independent baseline (rho = 0).
+
+    Returns ``independent_breach_prob``, ``correlated_breach_prob``,
+    ``risk_multiplier`` (correlated / independent), and ``excess_probability``.
+    """
+    p_indep = aqh(n, t, h, T, 0.0)
+    p_corr = aqh(n, t, h, T, rho)
+    if p_indep > 0.0:
+        mult = p_corr / p_indep
+    elif p_corr > 0.0:
+        mult = math.inf
+    else:
+        mult = 1.0
+    return {
+        "independent_breach_prob": p_indep,
+        "correlated_breach_prob": p_corr,
+        "risk_multiplier": mult,
+        "excess_probability": p_corr - p_indep,
+    }
+
+
 def cli_main(argv: Optional[Sequence[str]] = None) -> int:
-    """CLI handler for `abir-guard abiratics asl|rotate|exposure`."""
+    """CLI handler for `abir-guard abiratics asl|rotate|exposure|estimate`."""
     parser = argparse.ArgumentParser(
         prog="abir-guard abiratics",
         description="Abiratics quantitative security, hazard, and exposure modelling CLI.",
@@ -740,6 +892,7 @@ def cli_main(argv: Optional[Sequence[str]] = None) -> int:
     p_asl.add_argument("--aead", default="AES-256-GCM", choices=sorted(AEAD_SPECS))
     p_asl.add_argument("--kdf", default="HKDF-SHA384", choices=sorted(KDF_SPECS))
     p_asl.add_argument("--wrap", default="AES-256-GCM", choices=sorted(WRAP_SPECS))
+    p_asl.add_argument("--sig", default=None, choices=sorted(SIG_SPECS))
     p_asl.add_argument("-k", type=int, default=0, help="Compromised custodians count")
     p_asl.add_argument("-t", type=int, default=3, help="Reconstruction threshold")
     p_asl.add_argument("--hybrid-rule", choices=["min", "at_least_one"], default=None)
@@ -777,6 +930,22 @@ def cli_main(argv: Optional[Sequence[str]] = None) -> int:
     p_exp.add_argument("--format", choices=["json", "html", "text"], default="json")
     p_exp.add_argument("--out", help="Optional output file path")
 
+    p_est = sub.add_parser(
+        "estimate",
+        help="Estimate hazard rate h and correlation rho from historical epoch incident counts",
+    )
+    p_est.add_argument("-n", type=int, required=True, help="Total custodians per epoch")
+    p_est.add_argument(
+        "--window-days", type=float, default=30.0, help="Length of each observation window (days)"
+    )
+    p_est.add_argument(
+        "--incidents",
+        required=True,
+        help="Comma-separated compromised custodian counts per epoch (e.g. '0,1,0,2,0')",
+    )
+    p_est.add_argument("--format", choices=["json", "html", "text"], default="json")
+    p_est.add_argument("--out", help="Optional output file path")
+
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.subcommand == "asl":
         res = asl(
@@ -788,6 +957,7 @@ def cli_main(argv: Optional[Sequence[str]] = None) -> int:
             args.k,
             args.t,
             hybrid_rule=args.hybrid_rule,
+            sig=args.sig,
         )
         title = "Abiratics Eq. 2 — Abir Security Level (ASL)"
         payload: Dict[str, Any] = res.to_dict()
@@ -807,6 +977,7 @@ def cli_main(argv: Optional[Sequence[str]] = None) -> int:
             max_days=args.max_days,
             refine_continuous=not args.no_continuous,
         )
+        mult = correlation_risk_multiplier(args.n, args.t, args.hazard, rot.optimal_T, args.rho)
         title = "Abiratics Eq. 1 + Eq. 3 — Optimal Epoch Rotation"
         payload = {
             "disclaimer": "Modelling result using caller-supplied inputs; NOT cryptographic proof.",
@@ -819,12 +990,15 @@ def cli_main(argv: Optional[Sequence[str]] = None) -> int:
             "delta_days": args.delta_days,
             "cost_per_rotation": args.c_rot,
             **rot.to_dict(),
-            "breach_prob_per_epoch": aqh(args.n, args.t, args.hazard, rot.optimal_T, args.rho),
+            "breach_prob_per_epoch": mult["correlated_breach_prob"],
+            "independent_breach_prob": mult["independent_breach_prob"],
+            "correlation_risk_multiplier": mult["risk_multiplier"],
             "expected_records_exposed": aex(args.w, rot.optimal_T, delta_yr),
         }
-    else:
+    elif args.subcommand == "exposure":
         t_yr = args.epoch_days / 365.0
         delta_yr = args.delta_days / 365.0
+        mult = correlation_risk_multiplier(args.n, args.t, args.hazard, t_yr, args.rho)
         title = "Abiratics Eq. 1 & Eq. 3 — Quorum Hazard & Exposure"
         payload = {
             "disclaimer": (
@@ -837,8 +1011,20 @@ def cli_main(argv: Optional[Sequence[str]] = None) -> int:
             "rho": args.rho,
             "write_rate_per_yr": args.w,
             "delta_days": args.delta_days,
-            "breach_prob_per_epoch": aqh(args.n, args.t, args.hazard, t_yr, args.rho),
+            "breach_prob_per_epoch": mult["correlated_breach_prob"],
+            "independent_breach_prob": mult["independent_breach_prob"],
+            "correlation_risk_multiplier": mult["risk_multiplier"],
             "expected_records_exposed": aex(args.w, t_yr, delta_yr),
+        }
+    else:
+        counts = [int(x.strip()) for x in args.incidents.split(",") if x.strip() != ""]
+        est = estimate_hazard_and_correlation(counts, args.window_days / 365.0, args.n)
+        title = "Abiratics Telemetry Estimator — Hazard & Correlation"
+        payload = {
+            "disclaimer": (
+                "Historical estimate subject to small-sample uncertainty; NOT cryptographic proof."
+            ),
+            **est,
         }
 
     if args.format == "json":
@@ -863,6 +1049,7 @@ __all__ = [
     "LEVEL",
     "LEVEL_SPECS",
     "ROLE_SPECS",
+    "SIG_SPECS",
     "WRAP_SPECS",
     "AslResult",
     "LevelSpec",
@@ -871,6 +1058,8 @@ __all__ = [
     "aqh",
     "asl",
     "cli_main",
+    "correlation_risk_multiplier",
+    "estimate_hazard_and_correlation",
     "is_combiner_analysis_complete",
     "optimal_rotation",
     "render_abiratics_html",
