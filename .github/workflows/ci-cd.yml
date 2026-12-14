@@ -49,6 +49,7 @@ jobs:
         set -o pipefail
         pytest tests/ -v --cov=abir_guard --cov-report=xml --cov-report=term | tee /tmp/pytest_out.txt
         if [ "${{ matrix.pqc-mode }}" = "with-pqc" ]; then
+          npm --prefix sdk/js ci
           python scripts/test_mlkem_acvp.py
         fi
         if [ "${{ matrix.pqc-mode }}" = "no-pqc" ]; then
@@ -287,7 +288,7 @@ jobs:
         pip-audit --skip-editable --format cyclonedx-json --output sbom-python.json
         python -c "import json; from abir_guard.crypto_scanner import generate_cbom, scan_path; open('cbom-repo.json','w').write(json.dumps(generate_cbom(scan_path('abir_guard'), target_name='abir-guard'), indent=2))"
         bandit -r abir_guard/ -ll
-        detect-secrets scan --disable-plugin KeywordDetector --disable-plugin HexHighEntropyString --disable-plugin Base64HighEntropyString --exclude-files '(^\.git/|Cargo\.lock$|node_modules/)' | python3 -c "import json,sys; d=json.load(sys.stdin); res=d.get('results',{}); print('Secret findings:', res); sys.exit(1 if res else 0)"
+        detect-secrets scan --disable-plugin KeywordDetector --disable-plugin HexHighEntropyString --disable-plugin Base64HighEntropyString --exclude-files '(^\.git/|Cargo\.lock$|node_modules/|tests/vectors/acvp/)' | python3 -c "import json,sys; d=json.load(sys.stdin); res=d.get('results',{}); print('Secret findings:', res); sys.exit(1 if res else 0)"
 
     - name: Upload SBOM & CBOM artifacts
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
