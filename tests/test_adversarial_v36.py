@@ -474,3 +474,66 @@ def test_merkle_ots_persists_before_returning_signature(tmp_path, monkeypatch) -
     sig_after = reloaded.sign(b"msg-1-clean")
     assert sig_after.leaf_index == 1
     assert MerkleOtsSigner.verify(b"msg-1-clean", sig_after, signer.root) is True
+
+    # Deterministic seed without state_file is refused to stop leaf-0 reuse on restart
+    with pytest.raises(ValueError, match="state_file"):
+        MerkleOtsSigner(height=2, master_seed=seed)
+
+
+def test_vault_v2_aad_authenticates_metadata_and_keeps_v1_compat() -> None:
+    """v2 envelopes bind key_id, key_version, kem_ciphertext, and version in AES-GCM AAD."""
+    import dataclasses
+
+    from cryptography.exceptions import InvalidTag
+
+    from abir_guard import KeywordPromptScreen, PromptInjectionShield
+    from abir_guard.fips_mode import FIPSModeError
+
+    assert PromptInjectionShield is KeywordPromptScreen
+
+    for fips in (False, True):
+        try:
+            vault = Vault(fips_mode=fips, use_pq=fips)
+        except FIPSModeError:
+            continue
+        vault.generate_keypair("aad-agent")
+        ct = vault.store("aad-agent", b"top-secret-aad-bound")
+        assert ct.envelope_version == 2
+        assert vault.retrieve("aad-agent", ct) == b"top-secret-aad-bound"
+
+        # Clearing key_id must fail even before or at AEAD verification
+        cleared = dataclasses.replace(ct, key_id="")
+        with pytest.raises(ValueError, match="key_id"):
+            vault.retrieve("aad-agent", cleared)
+
+        # Downgrading envelope_version or mutating key_version/kem_ciphertext must fail tag check
+        for tampered in (
+            dataclasses.replace(ct, envelope_version=1),
+            dataclasses.replace(ct, key_version=99),
+        ):
+            with pytest.raises((InvalidTag, ValueError)):
+                vault.retrieve("aad-agent", tampered)
+        if ct.kem_ciphertext:
+            mutated_kem = "A" + ct.kem_ciphertext[1:]
+            with pytest.raises((InvalidTag, ValueError)):
+                vault.retrieve("aad-agent", dataclasses.replace(ct, kem_ciphertext=mutated_kem))
+
+        # Direct HybridEncryptor.decrypt must also reject tampered v2 AAD metadata
+        if not fips:
+            secret_for_ver = vault._kem_secret_versions["aad-agent"][ct.key_version or 1]
+            with pytest.raises((InvalidTag, ValueError)):
+                vault.encryptor.decrypt(dataclasses.replace(ct, key_id=""), secret_for_ver)
+
+        # Legacy v1 envelope (aad=None) must still decrypt when explicitly versioned as v1
+        legacy_ct = vault.encryptor.encrypt(
+            b"legacy-v1-secret",
+            vault.keypairs["aad-agent"],
+            ephemeral_kem=True,
+            key_id="aad-agent",
+            key_version=1,
+            envelope_version=1,
+        )
+        assert legacy_ct.envelope_version == 1
+        assert vault.encryptor.decrypt(legacy_ct, vault._kem_secret_versions["aad-agent"][1]) == (
+            b"legacy-v1-secret"
+        )

@@ -4,8 +4,8 @@
 **Creator & Project Lead:** Abir Maheshwari (Founder & Managing Director, AQDI)  
 **Assessment Type:** **(A) Automated Security Testing & (B) Internal Adversarial Security Assessment**  
 **Independent External Audit Status:** **Not conducted.** This report documents internal engineering tests only and is not an independent third-party penetration test, CMVP FIPS 140-3 laboratory validation, or NSA CNSA 2.0 certification. External auditor readiness is documented in [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md).  
-**Assessment Date (UTC):** 2026-12-14T00:08:08Z (`v4.2.1` reproducible verification, once-per-process `FutureWarning`, `no-pqc`/`with-pqc` CI matrix, Merkle-OTS atomic fail-before-return test, `examples/secure_mcp_agent.py`)  
-**Target Version:** `v4.2.1` (`master`)
+**Assessment Date (UTC):** 2026-12-14T00:31:54Z (`v4.2.2` reproducible verification: `mcp_http` `ThreadingHTTPServer`/timeout/concurrency/`/audit` closure/input validation, `shamir.rs` binary base-251 pairs, `Vault` `v2` AAD metadata binding, `KeywordPromptScreen` honest naming, `MerkleOtsSigner` fixed-seed guard)  
+**Target Version:** `v4.2.2` (`master`)
 
 ---
 
@@ -24,13 +24,13 @@ For threat boundaries, see [THREAT_MODEL.md](THREAT_MODEL.md). Raw sanitized log
 
 | Tool / Suite | Scope | Result | Sanitized Log |
 |---|---|---|---|
-| `pytest tests/ -v` | 212 Python tests (core, pentest, hardening, hardware fail-closed, domain, KAT, Hypothesis, adversarial, hybrid + ML-DSA-87 KAT, persisted Merkle-OTS & atomic fault injection, `FutureWarning` once-per-process, `CommitmentComplianceDemo`) | **211 passed, 1 skipped** (`test_fips_blocks_x25519_fallback` runs & passes in `no-pqc` CI leg) | [pytest_full.log](SECURITY_TEST_LOGS/pytest_full.log) |
-| `cargo test --lib --release` | 202 Rust library unit, KAT, ML-DSA-87 cross-SDK & persisted Merkle-OTS tests | **202 passed, 0 failed** | [cargo_test_release.log](SECURITY_TEST_LOGS/cargo_test_release.log) |
+| `pytest tests/ -v` | 214 Python tests (core, pentest, hardening incl. `mcp_http` idle-socket DoS & `/audit` closure, `v2` Vault AAD tamper tests, `MerkleOtsSigner` fixed-seed guard, KAT, Hypothesis, adversarial, `FutureWarning` once-per-process, `CommitmentComplianceDemo`) | **213 passed, 1 skipped** (`test_fips_blocks_x25519_fallback` runs & passes in `no-pqc` CI leg) | [pytest_full.log](SECURITY_TEST_LOGS/pytest_full.log) |
+| `cargo test --lib --release` | 203 Rust library unit, KAT, ML-DSA-87 cross-SDK, binary `shamir` (2,000 random 32B keys) & persisted Merkle-OTS tests | **203 passed, 0 failed** | [cargo_test_release.log](SECURITY_TEST_LOGS/cargo_test_release.log) |
 | `cargo clippy -- -D warnings` | Rust static lint gate | **0 warnings / exit 0** | [cargo_clippy.log](SECURITY_TEST_LOGS/cargo_clippy.log) |
 | `cargo audit` | 136 Rust dependencies in `Cargo.lock` | **0 vulnerabilities / exit 0** | [cargo_audit.log](SECURITY_TEST_LOGS/cargo_audit.log) |
 | `pip-audit --skip-editable` | Python `.venv` packages | **0 vulnerabilities after upgrading dependencies** | [pip_audit.log](SECURITY_TEST_LOGS/pip_audit.log) |
 | `bandit -r abir_guard/ -ll` | Medium/High Python static security scan | **0 High, 0 Medium after remediation (5 justified `# nosec`)** | [bandit.log](SECURITY_TEST_LOGS/bandit.log) |
-| `go test -v -race ./...` + fuzz | 20 Go unit tests (`NewPQCVault`, `crypto/mlkem`, `circl` ML-DSA-44/65/87, interop, Vault) + `FuzzDecryptDoesNotPanic` | **21 test/fuzz passes, 484,259 fuzz runs / 0 panics** | [go_race_fuzz.log](SECURITY_TEST_LOGS/go_race_fuzz.log) |
+| `go test -v -race ./...` + fuzz | 20 Go unit tests (`NewPQCVault`, `crypto/mlkem`, `circl` ML-DSA-44/65/87, interop, Vault) + `FuzzDecryptDoesNotPanic` | **21 test/fuzz passes, 394,135 fuzz runs / 0 panics** | [go_race_fuzz.log](SECURITY_TEST_LOGS/go_race_fuzz.log) |
 | `cd sdk/js && npm test && npm audit` | JavaScript SDK (`NoblePQCProvider` FIPS 203/204 + 4-SDK KATs + `npm audit`) | **Passed (`js_phase5_ok`, 0 vulnerabilities)** | [js_sdk_test.log](SECURITY_TEST_LOGS/js_sdk_test.log) |
 | `ruff` + `mypy --no-site-packages` | Python formatting, lint, strict typing across 41–45 files | **0 errors / exit 0** | [mypy_ruff.log](SECURITY_TEST_LOGS/mypy_ruff.log) |
 
@@ -46,7 +46,7 @@ Details, reproduction context, and verification status are tracked in [SECURITY_
 | `AG-INT-02` | Medium | `abir_guard/hashicorp_vault.py` | Bandit `B310` flagged `urllib.request.urlopen` without local URL scheme enforcement inside `_request_json()`/`health()`. Added explicit `urllib.parse.urlparse` scheme allow-list (`https`/`http` gated on `allow_http`) before opening connections. | **Fixed & Retested** |
 | `AG-INT-03` | Medium (Dep) | Python environment (`cryptography`, `urllib3`, `pip`, `black`) | `pip-audit` identified CVEs in `cryptography 48.0.0`, `urllib3 2.7.0`, `pip 26.1.1`, `certifi 2026.4.22`, `idna 3.14`, and `black 26.3.1`. Upgraded venv to `cryptography 51.0.1` and raised `pyproject.toml` minimum to `cryptography>=50.0.0`. | **Fixed & Retested** |
 | `AG-INT-04` | Low | `abir_guard/critical_domains.py`, `abir_guard/crypto_store.py` | Runtime `assert` statements (`B101`) can be stripped under `python -O`. Replaced with explicit `ValueError` guards. | **Fixed & Retested** |
-| `AG-INT-05` | Prior `v3.4`–`v4.2.1` | `Vault`, `MLKEM1024`, `PqcSigner`, `mcp_gateway.rs`, `revocation.rs`, Go/JS SDKs | Fixed key rotation retention, fail-closed attestation, cross-SDK HKDF/CRLF, FIPS decapsulation/keygen guards, 200 ms watchdog on `decapsulate`, `pqcrypto 0.4.x` + `1.0.x` KEM/DSA/SLH-DSA calling conventions, and once-per-process classical `Vault()` `FutureWarning`. | **Fixed & Retested** |
+| `AG-INT-05` | Prior `v3.4`–`v4.2.2` | `Vault`, `mcp_http.py`, `shamir.rs`, `MLKEM1024`, `PqcSigner`, `space_satcom.py` | Fixed key rotation retention, fail-closed attestation, `v2` AAD metadata binding, `mcp_http` idle-socket DoS/concurrency/`/audit`/input checks, `shamir` binary base-251 pairs, `pqcrypto 0.4.x`/`1.0.x` compat, `MerkleOtsSigner` fixed-seed guard, and once-per-process `FutureWarning`. | **Fixed & Retested** |
 
 ---
 

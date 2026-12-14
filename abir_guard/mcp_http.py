@@ -1,12 +1,14 @@
 """
-Abir-Guard: MCP HTTP Server (Hardened)
+Abir-Guard: MCP HTTP Server
 
-Security features:
-- API key authentication (required for all POST endpoints)
+Security controls:
+- Multi-threaded handling (`ThreadingHTTPServer`) with per-socket timeout and bounded concurrency
+- Bearer/API key authentication on `POST /` and `GET /audit`
+  (`GET /audit` always closed unless an API key is configured)
 - Rate limiting (configurable requests per minute per IP)
-- Request body size limit (default 1MB)
-- Health check endpoint is public (no auth required)
-- Default binds to 127.0.0.1 (require --public flag for 0.0.0.0)
+- Request body size limit (default 1MB) and JSON object type validation
+- Health check endpoint (`GET /health`, no auth required)
+- Default binds to 127.0.0.1 (require `public=True` + `api_key` for `0.0.0.0`)
 - Optional TLS support
 """
 
@@ -18,7 +20,7 @@ import logging
 import threading
 import time
 from collections import defaultdict, deque
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from typing import Any, Deque, Dict, Optional, Set, Tuple, Type
 
@@ -27,6 +29,45 @@ from . import VERSION, McpServer
 MAX_BODY_SIZE = 1024 * 1024  # 1MB max request body
 DEFAULT_RATE_LIMIT = 100  # requests per minute per IP
 RATE_WINDOW = 60  # seconds
+DEFAULT_SOCKET_TIMEOUT = 10.0
+DEFAULT_MAX_CONNECTIONS = 64
+
+
+class _HardenedThreadingHttpServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer with daemon workers and a hard cap on active connections."""
+
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 64
+
+    def __init__(
+        self,
+        server_address: Tuple[str, int],
+        RequestHandlerClass: Any,
+        max_connections: int = DEFAULT_MAX_CONNECTIONS,
+    ) -> None:
+        self._conn_sem = threading.BoundedSemaphore(max(1, max_connections))
+        super().__init__(server_address, RequestHandlerClass)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._conn_sem.acquire(blocking=False):
+            # Reject excess concurrent connections immediately instead of queuing unbounded threads
+            try:
+                self.shutdown_request(request)
+            except Exception:
+                pass
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._conn_sem.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._conn_sem.release()
 
 
 class RateLimiter:
@@ -84,8 +125,9 @@ class AuthValidator:
 
 
 class McpHttpHandler(BaseHTTPRequestHandler):
-    """Hardened HTTP request handler for MCP JSON-RPC"""
+    """HTTP request handler for MCP JSON-RPC with bounded read timeout."""
 
+    timeout = DEFAULT_SOCKET_TIMEOUT
     server_instance: Optional[McpServer] = None
     rate_limiter: Optional[RateLimiter] = None
     auth: Optional[AuthValidator] = None
@@ -211,13 +253,26 @@ class McpHttpHandler(BaseHTTPRequestHandler):
             )
             return
 
-        # Read and parse body
+        # Read and parse body cleanly (reject invalid UTF-8, timeouts, and non-object JSON)
         try:
             body = self.rfile.read(content_length)
-            request = json.loads(body)
-        except json.JSONDecodeError as e:
+            if len(body) != content_length:
+                self._log_audit("incomplete_body", client_ip, False)
+                self._send_json_error(-32700, "Incomplete request body")
+                return
+            decoded_body = body.decode("utf-8")
+            request = json.loads(decoded_body)
+        except (TimeoutError, OSError) as e:
+            self._log_audit("read_timeout", client_ip, False, str(e))
+            return
+        except (UnicodeDecodeError, json.JSONDecodeError) as e:
             self._log_audit("parse_error", client_ip, False, str(e))
             self._send_json_error(-32700, f"Parse error: {e}")
+            return
+
+        if not isinstance(request, dict):
+            self._log_audit("invalid_request_type", client_ip, False, type(request).__name__)
+            self._send_json_error(-32600, "Invalid Request: expected JSON object")
             return
 
         # Dispatch to MCP server
@@ -260,7 +315,11 @@ class McpHttpHandler(BaseHTTPRequestHandler):
             )
         elif self.path == "/audit":
             api_key = self._extract_api_key()
-            if self.auth and self.auth.validate(api_key):
+            if (
+                self.auth is not None
+                and bool(self.auth._valid_keys)
+                and self.auth.validate(api_key)
+            ):
                 self._send_json({"log": list(self.audit_log)[-100:]})
             else:
                 self.send_response(401)
@@ -322,6 +381,8 @@ class McpHttpServer:
         ssl_cert: Optional[str] = None,
         ssl_key: Optional[str] = None,
         allow_insecure_public: bool = False,
+        max_connections: int = DEFAULT_MAX_CONNECTIONS,
+        request_timeout: float = DEFAULT_SOCKET_TIMEOUT,
     ) -> None:
         if (public or host == "0.0.0.0") and not api_key and not allow_insecure_public:  # nosec B104
             raise ValueError(
@@ -335,7 +396,9 @@ class McpHttpServer:
         self.max_body = max_body
         self.ssl_cert = ssl_cert
         self.ssl_key = ssl_key
-        self.server: Optional[HTTPServer] = None
+        self.max_connections = max_connections
+        self.request_timeout = request_timeout
+        self.server: Optional[_HardenedThreadingHttpServer] = None
         self.thread: Optional[Thread] = None
         self.mcp = McpServer()
         self.rate_limiter = RateLimiter(rate_limit)
@@ -346,11 +409,12 @@ class McpHttpServer:
         rate_limiter = self.rate_limiter
         auth = self.auth
         max_body = self.max_body
+        req_timeout = self.request_timeout
         start_time = time.time()
         audit_log: Deque[Dict[str, Any]] = deque(maxlen=1000)
 
         class _BoundHandler(McpHttpHandler):
-            pass
+            timeout = req_timeout
 
         _BoundHandler.server_instance = mcp
         _BoundHandler.rate_limiter = rate_limiter
@@ -363,7 +427,11 @@ class McpHttpServer:
     def start(self, blocking: bool = False) -> None:
         """Start the HTTP server"""
         handler_cls = self._make_handler()
-        server = HTTPServer((self.host, self.port), handler_cls)
+        server = _HardenedThreadingHttpServer(
+            (self.host, self.port),
+            handler_cls,
+            max_connections=self.max_connections,
+        )
 
         if self.ssl_cert and self.ssl_key:
             import ssl

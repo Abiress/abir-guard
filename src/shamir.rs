@@ -3,8 +3,10 @@
 //! (t, n) threshold scheme over GF(251) — prime field.
 //! Split a secret into n shares, require any t shares to reconstruct.
 //!
-//! Uses polynomial interpolation with Lagrange polynomials.
-//! Each byte is mapped to GF(251) element (bytes >250 split into two shares).
+//! Uses polynomial interpolation with Lagrange polynomials over GF(251).
+//! Each input byte b in 0..=255 is encoded as a fixed two-digit base-251 pair
+//! `(b / 251, b % 251)` so arbitrary binary keys (e.g. 32-byte AES keys) split
+//! cleanly with constant `2 * secret.len()` share length and no value-based panic.
 
 /// Prime for GF(251) — largest prime < 256
 const PRIME: u16 = 251;
@@ -56,76 +58,76 @@ fn gf_inv(a: u8) -> u8 {
     result as u8
 }
 
-/// Split a secret into n shares, requiring any t to reconstruct.
+/// Split an arbitrary byte slice into `num_shares` shares, requiring any `threshold` to reconstruct.
+///
+/// Each byte `b` is encoded as two base-251 elements `(b / 251, b % 251)` over `GF(251)`,
+/// producing constant-length shares (`2 * secret.len()`) for any `0..=255` binary input.
 ///
 /// # Panics
-/// - If threshold < 2 or shares < threshold
-/// - If shares > 250 (x-coordinate limit in GF(251))
-/// - If any secret byte exceeds 250 (GF(251) field limit)
+/// - If `threshold < 2` or `num_shares < threshold`
+/// - If `num_shares > 250` (non-zero x-coordinate limit in `GF(251)`)
 pub fn split(secret: &[u8], threshold: usize, num_shares: usize) -> Vec<Share> {
     assert!(threshold >= 2, "Threshold must be >= 2");
     assert!(num_shares >= threshold, "Shares must be >= threshold");
     assert!(num_shares <= 250, "Shares must be <= 250 in GF(251)");
-    assert!(
-        secret.iter().all(|&b| b < PRIME as u8),
-        "Secret bytes must all be < 251 (GF(251) field limit). \
-         For arbitrary binary data, split into ASCII-safe chunks first."
-    );
 
-    // Create share structures
+    let encoded_len = secret.len() * 2;
     let mut shares: Vec<Share> = (0..num_shares)
         .map(|i| Share {
             index: (i + 1) as u8,
-            data: vec![0u8; secret.len()],
+            data: vec![0u8; encoded_len],
         })
         .collect();
 
-    // For each byte of the secret
     for (byte_idx, &secret_byte) in secret.iter().enumerate() {
-        // All bytes guaranteed < 251 by assertion above
-        let b1 = secret_byte;
+        let digits = [secret_byte / (PRIME as u8), secret_byte % (PRIME as u8)];
 
-        // Generate random polynomial coefficients: p(x) = c0 + c1*x + ... + c(t-1)*x^(t-1)
-        let mut coeffs = vec![0u8; threshold];
-        coeffs[0] = b1;
+        for (sub_idx, &digit) in digits.iter().enumerate() {
+            let elem_idx = byte_idx * 2 + sub_idx;
 
-        // Generate uniform random polynomial coefficients in GF(251).
-        // Highest-degree term is sampled non-zero so degree == threshold - 1.
-        let mut coeffs = vec![0u8; threshold];
-        coeffs[0] = b1;
-        for coeff in coeffs.iter_mut().take(threshold - 1).skip(1) {
-            *coeff = sample_gf251();
-        }
-        coeffs[threshold - 1] = sample_gf251_nonzero();
-
-        // Evaluate polynomial at each x = 1, 2, ..., n
-        for share in shares.iter_mut() {
-            let x = share.index as u16;
-            let mut y: u16 = 0;
-            let mut x_pow: u16 = 1;
-
-            for &coeff in &coeffs {
-                let term = (coeff as u16 * x_pow) % PRIME;
-                y = (y + term) % PRIME;
-                x_pow = (x_pow * x) % PRIME;
+            // Uniform random polynomial coefficients in GF(251).
+            // Highest-degree term is sampled non-zero so degree == threshold - 1.
+            let mut coeffs = vec![0u8; threshold];
+            coeffs[0] = digit;
+            for coeff in coeffs.iter_mut().take(threshold - 1).skip(1) {
+                *coeff = sample_gf251();
             }
+            coeffs[threshold - 1] = sample_gf251_nonzero();
 
-            share.data[byte_idx] = y as u8;
+            // Evaluate polynomial at each x = 1, 2, ..., n
+            for share in shares.iter_mut() {
+                let x = share.index as u16;
+                let mut y: u16 = 0;
+                let mut x_pow: u16 = 1;
+
+                for &coeff in &coeffs {
+                    let term = (coeff as u16 * x_pow) % PRIME;
+                    y = (y + term) % PRIME;
+                    x_pow = (x_pow * x) % PRIME;
+                }
+
+                share.data[elem_idx] = y as u8;
+            }
         }
     }
 
     shares
 }
 
-/// Reconstruct the secret from at least t shares using Lagrange interpolation.
+/// Reconstruct the secret from at least `threshold` shares using Lagrange interpolation.
 ///
 /// # Panics
 /// - If `shares` is empty, contains duplicate or out-of-range (`0` or `>= 251`) indices,
-///   or has mismatched share lengths.
+///   has mismatched share lengths, or has an odd encoded share length.
 pub fn reconstruct(shares: &[Share]) -> Vec<u8> {
     assert!(!shares.is_empty(), "Need at least one share");
 
-    let secret_len = shares[0].data.len();
+    let encoded_len = shares[0].data.len();
+    assert!(
+        encoded_len % 2 == 0,
+        "Invalid share data length {} (must be even base-251 pair count)",
+        encoded_len
+    );
     let mut seen_indices = std::collections::HashSet::with_capacity(shares.len());
     for share in shares {
         assert!(
@@ -140,24 +142,22 @@ pub fn reconstruct(shares: &[Share]) -> Vec<u8> {
         );
         assert_eq!(
             share.data.len(),
-            secret_len,
+            encoded_len,
             "Mismatched share lengths ({} vs {})",
             share.data.len(),
-            secret_len
+            encoded_len
         );
     }
     let t = shares.len();
-    let mut secret = vec![0u8; secret_len];
+    let mut elements = vec![0u8; encoded_len];
 
-    for (byte_idx, secret_byte) in secret.iter_mut().enumerate().take(secret_len) {
-        // Lagrange interpolation at x=0
+    for (elem_idx, elem_out) in elements.iter_mut().enumerate().take(encoded_len) {
         let mut result: u16 = 0;
 
         for (i, share_i) in shares.iter().enumerate().take(t) {
             let xi = share_i.index as u16;
-            let yi = share_i.data[byte_idx] as u16;
+            let yi = share_i.data[elem_idx] as u16;
 
-            // Compute Lagrange basis polynomial L_i(0)
             let mut numerator: u16 = 1;
             let mut denominator: u16 = 1;
 
@@ -166,9 +166,6 @@ pub fn reconstruct(shares: &[Share]) -> Vec<u8> {
                     continue;
                 }
                 let xj = share_j.index as u16;
-
-                // L_i(0) = product of (0 - xj) / (xi - xj)
-                // In GF(p): (0 - xj) mod p = (p - xj) mod p
                 numerator = (numerator * ((PRIME - xj) % PRIME)) % PRIME;
                 denominator = (denominator * ((xi + PRIME - xj) % PRIME)) % PRIME;
             }
@@ -178,10 +175,13 @@ pub fn reconstruct(shares: &[Share]) -> Vec<u8> {
             result = (result + term) % PRIME;
         }
 
-        *secret_byte = result as u8;
+        *elem_out = result as u8;
     }
 
-    secret
+    elements
+        .chunks_exact(2)
+        .map(|pair| ((pair[0] as u16) * PRIME + (pair[1] as u16)) as u8)
+        .collect()
 }
 
 /// Encode shares to base64 strings for storage/transmission.
@@ -308,5 +308,24 @@ mod tests {
     fn test_duplicate_share_index_rejected() {
         let shares = split(b"secret", 2, 3);
         let _ = reconstruct(&[shares[0].clone(), shares[0].clone()]);
+    }
+
+    #[test]
+    fn test_arbitrary_binary_keys_including_high_bytes_over_250() {
+        // Explicit high bytes (251..=255) and full 0xFF 32-byte key
+        let edge_secret = [0u8, 250u8, 251u8, 252u8, 253u8, 254u8, 255u8];
+        let edge_shares = split(&edge_secret, 3, 5);
+        assert_eq!(edge_shares[0].data.len(), edge_secret.len() * 2);
+        assert_eq!(reconstruct(&edge_shares[1..4]), edge_secret.to_vec());
+
+        // 2,000 random 32-byte keys (covers bytes >= 251 across full binary distribution)
+        for iter in 0..2000u32 {
+            let mut key = [0u8; 32];
+            getrandom::fill(&mut key).expect("RNG should succeed");
+            key[0] = ((iter % 5) + 251) as u8;
+            let shares = split(&key, 3, 5);
+            let recovered = reconstruct(&[shares[0].clone(), shares[2].clone(), shares[4].clone()]);
+            assert_eq!(recovered, key.to_vec());
+        }
     }
 }

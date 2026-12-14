@@ -4,6 +4,17 @@ All notable changes to Abir-Guard are documented in this file. The format is bas
 
 ---
 
+## [4.2.2] - 2026-12-14
+
+### Fixed & Changed
+
+- **MCP HTTP Idle-Socket DoS, Connection Cap & Input Hardening (`abir_guard/mcp_http.py`):** Replaced single-threaded `HTTPServer` with bounded-concurrency `_HardenedThreadingHttpServer(ThreadingHTTPServer)` (`max_connections=64`, `timeout=10.0` on `McpHttpHandler`), closed `GET /audit` (`401`) unless at least one API key is configured, and handled invalid UTF-8 and non-object JSON (`[]`, `1`, `null`) cleanly without unhandled handler exceptions.
+- **Rust Shamir Binary Key Fix (`src/shamir.rs`):** Replaced byte `< 251` panic with fixed two-digit base-251 pair encoding (`(b / 251, b % 251)`) over `GF(251)`, supporting arbitrary `0..=255` binary secrets (such as random 32-byte AES keys) with constant `2 * secret.len()` shares and keeping `ProactiveRefresher` GF(251) compatibility intact.
+- **Vault v2 Metadata AAD Binding (`abir_guard/__init__.py`, `abir_guard/fips_mode.py`):** Added `envelope_version` to `Ciphertext` (`v2` default on `store()`/`encrypt()`, binding `key_id`, `key_version`, `kem_ciphertext`, and `envelope_version` in AES-256-GCM AAD across both standard/PQ and FIPS paths; `v1` legacy envelopes remain decryptable). Also rejects `v2` envelopes with cleared/missing `key_id`.
+- **Honest Keyword Screen & Merkle-OTS Seed Guard (`abir_guard/prompt_injection_shield.py`, `abir_guard/space_satcom.py`):** Renamed primary class to `KeywordPromptScreen` (keeping `PromptInjectionShield` as deprecated alias) and documented it explicitly as a 7-regex heuristic pre-filter; `MerkleOtsSigner` now refuses deterministic `master_seed` without `state_file`.
+
+---
+
 ## [4.2.1] - 2026-12-14
 
 ### Fixed & Changed

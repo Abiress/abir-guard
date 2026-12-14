@@ -1,4 +1,11 @@
-"""Prompt injection shielding with detection, signature verification, and optional quarantine."""
+"""Keyword prompt pre-screen, HMAC prompt signing, and optional AES-GCM quarantine.
+
+Note: ``KeywordPromptScreen`` (aliased as ``PromptInjectionShield`` for compatibility) is a
+lightweight seven-pattern regex keyword filter intended only as a fast heuristic screen.
+It does NOT catch paraphrased, non-English, homoglyph, encoded, or indirect prompt injections.
+Meaningful agent security relies on ``Vault`` key isolation, least-privilege MCP routing,
+and HMAC prompt authentication (``sign_prompt`` / ``verify_prompt_signature``).
+"""
 
 from __future__ import annotations
 
@@ -37,8 +44,8 @@ class EncryptedPrompt:
     ciphertext_b64: str
 
 
-class PromptInjectionShield:
-    """Detect and quarantine malicious prompts before model execution."""
+class KeywordPromptScreen:
+    """Heuristic 7-regex keyword pre-filter with HMAC prompt signing and quarantine."""
 
     def __init__(self, patterns: Optional[Iterable[str]] = None, block_threshold: float = 0.35):
         self._patterns = [re.compile(p, re.IGNORECASE) for p in (patterns or DEFAULT_PATTERNS)]
@@ -46,11 +53,9 @@ class PromptInjectionShield:
 
     def analyze(self, prompt: str) -> PromptShieldDecision:
         matched = [p.pattern for p in self._patterns if p.search(prompt)]
-        # Each matched high-risk pattern contributes strongly so a single
-        # explicit injection indicator can still be blocked.
         risk = min(1.0, len(matched) * 0.4)
         allowed = risk < self.block_threshold
-        reason = "allowed" if allowed else "blocked: injection patterns detected"
+        reason = "allowed" if allowed else "blocked: keyword screen matched"
         return PromptShieldDecision(
             allowed=allowed, risk_score=risk, reason=reason, matched_rules=matched
         )
@@ -86,3 +91,7 @@ class PromptInjectionShield:
         cipher = AESGCM(quarantine_key)
         plaintext = cipher.decrypt(nonce, ciphertext, None)
         return cast(str, plaintext.decode("utf-8"))
+
+
+# Backward-compatible alias (scheduled to remain until v5.0 review)
+PromptInjectionShield = KeywordPromptScreen

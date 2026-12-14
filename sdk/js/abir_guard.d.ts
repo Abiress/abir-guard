@@ -1,5 +1,5 @@
 /**
- * TypeScript declarations for the Abir-Guard JavaScript SDK (`v4.2.1`).
+ * TypeScript declarations for the Abir-Guard JavaScript SDK (`v4.2.2`).
  * Developed by Artificial Quantum Dyson Intelligence Private Limited (AQDI) — https://aqdi.world
  */
 

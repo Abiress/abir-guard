@@ -471,6 +471,11 @@ class MerkleOtsSigner:
     ) -> None:
         if not (1 <= height <= 10):
             raise ValueError("Merkle height must be between 1 and 10")
+        if master_seed is not None and state_file is None:
+            raise ValueError(
+                "Refusing deterministic master_seed without persistent state_file "
+                "(prevents one-time leaf reuse across restarts)"
+            )
         self.height = height
         self.capacity = 1 << height
         self._seed = master_seed if master_seed is not None else secrets.token_bytes(32)

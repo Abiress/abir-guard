@@ -36,7 +36,7 @@ from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-VERSION = "4.2.1"
+VERSION = "4.2.2"
 DOMAIN = b"Abir-Guard-Hybrid-2026"
 
 # Input validation constants
@@ -86,6 +86,28 @@ class Ciphertext:
     key_id: str = ""
     key_version: Optional[int] = None
     kem_ciphertext: Optional[str] = None
+    # v1: legacy (aad=None); v2: AAD binds key_id/key_version/kem_ciphertext
+    envelope_version: int = 1
+
+
+def _build_envelope_aad(
+    envelope_version: int,
+    key_id: str,
+    key_version: Optional[int],
+    kem_ciphertext: Optional[str],
+) -> Optional[bytes]:
+    """Build deterministic AES-GCM AAD for v2+ envelopes; return None for legacy v1."""
+    if envelope_version < 2:
+        return None
+    payload = {
+        "kem_ciphertext": kem_ciphertext or "",
+        "key_id": key_id,
+        "key_version": key_version,
+        "v": envelope_version,
+    }
+    return b"Abir-Guard-Envelope-AAD|" + json.dumps(
+        payload, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
 
 
 class AuditLogger:
@@ -175,6 +197,7 @@ __all__ = [
     "BenchmarkResult",
     "ModelWeightEncryptor",
     "EncryptedModelBundle",
+    "KeywordPromptScreen",
     "PromptInjectionShield",
     "PromptShieldDecision",
     "EncryptedPrompt",
@@ -295,8 +318,11 @@ class HybridEncryptor:
         plaintext: bytes,
         public_key: KeyPair,
         ephemeral_kem: bool = False,
+        key_id: str = "",
+        key_version: Optional[int] = None,
+        envelope_version: int = 2,
     ) -> Ciphertext:
-        """Encrypt with per-message ephemeral KEM or keypair secret."""
+        """Encrypt with per-message ephemeral KEM or keypair secret and v2 metadata AAD."""
         kem_ct_b64: Optional[str] = None
         shared_secret = public_key._shared
 
@@ -329,8 +355,9 @@ class HybridEncryptor:
         aes_key = hkdf.derive(shared_secret)
 
         nonce = secrets.token_bytes(12)
+        aad = _build_envelope_aad(envelope_version, key_id, key_version, kem_ct_b64)
         cipher = AESGCM(aes_key)
-        ciphertext_and_tag = cipher.encrypt(nonce, plaintext, None)
+        ciphertext_and_tag = cipher.encrypt(nonce, plaintext, aad)
 
         # AES-GCM appends 16-byte auth tag to ciphertext
         auth_tag = ciphertext_and_tag[-16:]
@@ -340,7 +367,10 @@ class HybridEncryptor:
             nonce=base64.b64encode(nonce).decode(),
             ciphertext=base64.b64encode(ciphertext_only).decode(),
             auth_tag=base64.b64encode(auth_tag).decode(),
+            key_id=key_id,
+            key_version=key_version,
             kem_ciphertext=kem_ct_b64,
+            envelope_version=envelope_version,
         )
 
     def decrypt(self, ciphertext: Ciphertext, secret_key: bytes) -> bytes:
@@ -378,8 +408,14 @@ class HybridEncryptor:
         if ciphertext.auth_tag:
             ct = ct + base64.b64decode(ciphertext.auth_tag)
 
+        aad = _build_envelope_aad(
+            ciphertext.envelope_version,
+            ciphertext.key_id,
+            ciphertext.key_version,
+            ciphertext.kem_ciphertext,
+        )
         cipher = AESGCM(aes_key)
-        plaintext = cipher.decrypt(nonce, ct, None)
+        plaintext = cipher.decrypt(nonce, ct, aad)
 
         return cast(bytes, plaintext)
 
@@ -623,18 +659,25 @@ class Vault:
         # Use FIPS mode if enabled
         if self.fips_mode and self._fips_encryptor:
             key_bytes = self.secret_keys[key_id]
-            fips_result = self._fips_encryptor.encrypt(plaintext, key_bytes)
+            aad = _build_envelope_aad(2, key_id, active_version, None)
+            fips_result = self._fips_encryptor.encrypt(plaintext, key_bytes, aad=aad)
             ct = Ciphertext(
                 nonce=base64.b64encode(fips_result["nonce"]).decode(),
                 ciphertext=base64.b64encode(fips_result["ciphertext"]).decode(),
                 auth_tag=base64.b64encode(fips_result["auth_tag"]).decode(),
                 key_id=key_id,
                 key_version=active_version,
+                envelope_version=2,
             )
         else:
-            ct = self.encryptor.encrypt(plaintext, self.keypairs[key_id], ephemeral_kem=True)
-            ct.key_id = key_id
-            ct.key_version = active_version
+            ct = self.encryptor.encrypt(
+                plaintext,
+                self.keypairs[key_id],
+                ephemeral_kem=True,
+                key_id=key_id,
+                key_version=active_version,
+                envelope_version=2,
+            )
 
         self.audit.log("encrypt", key_id, True)
 
@@ -652,6 +695,11 @@ class Vault:
             self.audit.log("decrypt", key_id, False, "Key is revoked")
             raise ValueError(f"Key '{key_id}' has been revoked")
 
+        if ciphertext.envelope_version >= 2 and ciphertext.key_id != key_id:
+            self.audit.log("decrypt", key_id, False, "Ciphertext v2 key_id mismatch or missing")
+            raise ValueError(
+                f"Ciphertext key_id mismatch: expected {key_id}, got {ciphertext.key_id!r}"
+            )
         if ciphertext.key_id and ciphertext.key_id != key_id:
             self.audit.log("decrypt", key_id, False, "Ciphertext key_id mismatch")
             raise ValueError(
@@ -695,7 +743,15 @@ class Vault:
             ct_bytes = base64.b64decode(ciphertext.ciphertext)
             tag_bytes = base64.b64decode(ciphertext.auth_tag) if ciphertext.auth_tag else b""
             nonce_bytes = base64.b64decode(ciphertext.nonce)
-            plaintext = self._fips_encryptor.decrypt(ct_bytes, tag_bytes, nonce_bytes, key_bytes)
+            aad = _build_envelope_aad(
+                ciphertext.envelope_version,
+                ciphertext.key_id,
+                ciphertext.key_version,
+                ciphertext.kem_ciphertext,
+            )
+            plaintext = self._fips_encryptor.decrypt(
+                ct_bytes, tag_bytes, nonce_bytes, key_bytes, aad=aad
+            )
         else:
             decrypt_secret = (
                 kem_sk_bytes if (ciphertext.kem_ciphertext and kem_sk_bytes) else key_bytes
@@ -1018,14 +1074,21 @@ def __getattr__(name: str) -> Any:
             "ModelWeightEncryptor": ModelWeightEncryptor,
             "EncryptedModelBundle": EncryptedModelBundle,
         }[name]
-    elif name in {"PromptInjectionShield", "PromptShieldDecision", "EncryptedPrompt"}:
+    elif name in {
+        "KeywordPromptScreen",
+        "PromptInjectionShield",
+        "PromptShieldDecision",
+        "EncryptedPrompt",
+    }:
         from .prompt_injection_shield import (
             EncryptedPrompt,
+            KeywordPromptScreen,
             PromptInjectionShield,
             PromptShieldDecision,
         )
 
         return {
+            "KeywordPromptScreen": KeywordPromptScreen,
             "PromptInjectionShield": PromptInjectionShield,
             "PromptShieldDecision": PromptShieldDecision,
             "EncryptedPrompt": EncryptedPrompt,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import socket
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -112,6 +113,78 @@ def test_mcp_http_rejects_public_without_key_and_negative_content_length() -> No
         assert resp.status == 400
         conn.close()
     finally:
+        srv.stop()
+
+
+def test_mcp_http_idle_socket_does_not_block_health_and_closes_audit_without_key() -> None:
+    """Idle sockets must not block /health, /audit closes without a key, bad JSON is handled."""
+    # 1. Server with NO api_key must refuse /audit with 401
+    open_srv = McpHttpServer(port=0, host="127.0.0.1", api_key=None)
+    open_srv.start(blocking=False)
+    try:
+        assert open_srv.server is not None
+        open_port = open_srv.server.server_port
+        conn = http.client.HTTPConnection("127.0.0.1", open_port, timeout=3)
+        conn.request("GET", "/audit")
+        audit_resp = conn.getresponse()
+        assert audit_resp.status == 401
+        conn.close()
+    finally:
+        open_srv.stop()
+
+    # 2. ThreadingHTTPServer + max_connections: idle socket cannot stall /health
+    srv = McpHttpServer(
+        port=0,
+        host="127.0.0.1",
+        api_key="secret-token",
+        max_connections=3,
+        request_timeout=2.0,
+    )
+    srv.start(blocking=False)
+    idle_sock = None
+    try:
+        assert srv.server is not None
+        port = srv.server.server_port
+        idle_sock = socket.create_connection(("127.0.0.1", port), timeout=3)
+        # Do NOT send any HTTP bytes on idle_sock; verify /health answers immediately
+        t0 = time.monotonic()
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        conn.request("GET", "/health")
+        health = conn.getresponse()
+        elapsed = time.monotonic() - t0
+        assert health.status == 200
+        assert json.loads(health.read())["status"] == "ok"
+        assert elapsed < 1.5
+        conn.close()
+
+        # Non-object JSON arrays/scalars/null and invalid UTF-8 return clean errors
+        for bad_body in (b"[]", b"1", b"null", b"\xff\xfe\xfd"):
+            bad_conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+            bad_conn.request(
+                "POST",
+                "/",
+                body=bad_body,
+                headers={
+                    "Authorization": "Bearer secret-token",
+                    "Content-Length": str(len(bad_body)),
+                },
+            )
+            bad_resp = bad_conn.getresponse()
+            assert bad_resp.status == 200
+            parsed = json.loads(bad_resp.read())
+            assert "error" in parsed
+            bad_conn.close()
+
+        # Authorized /audit succeeds with valid token
+        auth_conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        auth_conn.request("GET", "/audit", headers={"Authorization": "Bearer secret-token"})
+        ok_audit = auth_conn.getresponse()
+        assert ok_audit.status == 200
+        assert "log" in json.loads(ok_audit.read())
+        auth_conn.close()
+    finally:
+        if idle_sock is not None:
+            idle_sock.close()
         srv.stop()
 
 

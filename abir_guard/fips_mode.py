@@ -26,7 +26,7 @@ Blocked:
 
 import hashlib
 import os
-from typing import Any, Dict, List, cast
+from typing import Any, Dict, List, Optional, cast
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
@@ -117,7 +117,7 @@ class FIPSEncryptor:
         self.validator = FIPSValidator()
         self._operation_log: List[Dict[str, Any]] = []
 
-    def encrypt(self, plaintext: bytes, key: bytes) -> dict:
+    def encrypt(self, plaintext: bytes, key: bytes, aad: Optional[bytes] = None) -> dict:
         """FIPS-compliant encryption."""
         self.validator.validate_aes_key(key)
 
@@ -125,7 +125,7 @@ class FIPSEncryptor:
         self.validator.validate_nonce(nonce)
 
         cipher = AESGCM(key)
-        ct_and_tag = cipher.encrypt(nonce, plaintext, None)
+        ct_and_tag = cipher.encrypt(nonce, plaintext, aad)
 
         result = {
             "nonce": nonce,
@@ -136,14 +136,21 @@ class FIPSEncryptor:
         self._log_operation("encrypt", len(plaintext))
         return result
 
-    def decrypt(self, ciphertext: bytes, auth_tag: bytes, nonce: bytes, key: bytes) -> bytes:
+    def decrypt(
+        self,
+        ciphertext: bytes,
+        auth_tag: bytes,
+        nonce: bytes,
+        key: bytes,
+        aad: Optional[bytes] = None,
+    ) -> bytes:
         """FIPS-compliant decryption."""
         self.validator.validate_aes_key(key)
         self.validator.validate_nonce(nonce)
 
         ct_full = ciphertext + auth_tag
         cipher = AESGCM(key)
-        plaintext = cipher.decrypt(nonce, ct_full, None)
+        plaintext = cipher.decrypt(nonce, ct_full, aad)
 
         self._log_operation("decrypt", len(plaintext))
         return cast(bytes, plaintext)

@@ -1,4 +1,4 @@
-# Timestamp UTC: 2026-12-14T00:08:08Z
+# Timestamp UTC: 2026-12-14T00:31:54Z
 === RUN   TestCrossLanguageVectorCompatibility
 --- PASS: TestCrossLanguageVectorCompatibility (0.00s)
 === RUN   TestNewVault
@@ -47,7 +47,7 @@ PASS
 ok  	github.com/Abiress/abir-guard/sdk/go	(cached)
 fuzz: elapsed: 0s, gathering baseline coverage: 0/82 completed
 fuzz: elapsed: 0s, gathering baseline coverage: 82/82 completed, now fuzzing with 20 workers
-fuzz: elapsed: 3s, execs: 484259 (161405/sec), new interesting: 0 (total: 82)
-fuzz: elapsed: 4s, execs: 484259 (0/sec), new interesting: 0 (total: 82)
+fuzz: elapsed: 3s, execs: 394135 (131274/sec), new interesting: 0 (total: 82)
+fuzz: elapsed: 4s, execs: 394135 (0/sec), new interesting: 0 (total: 82)
 PASS
-ok  	github.com/Abiress/abir-guard/sdk/go	4.043s
+ok  	github.com/Abiress/abir-guard/sdk/go	4.052s

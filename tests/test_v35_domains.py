@@ -96,7 +96,7 @@ def test_gf256_erasure_codec_recovers_from_burst_drops() -> None:
 
 
 def test_merkle_ots_firmware_signatures() -> None:
-    signer = MerkleOtsSigner(height=2, master_seed=secrets.token_bytes(32))
+    signer = MerkleOtsSigner(height=2)
     for i in range(4):
         fw = f"OBC-FIRMWARE-BUILD-{i}".encode()
         sig = signer.sign(fw)

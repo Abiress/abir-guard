@@ -62,9 +62,9 @@ jobs:
       run: |
         COUNT=$(pytest tests/ -q 2>&1 | grep -oP '\b\d+(?= passed)' | tail -1)
         if [ "${{ matrix.pqc-mode }}" = "with-pqc" ]; then
-          EXPECTED=211
+          EXPECTED=213
         else
-          EXPECTED=212
+          EXPECTED=214
         fi
         echo "Python (${{ matrix.pqc-mode }}): $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
@@ -107,7 +107,7 @@ jobs:
     - name: Assert test count
       run: |
         COUNT=$(cargo test --lib --release 2>&1 | grep -oP 'test result: ok\. \K\d+')
-        EXPECTED=202
+        EXPECTED=203
         echo "Rust: $COUNT passed (expected $EXPECTED)"
         if [ "$COUNT" != "$EXPECTED" ]; then
           echo "FAIL: Rust test count mismatch"
