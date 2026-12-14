@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "label": "ACVP ML-KEM (self-test)",
+  "message": "240/240 run (0 fail, not CAVP)",
+  "color": "yellow"
+}
