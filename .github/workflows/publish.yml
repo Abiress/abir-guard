@@ -28,6 +28,7 @@ jobs:
       name: pypi
       url: https://pypi.org/p/abir-guard
     permissions:
+      contents: read
       id-token: write
     steps:
       - name: Checkout code
@@ -69,8 +70,6 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # stable
-        with:
-          toolchain: stable
         with:
           toolchain: stable
 
