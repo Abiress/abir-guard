@@ -4,6 +4,19 @@ All notable changes to Abir-Guard are documented in this file. The format is bas
 
 ---
 
+## [4.3.0] - 2026-12-14
+
+### Added & Changed (P0–P2 Government, Corporate & MCP Readiness)
+
+- **Hybrid `ML-KEM-1024 + X25519` Default & Classical Key Binding (`abir_guard/__init__.py`, `abir_guard/ml_kem.py`, `docs/MIGRATION_V4_3.md`):** `Vault()` and `McpServer()` now default to `use_pq=True` (`ML-KEM-1024 + X25519` when `pqcrypto` is active; fallback warning when absent unless `require_pq=True` / strict profile). Classical `X25519` HKDF info (`v2`) now binds recipient and ephemeral public keys (`Abir-Guard-X25519-KEM-v2|...`), explicit `use_pq=False` warns loudly, and `Vault.migrate_ciphertext()` supports zero-downtime profile migration.
+- **MCP Threat Controls (`abir_guard/mcp_security.py`, `abir_guard/secret_broker.py`):** Added ML-DSA-87/HMAC pinned tool manifests (`ToolManifestRegistry` rug-pull detection), Unicode/directive metadata screening (`screen_tool_description`), zero-raw-key `SecretBroker` scoped capability tokens with instant revocation, `ServerPolicyEnforcer` per-server credential isolation & allow/deny matrix, and `StdioSandboxRunner` (`shell=False`, allowlist, stripped env).
+- **Mandatory HTTP Auth, mTLS, OAuth 2.1, Per-Key Rate Limits & Observability (`abir_guard/mcp_http.py`):** Enabled mandatory authentication by default, added `OAuth21TokenValidator`, `ssl_ca_cert` mTLS (`CERT_REQUIRED`), case-insensitive `Bearer` parsing, per-key `RateLimiter`, `/ready`, `/metrics` (Prometheus), and `redact_secrets()`.
+- **Append-Only Signed Audit Log & SIEM Exporters (`abir_guard/audit_siem.py`, `abir-guard verify-audit`):** Added JSONL SHA-256-chained `fsync` log signed per entry via ML-DSA-87 or HMAC-SHA256 with JSON, CEF, and OTLP exporters plus CLI verifier.
+- **Supply-Chain Pinning, Provenance & CBOM (`.github/workflows/ci-cd.yml`, `.github/workflows/publish.yml`, `SECURITY.md`):** Pinned all GitHub Actions to verified commit SHAs, removed long-lived static `PYPI_API_TOKEN` upload in favor of OIDC Trusted Publishing, added CycloneDX 1.6 CBOM artifacts (`abir_guard/crypto_scanner.py`) and SLSA provenance (`actions/attest-build-provenance`), and documented checksum/attestation verification and disclosure timelines.
+- **Gov / Corporate / Individual Tooling (`abir_guard/crypto_scanner.py`, `abir_guard/admin_sso.py`, `abir_guard/cli_files.py`, `.pre-commit-hooks.yaml`, `docs/*`):** Added classical crypto scanner + CycloneDX CBOM + HTML report (`abir-guard scan`), pluggable `PluggableKemProvider`, OIDC/SAML `AdminSsoGuard`, individual file/vault CLI (`init`, `protect-file`, `unprotect-file`, `scan-secrets`), OWASP Agentic Top 10 (2026) / CSA MCP / India DST / CERT-In / DPDP Act compliance docs, air-gapped deployment guide, HTTP load test (`872.2 rps`), and labeled `KeywordPromptScreen` TPR/FPR eval (`50.0% / 50.0%`).
+
+---
+
 ## [4.2.2] - 2026-12-14
 
 ### Fixed & Changed

@@ -41,6 +41,27 @@ We take the security of Abir-Guard seriously. If you believe you have found a se
 - Public disclosure will occur after the patch is released.
 - Credit will be given to the reporter (unless anonymity is requested).
 
+### Disclosure Timeline & SLA
+
+- **Acknowledgment:** Within **48 hours** of receipt via GitHub Private Vulnerability Reporting or `india@aqdi.world`.
+- **Triage & Severity Assignment:** Within **7 days** (reproduction check, severity score, remediation target).
+- **Coordinated Patch Target:** Critical/High within **30 days**; Medium/Low within **60–90 days** of confirmation.
+- **Advisory Publication:** Coordinated CVE/GHSA publication immediately after the patched release is tagged and verified.
+
+### Supply-Chain Verification & Reproducible Builds
+
+- **Release Checksums:** Every GitHub Release publishes `SHA256SUMS.txt`. Verify before installation:
+  ```bash
+  sha256sum -c SHA256SUMS.txt
+  ```
+- **SLSA Provenance & Build Attestations:** CI/CD release artifacts (`.whl`, `.tar.gz`) generate GitHub Attestations via `actions/attest-build-provenance`. Verify with:
+  ```bash
+  gh attestation verify abir_guard-<version>-py3-none-any.whl --repo Abiress/abir-guard
+  ```
+- **SBOM & CBOM:** CI produces a Python CycloneDX SBOM, a Syft SPDX repository SBOM, and a CycloneDX 1.6 Cryptographic Bill of Materials (`cbom.json`).
+- **Pinned Tooling & Lockfiles:** Rust builds use committed `Cargo.lock`; JS/TS uses `npm ci` against `sdk/js/package-lock.json`; all GitHub Actions in `.github/workflows/` are pinned to immutable commit SHAs.
+- **Registry Publishing Policy:** Automated PyPI publishing uses OIDC Trusted Publishing (`id-token: write`) in a protected GitHub Environment (`pypi`); no long-lived static PyPI API tokens are stored in repository secrets.
+
 ### Scope
 
 **In-scope:**

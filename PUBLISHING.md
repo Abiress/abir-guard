@@ -32,13 +32,13 @@ Update version in both files:
 **pyproject.toml:**
 ```toml
 [project]
-version = "4.2.2"  # Update this
+version = "4.3.0"  # Update this
 ```
 
 **Cargo.toml:**
 ```toml
 [package]
-version = "4.2.2"  # Update this
+version = "4.3.0"  # Update this
 ```
 
 ### 2. Run Full Test & Audit Suite
@@ -116,8 +116,8 @@ cargo publish
 
 ```bash
 # Tag the release (triggers tag-gated publish steps in CI/CD)
-git tag -a v4.2.2 -m "Release v4.2.2"
-git push origin v4.2.2
+git tag -a v4.3.0 -m "Release v4.3.0"
+git push origin v4.3.0
 ```
 
 ## Automated Publishing (GitHub Actions)

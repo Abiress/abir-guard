@@ -35,6 +35,7 @@ ENTRYPOINT ["python", "-c", "\
     from abir_guard.mcp_http import McpHttpServer;\
     import os;\
     api_key = os.environ.get('ABIR_GUARD_API_KEY');\
-    server = McpHttpServer(port=9090, api_key=api_key);\
+    allow_unauth = os.environ.get('ABIR_GUARD_ALLOW_UNAUTHENTICATED', '').lower() in ('1', 'true');\
+    server = McpHttpServer(port=9090, api_key=api_key, allow_unauthenticated=allow_unauth);\
     server.start(blocking=True)\
     "]

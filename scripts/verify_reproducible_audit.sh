@@ -20,8 +20,8 @@ done
 echo "  PASS: All Rust pub modules documented in README.md"
 
 echo "[2/6] Python Tests, Lint, Strict Types, SAST & Audits..."
-"$PYTHON_BIN" -m ruff check abir_guard/ tests/test_adversarial_v36.py examples/
-"$PYTHON_BIN" -m ruff format --check abir_guard/ tests/test_adversarial_v36.py examples/
+"$PYTHON_BIN" -m ruff check abir_guard/ tests/test_adversarial_v36.py tests/test_p0_gates.py tests/test_p1_mcp_agent.py tests/test_p2_readiness.py tests/test_security_hardening.py examples/ benchmarks/
+"$PYTHON_BIN" -m ruff format --check abir_guard/ tests/test_adversarial_v36.py tests/test_p0_gates.py tests/test_p1_mcp_agent.py tests/test_p2_readiness.py tests/test_security_hardening.py examples/ benchmarks/
 "$PYTHON_BIN" -m mypy abir_guard/ --ignore-missing-imports --no-site-packages
 "$PYTHON_BIN" -m pytest tests/ -q
 "$PYTHON_BIN" examples/quick_start.py >/dev/null

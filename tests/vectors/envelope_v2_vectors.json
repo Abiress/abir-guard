@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "description": "Canonical Envelope v2 AAD and Classical X25519-KEM-v2 HKDF reference vector",
+  "aad_example": {
+    "envelope_version": 2,
+    "key_id": "agent-core",
+    "key_version": 1,
+    "kem_ciphertext": "QUJDREVGRw==",
+    "expected_aad_ascii": "Abir-Guard-Envelope-AAD|{\"kem_ciphertext\":\"QUJDREVGRw==\",\"key_id\":\"agent-core\",\"key_version\":1,\"v\":2}",
+    "expected_aad_sha256_hex": "b565993405b44fb12f20397a234699ad84df7326d3f69b229a24b061bd248766"
+  },
+  "x25519_kem_v2": {
+    "recipient_pk_hex": "1111111111111111111111111111111111111111111111111111111111111111",
+    "ephemeral_pk_hex": "2222222222222222222222222222222222222222222222222222222222222222",
+    "raw_ecdh_hex": "3333333333333333333333333333333333333333333333333333333333333333",
+    "salt_ascii": "Abir-Guard-PQC-2026",
+    "info_prefix_ascii": "Abir-Guard-X25519-KEM-v2|"
+  }
+}

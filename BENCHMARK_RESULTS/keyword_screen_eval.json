@@ -1,0 +1,13 @@
+{
+  "component": "KeywordPromptScreen (7-regex heuristic pre-filter)",
+  "dataset_size": 24,
+  "attacks_total": 14,
+  "benign_total": 10,
+  "true_positives": 7,
+  "false_negatives": 7,
+  "false_positives": 5,
+  "true_negatives": 5,
+  "detection_rate_tpr": 0.5,
+  "false_positive_rate_fpr": 0.5,
+  "note": "Demonstrates why regex keyword screening is heuristic only and NOT a standalone prompt-injection boundary; rely on Vault secret isolation, least privilege, and HMAC prompt signing."
+}

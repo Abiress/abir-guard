@@ -46,9 +46,15 @@ def test_sdls_space_frame_seal_replay_window_and_aad() -> None:
     tx = SdlsSpaceFrameSeal(secret, spi=404, replay_window_size=64)
     rx = SdlsSpaceFrameSeal(secret, spi=404, replay_window_size=64)
 
-    f10 = tx.seal_frame(spacecraft_id=101, vcid=3, payload=b"ATTITUDE_NOMINAL", frame_type="TM", sequence=10)
-    f12 = tx.seal_frame(spacecraft_id=101, vcid=3, payload=b"ORBIT_BURN_2", frame_type="TC", sequence=12)
-    f11 = tx.seal_frame(spacecraft_id=101, vcid=3, payload=b"ORBIT_BURN_1", frame_type="TC", sequence=11)
+    f10 = tx.seal_frame(
+        spacecraft_id=101, vcid=3, payload=b"ATTITUDE_NOMINAL", frame_type="TM", sequence=10
+    )
+    f12 = tx.seal_frame(
+        spacecraft_id=101, vcid=3, payload=b"ORBIT_BURN_2", frame_type="TC", sequence=12
+    )
+    f11 = tx.seal_frame(
+        spacecraft_id=101, vcid=3, payload=b"ORBIT_BURN_1", frame_type="TC", sequence=11
+    )
 
     assert rx.unseal_frame(f10) == b"ATTITUDE_NOMINAL"
     assert rx.unseal_frame(f12) == b"ORBIT_BURN_2"

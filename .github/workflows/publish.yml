@@ -22,21 +22,21 @@ permissions:
 jobs:
   publish-pypi:
     if: ${{ github.event.inputs.publish_pypi == 'true' || github.event_name == 'release' }}
-    name: Publish to PyPI
+    name: Publish to PyPI (OIDC Trusted Publishing)
     runs-on: ubuntu-latest
     environment:
       name: pypi
       url: https://pypi.org/p/abir-guard
     permissions:
-      id-token: write  # For trusted publishing
+      id-token: write
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: "3.12"
 
@@ -51,8 +51,8 @@ jobs:
       - name: Check package
         run: twine check dist/*
 
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+      - name: Publish to PyPI (Trusted Publisher OIDC)
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # release/v1
         with:
           skip-existing: true
 
@@ -65,10 +65,10 @@ jobs:
       url: https://crates.io/crates/abir_guard
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d87de7ef0d2a8fd0427848d6e58f1  # stable
         with:
           toolchain: stable
 
@@ -76,7 +76,7 @@ jobs:
         run: cargo verify-package
 
       - name: Publish to crates.io
-        run: cargo publish --token ${CRATES_TOKEN}
+        run: cargo publish --locked --token "${CRATES_TOKEN}"
         env:
           CRATES_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
 
@@ -88,12 +88,12 @@ jobs:
     steps:
       - name: Check PyPI package
         run: |
-          sleep 30  # Wait for PyPI indexing
+          sleep 30
           pip install abir-guard
           python -c "import abir_guard; print(f'abir-guard {abir_guard.VERSION} installed successfully')"
 
       - name: Check crates.io package
         run: |
-          sleep 300  # Wait for crates.io indexing (can take 5-10 min)
+          sleep 300
           cargo search abir_guard | head -n 5
         continue-on-error: true

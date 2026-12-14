@@ -1,0 +1,199 @@
+"""Individual & Small-Team CLI Helpers:
+
+- `init`: Argon2id passphrase-protected local vault initialization + printed recovery key
+- `protect-file` / `unprotect-file`: PQ-hybrid/AES-256-GCM authenticated file & `.env` protection
+- `scan-secrets`: Pre-commit scanner blocking leaked private keys & API tokens before git commit
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import re
+import secrets
+from pathlib import Path
+from typing import Dict, List, Sequence, Tuple, cast
+
+from argon2.low_level import Type, hash_secret_raw
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+FILE_ENVELOPE_MAGIC = "ABIR-FILE-V1"
+LOCAL_VAULT_FILE = "vault_config.json"
+
+SECRET_LEAK_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+    ("Private Key Block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")),
+    ("AWS Access Key ID", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("GitHub Token", re.compile(r"\b(?:ghp|gho|ghu|ghs)_[A-Za-z0-9]{20,}\b")),
+    ("OpenAI / Stripe Key", re.compile(r"\b(?:sk-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{16,})\b")),
+    ("Slack Token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    ("PyPI API Token", re.compile(r"\bpypi-[A-Za-z0-9_-]{20,}\b")),
+)
+
+
+def _derive_key_argon2id(secret: bytes, salt: bytes) -> bytes:
+    return cast(
+        bytes,
+        hash_secret_raw(
+            secret=secret,
+            salt=salt,
+            time_cost=3,
+            memory_cost=65536,
+            parallelism=2,
+            hash_len=32,
+            type=Type.ID,
+        ),
+    )
+
+
+def init_local_vault(vault_dir: str | Path, passphrase: str) -> Dict[str, str]:
+    """Initialize a passphrase + recovery-key protected local Abir Guard vault."""
+    if len(passphrase) < 8:
+        raise ValueError("Passphrase must be at least 8 characters")
+    root = Path(vault_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    master_key = secrets.token_bytes(32)
+    recovery_bytes = secrets.token_bytes(20)
+    recovery_key = base64.b32encode(recovery_bytes).decode("ascii").rstrip("=")
+
+    salt_pw = secrets.token_bytes(16)
+    salt_rec = secrets.token_bytes(16)
+    pw_kek = _derive_key_argon2id(passphrase.encode("utf-8"), salt_pw)
+    rec_kek = _derive_key_argon2id(recovery_key.encode("utf-8"), salt_rec)
+
+    nonce_pw = secrets.token_bytes(12)
+    nonce_rec = secrets.token_bytes(12)
+    aad = b"Abir-Guard-Local-Vault-v1"
+    wrapped_pw = AESGCM(pw_kek).encrypt(nonce_pw, master_key, aad)
+    wrapped_rec = AESGCM(rec_kek).encrypt(nonce_rec, master_key, aad)
+
+    cfg = {
+        "format": "abir-guard-local-vault-v1",
+        "kdf": "Argon2id (t=3, m=64MiB, p=2)",
+        "pq_hybrid_supported": True,
+        "salt_pw_b64": base64.b64encode(salt_pw).decode("ascii"),
+        "nonce_pw_b64": base64.b64encode(nonce_pw).decode("ascii"),
+        "wrapped_pw_b64": base64.b64encode(wrapped_pw).decode("ascii"),
+        "salt_rec_b64": base64.b64encode(salt_rec).decode("ascii"),
+        "nonce_rec_b64": base64.b64encode(nonce_rec).decode("ascii"),
+        "wrapped_rec_b64": base64.b64encode(wrapped_rec).decode("ascii"),
+    }
+    cfg_path = root / LOCAL_VAULT_FILE
+    cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    return {
+        "vault_file": str(cfg_path),
+        "recovery_key": recovery_key,
+        "warning": (
+            "IMPORTANT: Store your passphrase and printed recovery key offline. "
+            "Data encrypted with Abir Guard is unrecoverable without them."
+        ),
+    }
+
+
+def protect_file(
+    input_path: str | Path,
+    output_path: str | Path,
+    passphrase: str,
+    *,
+    use_pq: bool = True,
+) -> Dict[str, str]:
+    """Encrypt any file (.env, MCP JSON, credentials) with Argon2id + optional ML-KEM + AES-GCM."""
+    src = Path(input_path)
+    dst = Path(output_path)
+    plaintext = src.read_bytes()
+
+    salt = secrets.token_bytes(16)
+    pw_key = _derive_key_argon2id(passphrase.encode("utf-8"), salt)
+    nonce = secrets.token_bytes(12)
+
+    kem_mode = "argon2id+aes-256-gcm"
+    kem_meta: Dict[str, str] = {}
+    cek = pw_key
+
+    if use_pq:
+        try:
+            from .ml_kem import HybridKem
+
+            kem = HybridKem(require_pq=False)
+            if kem.is_quantum_safe:
+                pk, sk = kem.keygen()
+                kem_ct, shared = kem.encapsulate(pk)
+                wrap_nonce = secrets.token_bytes(12)
+                wrapped_sk = AESGCM(pw_key).encrypt(wrap_nonce, sk, b"abir-file-sk")
+                cek = shared
+                kem_mode = "ml-kem-1024+x25519+argon2id+aes-256-gcm"
+                kem_meta = {
+                    "kem_ct_b64": base64.b64encode(kem_ct).decode("ascii"),
+                    "wrap_nonce_b64": base64.b64encode(wrap_nonce).decode("ascii"),
+                    "wrapped_sk_b64": base64.b64encode(wrapped_sk).decode("ascii"),
+                }
+        except Exception:
+            pass
+
+    header = {
+        "magic": FILE_ENVELOPE_MAGIC,
+        "filename": src.name,
+        "mode": kem_mode,
+        "salt_b64": base64.b64encode(salt).decode("ascii"),
+        "nonce_b64": base64.b64encode(nonce).decode("ascii"),
+        **kem_meta,
+    }
+    aad = json.dumps(header, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ct = AESGCM(cek).encrypt(nonce, plaintext, aad)
+    envelope = {**header, "ciphertext_b64": base64.b64encode(ct).decode("ascii")}
+    dst.write_text(json.dumps(envelope, indent=2) + "\n", encoding="utf-8")
+    return {
+        "output": str(dst),
+        "mode": kem_mode,
+        "sha256_plain": hashlib.sha256(plaintext).hexdigest(),
+    }
+
+
+def unprotect_file(input_path: str | Path, output_path: str | Path, passphrase: str) -> Path:
+    """Decrypt a file protected by `protect_file()` after verifying AAD and AES-GCM tag."""
+    src = Path(input_path)
+    dst = Path(output_path)
+    envelope = json.loads(src.read_text(encoding="utf-8"))
+    if envelope.get("magic") != FILE_ENVELOPE_MAGIC:
+        raise ValueError("Unrecognized protected file format")
+
+    ct_b64 = envelope.pop("ciphertext_b64")
+    aad = json.dumps(envelope, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    salt = base64.b64decode(envelope["salt_b64"])
+    nonce = base64.b64decode(envelope["nonce_b64"])
+    pw_key = _derive_key_argon2id(passphrase.encode("utf-8"), salt)
+
+    cek = pw_key
+    if "kem_ct_b64" in envelope:
+        from .ml_kem import HybridKem
+
+        kem = HybridKem(require_pq=False)
+        wrap_nonce = base64.b64decode(envelope["wrap_nonce_b64"])
+        wrapped_sk = base64.b64decode(envelope["wrapped_sk_b64"])
+        sk = AESGCM(pw_key).decrypt(wrap_nonce, wrapped_sk, b"abir-file-sk")
+        kem_ct = base64.b64decode(envelope["kem_ct_b64"])
+        cek = kem.decapsulate(kem_ct, sk)
+
+    plaintext = AESGCM(cek).decrypt(nonce, base64.b64decode(ct_b64), aad)
+    dst.write_bytes(plaintext)
+    return dst
+
+
+def scan_paths_for_secrets(paths: Sequence[str | Path]) -> List[Dict[str, str]]:
+    """Scan staged files or directories for plaintext secrets / private keys."""
+    findings: List[Dict[str, str]] = []
+    for raw in paths:
+        p = Path(raw)
+        targets = [p] if p.is_file() else [x for x in sorted(p.rglob("*")) if x.is_file()]
+        for file_path in targets:
+            if ".git" in file_path.parts or file_path.suffix == ".abir":
+                continue
+            try:
+                content = file_path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for idx, line in enumerate(content.splitlines(), start=1):
+                for kind, pat in SECRET_LEAK_PATTERNS:
+                    if pat.search(line):
+                        findings.append({"file": str(file_path), "line": str(idx), "kind": kind})
+    return findings

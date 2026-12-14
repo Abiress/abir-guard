@@ -9,7 +9,7 @@ hybrid, post-quantum, high-assurance, and CNSA 2.0 interoperability targets.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict
+from typing import Dict, Optional, Protocol, Tuple, runtime_checkable
 
 
 class ProfileDowngradeError(ValueError):
@@ -143,3 +143,41 @@ def validate_negotiation(required_id: str, offered_id: str) -> CryptoProfile:
             f"Profile {off.profile_id} lacks CNSA 2.0 alignment required by {req.profile_id}"
         )
     return off
+
+
+@runtime_checkable
+class PluggableKemProvider(Protocol):
+    """Pluggable provider interface for jurisdictional / evaluated PQC KEM algorithms.
+
+    Unverified algorithms must never be hard-wired into core profiles; integrations
+    such as India-standardized PQC evaluations implement this protocol explicitly.
+    """
+
+    name: str
+    standard_ref: str
+
+    def keygen(self) -> Tuple[bytes, bytes]: ...
+
+    def encapsulate(self, public_key: bytes) -> Tuple[bytes, bytes]: ...
+
+    def decapsulate(self, ciphertext: bytes, secret_key: bytes) -> bytes: ...
+
+
+_CUSTOM_KEM_PROVIDERS: Dict[str, PluggableKemProvider] = {}
+
+
+def register_pqc_provider(provider: PluggableKemProvider) -> None:
+    """Register an explicit pluggable PQC provider (never auto-selected as default)."""
+    if not isinstance(provider, PluggableKemProvider):
+        raise TypeError("Provider must implement PluggableKemProvider protocol")
+    _CUSTOM_KEM_PROVIDERS[provider.name] = provider
+
+
+def get_pqc_provider(name: str) -> Optional[PluggableKemProvider]:
+    """Retrieve a registered pluggable PQC provider by name."""
+    return _CUSTOM_KEM_PROVIDERS.get(name)
+
+
+def list_pqc_providers() -> Tuple[str, ...]:
+    """List registered pluggable PQC provider names."""
+    return tuple(sorted(_CUSTOM_KEM_PROVIDERS))

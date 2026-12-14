@@ -12,17 +12,19 @@ Security controls:
 - Optional TLS support
 """
 
+import base64
 import hashlib
 import hmac
 import ipaddress
 import json
 import logging
+import re
 import threading
 import time
 from collections import defaultdict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from typing import Any, Deque, Dict, Optional, Set, Tuple, Type
+from typing import Any, Callable, Deque, Dict, Optional, Set, Tuple, Type
 
 from . import VERSION, McpServer
 
@@ -124,15 +126,119 @@ class AuthValidator:
         return any(hmac.compare_digest(provided_key, k) for k in self._valid_keys)
 
 
+_REDACT_PATTERNS = (
+    re.compile(r"(Bearer\s+)[^\s\"']+", re.IGNORECASE),
+    re.compile(
+        r"((?:api[_-]?key|secret|token|password|authorization)\s*[:=]\s*['\"]?)[^\s,'\"};]+",
+        re.IGNORECASE,
+    ),
+)
+
+
+def redact_secrets(text: str) -> str:
+    """Redact credentials, bearer tokens, and secret assignments from structured log text."""
+    out = text
+    for pat in _REDACT_PATTERNS:
+        out = pat.sub(r"\1[REDACTED]", out)
+    return out
+
+
+class OAuth21TokenValidator:
+    """OAuth 2.1 bearer token validator (HS256 JWT or custom introspection callback)."""
+
+    def __init__(
+        self,
+        *,
+        issuer: str,
+        audience: str,
+        hs256_secret: Optional[bytes] = None,
+        required_scope: Optional[str] = None,
+        introspect_fn: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
+        clock_skew_seconds: int = 30,
+    ) -> None:
+        if hs256_secret is None and introspect_fn is None:
+            raise ValueError("Provide hs256_secret or introspect_fn for OAuth21TokenValidator")
+        self.issuer = issuer
+        self.audience = audience
+        self.hs256_secret = hs256_secret
+        self.required_scope = required_scope
+        self.introspect_fn = introspect_fn
+        self.clock_skew_seconds = clock_skew_seconds
+
+    @staticmethod
+    def _b64url_decode(segment: str) -> bytes:
+        pad = "=" * (-len(segment) % 4)
+        return base64.urlsafe_b64decode(segment + pad)
+
+    def _verify_hs256_jwt(self, token: str) -> Optional[Dict[str, Any]]:
+        assert self.hs256_secret is not None
+        parts = token.split(".")
+        if len(parts) != 3:
+            return None
+        header_b64, payload_b64, sig_b64 = parts
+        try:
+            header = json.loads(self._b64url_decode(header_b64).decode("utf-8"))
+            if header.get("alg") != "HS256":
+                return None
+            signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
+            expected_sig = hmac.new(self.hs256_secret, signing_input, hashlib.sha256).digest()
+            provided_sig = self._b64url_decode(sig_b64)
+            if not hmac.compare_digest(expected_sig, provided_sig):
+                return None
+            claims: Dict[str, Any] = json.loads(self._b64url_decode(payload_b64).decode("utf-8"))
+            return claims
+        except Exception:
+            return None
+
+    def validate(self, token: Optional[str], now: Optional[int] = None) -> Optional[Dict[str, Any]]:
+        if not token:
+            return None
+        claims = (
+            self.introspect_fn(token)
+            if self.introspect_fn is not None
+            else self._verify_hs256_jwt(token)
+        )
+        if not isinstance(claims, dict):
+            return None
+
+        current = int(time.time()) if now is None else now
+        if claims.get("iss") != self.issuer:
+            return None
+        aud = claims.get("aud")
+        aud_ok = (
+            (aud == self.audience)
+            if isinstance(aud, str)
+            else (isinstance(aud, list) and self.audience in aud)
+        )
+        if not aud_ok:
+            return None
+        exp = claims.get("exp")
+        if not isinstance(exp, (int, float)) or exp + self.clock_skew_seconds < current:
+            return None
+        if self.required_scope:
+            scopes = str(claims.get("scope", "")).split()
+            if self.required_scope not in scopes:
+                return None
+        return claims
+
+
 class McpHttpHandler(BaseHTTPRequestHandler):
     """HTTP request handler for MCP JSON-RPC with bounded read timeout."""
 
     timeout = DEFAULT_SOCKET_TIMEOUT
     server_instance: Optional[McpServer] = None
     rate_limiter: Optional[RateLimiter] = None
+    per_key_rate_limiter: Optional[RateLimiter] = None
     auth: Optional[AuthValidator] = None
+    oauth2_validator: Optional[OAuth21TokenValidator] = None
+    require_mtls: bool = False
     max_body_size: int = MAX_BODY_SIZE
     server_start_time: float = time.time()
+    metrics: Dict[str, int] = {
+        "requests_total": 0,
+        "auth_failures_total": 0,
+        "rate_limited_total": 0,
+    }
 
     # Bounded audit log (per-handler class via McpHttpServer)
     audit_log: Deque[Dict[str, Any]] = deque(maxlen=1000)
@@ -160,11 +266,13 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         return real_ip
 
     def _extract_api_key(self) -> Optional[str]:
-        auth_header = self.headers.get("Authorization", "")
-        if auth_header.startswith("Bearer "):
-            return auth_header[7:]
-        if auth_header.startswith("X-Api-Key: "):
-            return auth_header[11:]
+        auth_header = self.headers.get("Authorization", "").strip()
+        if auth_header:
+            parts = auth_header.split(None, 1)
+            if len(parts) == 2 and parts[0].lower() == "bearer":
+                return parts[1].strip()
+            if auth_header.lower().startswith("x-api-key:"):
+                return auth_header.split(":", 1)[1].strip()
         return self.headers.get("X-Api-Key")
 
     def _log_audit(self, action: str, ip: str, success: bool, details: str = "") -> None:
@@ -183,16 +291,58 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         entry["hash"] = hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()
         self.audit_log.append(entry)
 
+    def _authenticate(self) -> Tuple[bool, str]:
+        """Validate bearer API key, OAuth 2.1 token, or mTLS cert -> (ok, bucket)."""
+        token = self._extract_api_key()
+        has_api_keys = self.auth is not None and bool(self.auth._valid_keys)
+
+        if has_api_keys and self.auth is not None and self.auth.validate(token):
+            key_hash = hashlib.sha256((token or "").encode("utf-8")).hexdigest()[:16]
+            return True, f"key:{key_hash}"
+
+        if self.oauth2_validator is not None:
+            claims = self.oauth2_validator.validate(token)
+            if claims is not None:
+                sub = str(claims.get("sub") or claims.get("client_id") or "oauth2")
+                key_hash = hashlib.sha256(sub.encode("utf-8")).hexdigest()[:16]
+                return True, f"oauth:{key_hash}"
+
+        if self.require_mtls and hasattr(self.connection, "getpeercert"):
+            cert = self.connection.getpeercert()
+            if cert:
+                return True, "mtls:verified"
+
+        if not has_api_keys and self.oauth2_validator is None and not self.require_mtls:
+            # Explicit dev mode when allow_unauthenticated=True
+            return True, "anonymous"
+
+        return False, ""
+
     def do_POST(self) -> None:
-        """Handle POST requests with auth, rate limit, body size checks"""
+        """Handle POST requests with auth, per-IP and per-key rate limits, body size checks."""
         client_ip = self._get_client_ip()
         remaining = 0
+        self.metrics["requests_total"] = self.metrics.get("requests_total", 0) + 1
 
-        # Rate limiting
+        # Authentication first so per-key rate limits apply per caller credential
+        authed, principal_bucket = self._authenticate()
+        if not authed:
+            self.metrics["auth_failures_total"] = self.metrics.get("auth_failures_total", 0) + 1
+            self._log_audit("auth_failure", client_ip, False)
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps({"error": {"code": 401, "message": "Unauthorized"}}).encode()
+            )
+            return
+
+        # Per-IP rate limiting
         if self.rate_limiter:
             allowed, remaining = self.rate_limiter.is_allowed(client_ip)
             if not allowed:
-                self._log_audit("rate_limit_exceeded", client_ip, False)
+                self.metrics["rate_limited_total"] = self.metrics.get("rate_limited_total", 0) + 1
+                self._log_audit("rate_limit_exceeded", client_ip, False, "ip")
                 self.send_response(429)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Retry-After", str(RATE_WINDOW))
@@ -202,18 +352,23 @@ class McpHttpHandler(BaseHTTPRequestHandler):
                 )
                 return
 
-        # Authentication
-        if self.auth:
-            api_key = self._extract_api_key()
-            if not self.auth.validate(api_key):
-                self._log_audit("auth_failure", client_ip, False)
-                self.send_response(401)
+        # Per-key rate limiting (distinct quotas per API key / OAuth token)
+        if self.per_key_rate_limiter and principal_bucket != "anonymous":
+            key_allowed, key_remaining = self.per_key_rate_limiter.is_allowed(principal_bucket)
+            if not key_allowed:
+                self.metrics["rate_limited_total"] = self.metrics.get("rate_limited_total", 0) + 1
+                self._log_audit("rate_limit_exceeded", client_ip, False, principal_bucket)
+                self.send_response(429)
                 self.send_header("Content-Type", "application/json")
+                self.send_header("Retry-After", str(RATE_WINDOW))
                 self.end_headers()
                 self.wfile.write(
-                    json.dumps({"error": {"code": 401, "message": "Unauthorized"}}).encode()
+                    json.dumps(
+                        {"error": {"code": 429, "message": "Per-key rate limit exceeded"}}
+                    ).encode()
                 )
                 return
+            remaining = min(remaining, key_remaining) if self.rate_limiter else key_remaining
 
         # Body size check (reject invalid or negative Content-Length)
         raw_len = self.headers.get("Content-Length", "0")
@@ -313,13 +468,33 @@ class McpHttpHandler(BaseHTTPRequestHandler):
                     "uptime_seconds": round(uptime, 2),
                 }
             )
+        elif self.path == "/ready":
+            ready = self.server_instance is not None
+            self._send_json({"ready": ready, "version": VERSION})
+        elif self.path == "/metrics":
+            body = (
+                "# TYPE abir_guard_http_requests_total counter\n"
+                f"abir_guard_http_requests_total {self.metrics.get('requests_total', 0)}\n"
+                "# TYPE abir_guard_auth_failures_total counter\n"
+                f"abir_guard_auth_failures_total {self.metrics.get('auth_failures_total', 0)}\n"
+                "# TYPE abir_guard_rate_limited_total counter\n"
+                f"abir_guard_rate_limited_total {self.metrics.get('rate_limited_total', 0)}\n"
+                "# TYPE abir_guard_audit_entries gauge\n"
+                f"abir_guard_audit_entries {len(self.audit_log)}\n"
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif self.path == "/audit":
-            api_key = self._extract_api_key()
-            if (
-                self.auth is not None
-                and bool(self.auth._valid_keys)
-                and self.auth.validate(api_key)
-            ):
+            has_cred = (
+                (self.auth is not None and bool(self.auth._valid_keys))
+                or (self.oauth2_validator is not None)
+                or self.require_mtls
+            )
+            authed, _ = self._authenticate()
+            if has_cred and authed:
                 self._send_json({"log": list(self.audit_log)[-100:]})
             else:
                 self.send_response(401)
@@ -346,10 +521,11 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         self._send_json({"jsonrpc": "2.0", "id": None, "error": {"code": code, "message": message}})
 
     def log_message(self, format: str, *args: Any) -> None:
-        """Log to stderr only (not stdout to avoid info leaks)"""
+        """Log to stderr only with automatic secret redaction."""
         import sys
 
-        sys.stderr.write(f"[MCP HTTP] {self._get_client_ip()} - {format % args}\n")
+        msg = redact_secrets(format % args)
+        sys.stderr.write(f"[MCP HTTP] {self._get_client_ip()} - {msg}\n")
 
 
 class McpHttpServer:
@@ -377,51 +553,82 @@ class McpHttpServer:
         public: bool = False,
         api_key: Optional[str] = None,
         rate_limit: int = DEFAULT_RATE_LIMIT,
+        per_key_rate_limit: Optional[int] = None,
         max_body: int = MAX_BODY_SIZE,
         ssl_cert: Optional[str] = None,
         ssl_key: Optional[str] = None,
+        ssl_ca_cert: Optional[str] = None,
+        oauth2_validator: Optional[OAuth21TokenValidator] = None,
         allow_insecure_public: bool = False,
+        allow_unauthenticated: bool = False,
         max_connections: int = DEFAULT_MAX_CONNECTIONS,
         request_timeout: float = DEFAULT_SOCKET_TIMEOUT,
     ) -> None:
-        if (public or host == "0.0.0.0") and not api_key and not allow_insecure_public:  # nosec B104
+        has_mtls = bool(ssl_cert and ssl_key and ssl_ca_cert)
+        has_auth = bool(api_key) or (oauth2_validator is not None) or has_mtls
+        if (public or host == "0.0.0.0") and not has_auth and not allow_insecure_public:  # nosec B104
             raise ValueError(
-                "Refusing to bind publicly (0.0.0.0) without an api_key. "
-                "Provide api_key or pass allow_insecure_public=True."
+                "Refusing to bind publicly (0.0.0.0) without an api_key, OAuth2.1, or mTLS. "
+                "Provide authentication or pass allow_insecure_public=True."
+            )
+        if not has_auth and not (allow_unauthenticated or allow_insecure_public):
+            raise ValueError(
+                "Mandatory authentication enabled by default: provide api_key, oauth2_validator, "
+                "or mTLS (ssl_ca_cert), or pass allow_unauthenticated=True for local dev only."
             )
         self.port = port
         self.host = "0.0.0.0" if public else host  # nosec B104
         self.api_key = api_key
         self.rate_limit = rate_limit
+        self.per_key_rate_limit = (
+            per_key_rate_limit if per_key_rate_limit is not None else rate_limit
+        )
         self.max_body = max_body
         self.ssl_cert = ssl_cert
         self.ssl_key = ssl_key
+        self.ssl_ca_cert = ssl_ca_cert
+        self.require_mtls = has_mtls
+        self.oauth2_validator = oauth2_validator
         self.max_connections = max_connections
         self.request_timeout = request_timeout
         self.server: Optional[_HardenedThreadingHttpServer] = None
         self.thread: Optional[Thread] = None
         self.mcp = McpServer()
         self.rate_limiter = RateLimiter(rate_limit)
+        self.per_key_limiter = RateLimiter(self.per_key_rate_limit)
         self.auth = AuthValidator(api_key)
+        self.metrics: Dict[str, int] = {
+            "requests_total": 0,
+            "auth_failures_total": 0,
+            "rate_limited_total": 0,
+        }
 
     def _make_handler(self) -> Type[McpHttpHandler]:
         mcp = self.mcp
         rate_limiter = self.rate_limiter
+        per_key_limiter = self.per_key_limiter
         auth = self.auth
+        oauth2_validator = self.oauth2_validator
+        require_mtls = self.require_mtls
         max_body = self.max_body
         req_timeout = self.request_timeout
         start_time = time.time()
         audit_log: Deque[Dict[str, Any]] = deque(maxlen=1000)
+        metrics = self.metrics
 
         class _BoundHandler(McpHttpHandler):
             timeout = req_timeout
 
         _BoundHandler.server_instance = mcp
         _BoundHandler.rate_limiter = rate_limiter
+        _BoundHandler.per_key_rate_limiter = per_key_limiter
         _BoundHandler.auth = auth
+        _BoundHandler.oauth2_validator = oauth2_validator
+        _BoundHandler.require_mtls = require_mtls
         _BoundHandler.max_body_size = max_body
         _BoundHandler.server_start_time = start_time
         _BoundHandler.audit_log = audit_log
+        _BoundHandler.metrics = metrics
         return _BoundHandler
 
     def start(self, blocking: bool = False) -> None:
@@ -439,6 +646,9 @@ class McpHttpServer:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(self.ssl_cert, self.ssl_key)
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            if self.ssl_ca_cert:
+                ctx.load_verify_locations(cafile=self.ssl_ca_cert)
+                ctx.verify_mode = ssl.CERT_REQUIRED
             server.socket = ctx.wrap_socket(server.socket, server_side=True)
             scheme = "https"
         else:

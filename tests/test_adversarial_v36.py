@@ -419,7 +419,7 @@ def test_tpm2_production_factory_fails_closed_when_unavailable(monkeypatch) -> N
 
 
 def test_default_vault_warns_classical_and_commitment_rename() -> None:
-    """Default Vault() emits FutureWarning once per process; use_pq=True silences it."""
+    """v4.3+ Vault() defaults to use_pq=True; use_pq=False warns once per process."""
     import warnings
 
     import abir_guard
@@ -427,22 +427,23 @@ def test_default_vault_warns_classical_and_commitment_rename() -> None:
 
     prev_warned = abir_guard._CLASSICAL_DEFAULT_WARNED
     try:
+        # Passing default Vault() emits NO classical opt-in warning
         abir_guard._CLASSICAL_DEFAULT_WARNED = False
-        with pytest.warns(FutureWarning, match="v5.0"):
-            Vault()
+        default_v = Vault()
+        assert default_v.encryptor.use_pq is True
 
-        # Second classical Vault() in same process must NOT emit duplicate FutureWarning
+        # Explicit opt-in Vault(use_pq=False) emits loud classical UserWarning once per process
+        with pytest.warns(UserWarning, match="NOT quantum-resistant"):
+            Vault(use_pq=False)
+
         with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always", FutureWarning)
-            Vault()
-        assert not [w for w in caught if issubclass(w.category, FutureWarning)]
-
-        # Passing use_pq=True cleanly avoids the warning even on a fresh process state
-        abir_guard._CLASSICAL_DEFAULT_WARNED = False
-        with warnings.catch_warnings(record=True) as pq_caught:
-            warnings.simplefilter("always", FutureWarning)
-            Vault(use_pq=True)
-        assert not [w for w in pq_caught if issubclass(w.category, FutureWarning)]
+            warnings.simplefilter("always", UserWarning)
+            Vault(use_pq=False)
+        assert not [
+            w
+            for w in caught
+            if issubclass(w.category, UserWarning) and "quantum-resistant" in str(w.message)
+        ]
     finally:
         abir_guard._CLASSICAL_DEFAULT_WARNED = prev_warned
 

@@ -228,27 +228,29 @@ class MLKEM1024:
     def _x25519_encapsulate(self, public_key_bytes: bytes) -> Tuple[bytes, bytes]:
         ephemeral_sk = x25519.X25519PrivateKey.generate()
         ephemeral_pk = ephemeral_sk.public_key()
+        eph_pk_bytes = ephemeral_pk.public_bytes_raw()
         recipient_pk = x25519.X25519PublicKey.from_public_bytes(public_key_bytes)
         shared_secret = ephemeral_sk.exchange(recipient_pk)
         hkdf = HKDF(
             algorithm=hashes.SHA256(),
             length=32,
             salt=b"Abir-Guard-PQC-2026",
-            info=b"kem-shared-secret",
+            info=b"Abir-Guard-X25519-KEM-v2|" + public_key_bytes + eph_pk_bytes,
             backend=default_backend(),
         )
         derived_ss = hkdf.derive(shared_secret)
-        return ephemeral_pk.public_bytes_raw(), derived_ss
+        return eph_pk_bytes, derived_ss
 
     def _x25519_decapsulate(self, ciphertext: bytes, secret_key_bytes: bytes) -> bytes:
         sk = x25519.X25519PrivateKey.from_private_bytes(secret_key_bytes)
+        recipient_pk_bytes = sk.public_key().public_bytes_raw()
         ephemeral_pk = x25519.X25519PublicKey.from_public_bytes(ciphertext)
         shared_secret = sk.exchange(ephemeral_pk)
         hkdf = HKDF(
             algorithm=hashes.SHA256(),
             length=32,
             salt=b"Abir-Guard-PQC-2026",
-            info=b"kem-shared-secret",
+            info=b"Abir-Guard-X25519-KEM-v2|" + recipient_pk_bytes + ciphertext,
             backend=default_backend(),
         )
         return cast(bytes, hkdf.derive(shared_secret))

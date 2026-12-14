@@ -28,7 +28,7 @@ import secrets
 import struct
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union, cast
+from typing import Dict, List, Optional, Protocol, Tuple, Union, cast, runtime_checkable
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
@@ -452,13 +452,26 @@ class MerkleOtsSignature:
     auth_path: List[Tuple[str, bool]]  # (sibling_hex, sibling_is_right)
 
 
+@runtime_checkable
+class MonotonicCounterHook(Protocol):
+    """External hardware/TPM/HSM monotonic counter interface for stateful OTS leaf tracking."""
+
+    def get_counter(self, key_root_hex: str) -> int:
+        """Return the current persisted next-leaf index (0 on initial provisioning)."""
+        ...
+
+    def advance_counter(self, key_root_hex: str, next_leaf: int) -> None:
+        """Atomically persist `next_leaf` in hardware NV/HSM memory before signing."""
+        ...
+
+
 class MerkleOtsSigner:
     """Stateful post-quantum hash-based Merkle-Winternitz signer (experimental).
 
-    When ``state_file`` is supplied, monotonic leaf updates are written atomically
-    (temp file, ``os.fsync``, ``os.replace``, ``0o600``) **before** signature computation.
+    When ``state_file`` or ``counter_hook`` is supplied, monotonic leaf updates are
+    persisted **before** signature computation.
     Operational limit: VM snapshot rollbacks or disk backup restores revert ``state_file``
-    alongside host state unless backed by hardware NV/TPM NV monotonic counters.
+    alongside host state unless backed by hardware NV/TPM NV counters via ``counter_hook``.
     """
 
     _W_STEPS = 15  # w = 4 bits -> values 0..15 -> 15 hash steps max
@@ -468,12 +481,13 @@ class MerkleOtsSigner:
         height: int = 3,
         master_seed: Optional[bytes] = None,
         state_file: Optional[Union[str, Path]] = None,
+        counter_hook: Optional[MonotonicCounterHook] = None,
     ) -> None:
         if not (1 <= height <= 10):
             raise ValueError("Merkle height must be between 1 and 10")
-        if master_seed is not None and state_file is None:
+        if master_seed is not None and state_file is None and counter_hook is None:
             raise ValueError(
-                "Refusing deterministic master_seed without persistent state_file "
+                "Refusing deterministic master_seed without persistent state_file or counter_hook "
                 "(prevents one-time leaf reuse across restarts)"
             )
         self.height = height
@@ -483,6 +497,7 @@ class MerkleOtsSigner:
             raise ValueError("master_seed must be at least 16 bytes")
         self._next_leaf = 0
         self._state_file: Optional[Path] = Path(state_file) if state_file is not None else None
+        self._counter_hook: Optional[MonotonicCounterHook] = counter_hook
         self._leaf_hashes: List[bytes] = []
         for idx in range(self.capacity):
             pks = [
@@ -497,6 +512,11 @@ class MerkleOtsSigner:
         ).digest()
         if self._state_file is not None:
             self._load_or_init_state()
+        if self._counter_hook is not None:
+            hook_leaf = int(self._counter_hook.get_counter(self.root.hex()))
+            if hook_leaf < 0:
+                raise ValueError("Invalid negative counter returned by MonotonicCounterHook")
+            self._next_leaf = max(self._next_leaf, hook_leaf)
 
     def _state_tag(self, next_leaf: int) -> str:
         msg = f"{self.root.hex()}:{self.height}:{next_leaf}".encode("utf-8")
@@ -605,7 +625,10 @@ class MerkleOtsSigner:
         if self._next_leaf >= self.capacity:
             raise RuntimeError("Merkle OTS key exhausted; provision a new tree root")
         leaf_idx = self._next_leaf
-        self._next_leaf += 1
+        next_val = leaf_idx + 1
+        self._next_leaf = next_val
+        if self._counter_hook is not None:
+            self._counter_hook.advance_counter(self.root.hex(), next_val)
         self._persist_state()
 
         digits = self._digest_nibbles(message)

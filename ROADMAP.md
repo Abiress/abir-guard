@@ -5,13 +5,13 @@
 
 ---
 
-## Released (`v4.2.0`)
+## Released (`v4.3.0`)
 
-- **Credibility & API Clarity Upgrades:** Focused README around a **"Start Here"** AI-agent vault/MCP workflow; added runtime `FutureWarning` on classical default `Vault()` ahead of the scheduled **`v5.0` Hybrid ML-KEM-1024 + X25519 default switch**; renamed `ZkComplianceProver`/`ZkComplianceVerifier` to `CommitmentComplianceDemo`/`CommitmentComplianceVerifier` (with deprecated aliases); softened watchdog, Laplace timing noise, and domain spec phrasing to honest **experimental** / **inspired-by** labels; switched security reporting to `india@aqdi.world` + GitHub Private Vulnerability Reporting; replaced static CI links on `master` with live workflow badges.
-- **Previously Shipped (`v3.6.0`–`v4.1.0`):** `HSMKeyStore(backend="pkcs11")` + `TPM2Sealer.production_factory`, `./scripts/verify_reproducible_audit.sh`, `NoblePQCProvider` JS FIPS 203/204 + 4-SDK `ML-DSA-87` & `HKDF-SHA384` KAT parity, Go `NewPQCVault` (`crypto/mlkem`) + `circl` ML-DSA-44/65/87, `AbirGuard` cryptographic profiles, Space/Energy/Telecom experimental domain suites (`state_file` persisted Merkle-OTS), `govulncheck` + Syft SPDX SBOM CI gates, 12 research articles, and [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md).
+- **Hybrid Default & MCP/Supply-Chain/Readiness Milestone:** Promoted `Vault()` and `McpServer()` default to **Hybrid `ML-KEM-1024 + X25519` (`use_pq=True`)** with classical public-key HKDF binding and zero-downtime `migrate_ciphertext()`; added signed MCP tool manifests (`ToolManifestRegistry`), description Unicode screening, `SecretBroker` capability tokens, `ServerPolicyEnforcer`, `StdioSandboxRunner`, mandatory HTTP auth with mTLS/OAuth2.1/per-key rate limits/`/metrics`, append-only ML-DSA signed JSONL audit log + CEF/OTLP SIEM exporters, SHA-pinned CI workflows with SLSA provenance + CycloneDX CBOM, `abir-guard scan` / `init` / `protect-file` / `unprotect-file` / `scan-secrets` CLIs, corporate `AdminSsoGuard`, and compliance/air-gapped guides.
+- **Previously Shipped (`v3.6.0`–`v4.2.2`):** `mcp_http` `ThreadingHTTPServer`/timeout/concurrency/`/audit` closure, `shamir.rs` binary base-251 pairs, `Vault` `v2` AAD metadata binding, `KeywordPromptScreen` honest naming + TPR/FPR benchmark, `pqcrypto 0.4.x`+`1.0.x` dual compat, `HSMKeyStore(backend="pkcs11")` + `TPM2Sealer.production_factory`, `./scripts/verify_reproducible_audit.sh`, 4-SDK `ML-DSA-87` & `HKDF-SHA384` KAT parity, and [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md).
 
 ## Next Milestones
 
-1. **`v5.0` Breaking Default Upgrade:** Flip `Vault()` default key establishment from classical X25519 to Hybrid `ML-KEM-1024 + X25519` (`ABIR-GUARD-HYBRID`).
-2. **Accredited Third-Party Cryptographic & Penetration Audit:** Engage an independent security assessor starting with the **Core Vault, KEM lifecycle, and MCP gateway** ([THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md)).
-3. **FN-DSA Tracking & Public Registries:** Track NIST FIPS 206 (`FN-DSA`) and configure automated publishing tokens for PyPI / crates.io / npm / Docker Hub.
+1. **Accredited Third-Party Cryptographic & Penetration Audit:** Engage an independent security assessor starting with the **Core Vault, KEM lifecycle, SecretBroker, and MCP gateway** ([THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md)).
+2. **CMVP FIPS 140-3 Module Boundary & India STQC PQC Evaluation:** Isolate core crypto calls behind an accredited validated C/Rust FIPS module and attach finalized national PQC providers via `PluggableKemProvider`.
+3. **FN-DSA Tracking & Trusted Publishing Environments:** Track NIST FIPS 206 (`FN-DSA`) and finalize OIDC Trusted Publisher environments on PyPI and crates.io.

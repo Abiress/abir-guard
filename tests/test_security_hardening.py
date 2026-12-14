@@ -118,8 +118,10 @@ def test_mcp_http_rejects_public_without_key_and_negative_content_length() -> No
 
 def test_mcp_http_idle_socket_does_not_block_health_and_closes_audit_without_key() -> None:
     """Idle sockets must not block /health, /audit closes without a key, bad JSON is handled."""
-    # 1. Server with NO api_key must refuse /audit with 401
-    open_srv = McpHttpServer(port=0, host="127.0.0.1", api_key=None)
+    # 1. No api_key refused by default; with allow_unauthenticated=True /audit stays 401
+    with pytest.raises(ValueError, match="Mandatory authentication"):
+        McpHttpServer(port=0, host="127.0.0.1", api_key=None)
+    open_srv = McpHttpServer(port=0, host="127.0.0.1", api_key=None, allow_unauthenticated=True)
     open_srv.start(blocking=False)
     try:
         assert open_srv.server is not None
@@ -397,7 +399,7 @@ def test_run_tests_fails_on_mismatched_kem_secrets(monkeypatch) -> None:
 
 
 def test_cli_info_matches_default_vault_encryptor(capsys, monkeypatch) -> None:
-    """Issue 5: info CLI matches default Vault encryptor (no false ML-KEM claim)."""
+    """Issue 5: info CLI matches default v4.3 Vault encryptor honestly across pq/no-pq."""
     import sys
 
     from abir_guard import main
@@ -406,14 +408,18 @@ def test_cli_info_matches_default_vault_encryptor(capsys, monkeypatch) -> None:
     main()
     out = capsys.readouterr().out
     default_vault = Vault()
-    assert default_vault.encryptor.use_pq is False
-    assert "X25519 + HKDF-SHA256 + AES-256-GCM" in out
-    assert "ML-KEM" not in out
+    assert default_vault.encryptor.use_pq is True
+    kem = getattr(default_vault.encryptor, "_kem", None)
+    if kem is not None and getattr(kem, "is_quantum_safe", False):
+        assert "ML-KEM-1024 + X25519 + AES-256-GCM" in out
+    else:
+        assert "X25519 + HKDF-SHA256 + AES-256-GCM" in out
+        assert "ML-KEM" not in out
 
-    # Also verify opt-in PQ Vault round-trip works
-    pq_vault = Vault(use_pq=True, require_pq=False)
-    ct = pq_vault.store("pq-agent", b"pq-secret")
-    assert pq_vault.retrieve("pq-agent", ct) == b"pq-secret"
+    # Explicit classical opt-in round-trip works
+    classical_vault = Vault(use_pq=False)
+    ct = classical_vault.store("classical-agent", b"classical-secret")
+    assert classical_vault.retrieve("classical-agent", ct) == b"classical-secret"
 
 
 def test_mlkem_decapsulate_watchdog_300ms_and_fast_path() -> None:

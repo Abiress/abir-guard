@@ -1,0 +1,13 @@
+{
+  "target": "127.0.0.1 (ThreadingHTTPServer loopback)",
+  "concurrent_workers": 8,
+  "held_idle_sockets": 8,
+  "requests_total": 200,
+  "failures": 0,
+  "wall_seconds": 0.229,
+  "throughput_rps": 872.2,
+  "p50_ms": 8.74,
+  "p95_ms": 11.83,
+  "malformed_inputs_handled": 5,
+  "health_probe_ms": 0.65
+}

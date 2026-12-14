@@ -36,7 +36,7 @@ from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-VERSION = "4.2.2"
+VERSION = "4.3.0"
 DOMAIN = b"Abir-Guard-Hybrid-2026"
 
 # Input validation constants
@@ -274,6 +274,35 @@ __all__ = [
     "hmac_auth",
     "hkdf_derive",
     "pbkdf2_derive",
+    "ToolManifestRegistry",
+    "SignedToolManifest",
+    "RugPullDetectedError",
+    "PolicyDeniedError",
+    "StdioSafetyError",
+    "screen_tool_description",
+    "ToolScreenFinding",
+    "ServerPolicyEnforcer",
+    "StdioSandboxRunner",
+    "SecretBroker",
+    "CapabilityToken",
+    "CapabilityTokenError",
+    "SignedAuditLog",
+    "verify_signed_audit_file",
+    "AdminSsoGuard",
+    "AdminContext",
+    "AdminAccessDenied",
+    "CryptoFinding",
+    "generate_cbom",
+    "render_html_report",
+    "scan_path",
+    "init_local_vault",
+    "protect_file",
+    "unprotect_file",
+    "scan_paths_for_secrets",
+    "PluggableKemProvider",
+    "register_pqc_provider",
+    "get_pqc_provider",
+    "list_pqc_providers",
 ]
 
 
@@ -335,15 +364,21 @@ class HybridEncryptor:
                 recipient_pk = x25519.X25519PublicKey.from_public_bytes(pk_bytes)
                 eph_sk = x25519.X25519PrivateKey.generate()
                 eph_pk = eph_sk.public_key()
+                eph_pk_bytes = eph_pk.public_bytes_raw()
                 raw_shared = eph_sk.exchange(recipient_pk)
+                kem_info = (
+                    b"Abir-Guard-X25519-KEM-v2|" + pk_bytes + eph_pk_bytes
+                    if envelope_version >= 2
+                    else b"kem-shared-secret"
+                )
                 shared_secret = HKDF(
                     algorithm=hashes.SHA256(),
                     length=32,
                     salt=b"Abir-Guard-PQC-2026",
-                    info=b"kem-shared-secret",
+                    info=kem_info,
                     backend=default_backend(),
                 ).derive(raw_shared)
-                kem_ct_b64 = base64.b64encode(eph_pk.public_bytes_raw()).decode()
+                kem_ct_b64 = base64.b64encode(eph_pk_bytes).decode()
 
         hkdf = HKDF(
             algorithm=hashes.SHA256(),
@@ -383,12 +418,18 @@ class HybridEncryptor:
             else:
                 sk = x25519.X25519PrivateKey.from_private_bytes(secret_key)
                 eph_pk = x25519.X25519PublicKey.from_public_bytes(kem_ct)
+                recipient_pk_bytes = sk.public_key().public_bytes_raw()
                 raw_shared = sk.exchange(eph_pk)
+                kem_info = (
+                    b"Abir-Guard-X25519-KEM-v2|" + recipient_pk_bytes + kem_ct
+                    if ciphertext.envelope_version >= 2
+                    else b"kem-shared-secret"
+                )
                 shared_secret = HKDF(
                     algorithm=hashes.SHA256(),
                     length=32,
                     salt=b"Abir-Guard-PQC-2026",
-                    info=b"kem-shared-secret",
+                    info=kem_info,
                     backend=default_backend(),
                 ).derive(raw_shared)
 
@@ -457,45 +498,43 @@ class Vault:
     def __init__(
         self,
         fips_mode: bool = False,
-        use_pq: bool = False,
-        require_pq: bool = False,
+        use_pq: bool = True,
+        require_pq: Optional[bool] = None,
         profile: Optional[str] = None,
     ) -> None:
-        """Initialize an agent memory vault.
+        """Initialize an agent memory vault (v4.3+ Hybrid ML-KEM-1024 + X25519 default).
 
-        Pass ``use_pq=True`` or ``profile="ABIR-GUARD-HYBRID"`` to enable post-quantum
-        key establishment and silence the once-per-process classical-default FutureWarning.
+        Explicit classical opt-in (``use_pq=False``) emits a loud non-quantum-safe
+        warning. Set ``require_pq=True`` or ``profile="ABIR-GUARD-HYBRID"`` to forbid
+        classical fallback when ``pqcrypto`` is unavailable.
         """
         global _CLASSICAL_DEFAULT_WARNED
         self.profile = None
+        resolved_require_pq = False if require_pq is None else require_pq
         if profile is not None:
             from .profiles import ProfileDowngradeError, get_profile
 
             prof = get_profile(profile)
             self.profile = prof
+            use_pq = prof.require_pq
             if prof.require_pq:
-                if profile.upper() != "ABIR-GUARD-STANDARD" and (
-                    use_pq is False and require_pq is False
-                ):
-                    use_pq = True
-                    require_pq = True
-                if not require_pq:
+                if require_pq is False:
                     raise ProfileDowngradeError(
                         f"Profile {prof.profile_id} forbids classical fallback (require_pq=False)"
                     )
+                resolved_require_pq = True
 
         if profile is None and not use_pq and not fips_mode and not _CLASSICAL_DEFAULT_WARNED:
             _CLASSICAL_DEFAULT_WARNED = True
             warnings.warn(
-                "Vault() currently defaults to classical X25519 key establishment; "
-                "pass use_pq=True or profile='ABIR-GUARD-HYBRID' for post-quantum security "
-                "and to silence this warning. Default will switch to hybrid ML-KEM-1024 + "
-                "X25519 in v5.0.",
-                FutureWarning,
+                "Vault(use_pq=False) is classical-only X25519 and is NOT quantum-resistant. "
+                "Omit use_pq=False (or pass profile='ABIR-GUARD-HYBRID') for "
+                "Hybrid ML-KEM-1024 + X25519.",
+                UserWarning,
                 stacklevel=2,
             )
 
-        self.encryptor = HybridEncryptor(use_pq=use_pq, require_pq=require_pq)
+        self.encryptor = HybridEncryptor(use_pq=use_pq, require_pq=resolved_require_pq)
         self.keypairs: Dict[str, KeyPair] = {}
         self.secret_keys: Dict[str, bytes] = {}
         self._key_versions: Dict[str, Dict[int, bytes]] = {}
@@ -795,6 +834,26 @@ class Vault:
         """Verify audit log hasn't been tampered with"""
         return self.audit.verify_integrity()
 
+    def migrate_ciphertext(
+        self,
+        target_vault: "Vault",
+        key_id: str,
+        ciphertext: Ciphertext,
+    ) -> Ciphertext:
+        """Re-encrypt stored ciphertext from this vault into target_vault without downtime."""
+        plaintext = self.retrieve(key_id, ciphertext)
+        try:
+            migrated = target_vault.store(key_id, plaintext)
+            self.audit.log(
+                "migrate_ciphertext",
+                key_id,
+                True,
+                f"v{ciphertext.envelope_version}->v{migrated.envelope_version}",
+            )
+            return migrated
+        finally:
+            del plaintext
+
 
 class McpServer:
     """MCP Protocol Server"""
@@ -802,7 +861,7 @@ class McpServer:
     def __init__(
         self,
         fips_mode: bool = False,
-        use_pq: bool = False,
+        use_pq: bool = True,
         profile: Optional[str] = None,
     ):
         self.vault = Vault(fips_mode=fips_mode, use_pq=use_pq, profile=profile)
@@ -899,11 +958,17 @@ class McpServer:
 
 def main() -> None:
     """CLI entry point"""
+    import argparse
+    import getpass
     import sys
+    from pathlib import Path
 
     if len(sys.argv) < 2:
         print("Usage: abir-guard [command]")
-        print("Commands: demo, info")
+        print(
+            "Commands: demo, info, verify-audit, scan, init, "
+            "protect-file, unprotect-file, scan-secrets"
+        )
         return
 
     command = sys.argv[1]
@@ -912,14 +977,88 @@ def main() -> None:
         demo()
     elif command == "info":
         vault = Vault()
-        kem_desc = (
-            "ML-KEM-1024 + X25519"
-            if getattr(vault.encryptor, "use_pq", False)
-            else "X25519 + HKDF-SHA256"
-        )
+        kem = getattr(vault.encryptor, "_kem", None)
+        is_pq_active = bool(kem is not None and getattr(kem, "is_quantum_safe", False))
+        kem_desc = "ML-KEM-1024 + X25519" if is_pq_active else "X25519 + HKDF-SHA256"
         print(f"Abir-Guard v{VERSION}")
         print("Agent Memory Vault")
         print(f"{kem_desc} + AES-256-GCM")
+    elif command == "verify-audit":
+        from .audit_siem import verify_signed_audit_file
+
+        parser = argparse.ArgumentParser(prog="abir-guard verify-audit")
+        parser.add_argument("log_path", help="Path to append-only signed audit JSONL log")
+        parser.add_argument("--public-key", help="Raw ML-DSA-87 public key file")
+        parser.add_argument("--hmac-key-hex", help="Hex-encoded HMAC verification key")
+        args = parser.parse_args(sys.argv[2:])
+        pk_bytes = Path(args.public_key).read_bytes() if args.public_key else None
+        hmac_bytes = bytes.fromhex(args.hmac_key_hex) if args.hmac_key_hex else None
+        ok, count, msg = verify_signed_audit_file(
+            args.log_path, public_key=pk_bytes, hmac_key=hmac_bytes
+        )
+        print(f"{'PASS' if ok else 'FAIL'} ({count} entries): {msg}")
+        if not ok:
+            sys.exit(1)
+    elif command == "scan":
+        from .crypto_scanner import generate_cbom, render_html_report, scan_path
+
+        parser = argparse.ArgumentParser(prog="abir-guard scan")
+        parser.add_argument("target", help="Codebase or config path to scan")
+        parser.add_argument("--cbom", help="Write CycloneDX 1.6 CBOM JSON to path")
+        parser.add_argument("--html", help="Write standalone print-to-PDF HTML report to path")
+        args = parser.parse_args(sys.argv[2:])
+        findings = scan_path(args.target)
+        cbom = generate_cbom(findings, target_name=Path(args.target).name)
+        if args.cbom:
+            Path(args.cbom).write_text(json.dumps(cbom, indent=2) + "\n", encoding="utf-8")
+        if args.html:
+            Path(args.html).write_text(
+                render_html_report(findings, target_name=args.target), encoding="utf-8"
+            )
+        print(f"Scanned {args.target}: {len(findings)} classical/weak algorithm findings.")
+    elif command == "init":
+        from .cli_files import init_local_vault
+
+        parser = argparse.ArgumentParser(prog="abir-guard init")
+        parser.add_argument("--dir", default=".abir-guard", help="Local vault directory")
+        parser.add_argument("--passphrase", help="Passphrase (prompts if omitted)")
+        args = parser.parse_args(sys.argv[2:])
+        pw = args.passphrase or getpass.getpass("Passphrase: ")
+        info = init_local_vault(args.dir, pw)
+        print(f"Initialized local vault: {info['vault_file']}")
+        print(f"Recovery key: {info['recovery_key']}")
+        print(info["warning"])
+    elif command == "protect-file":
+        from .cli_files import protect_file
+
+        parser = argparse.ArgumentParser(prog="abir-guard protect-file")
+        parser.add_argument("input_path")
+        parser.add_argument("output_path")
+        parser.add_argument("--passphrase")
+        args = parser.parse_args(sys.argv[2:])
+        pw = args.passphrase or getpass.getpass("Passphrase: ")
+        res = protect_file(args.input_path, args.output_path, pw)
+        print(f"Protected {args.input_path} -> {res['output']} ({res['mode']})")
+    elif command == "unprotect-file":
+        from .cli_files import unprotect_file
+
+        parser = argparse.ArgumentParser(prog="abir-guard unprotect-file")
+        parser.add_argument("input_path")
+        parser.add_argument("output_path")
+        parser.add_argument("--passphrase")
+        args = parser.parse_args(sys.argv[2:])
+        pw = args.passphrase or getpass.getpass("Passphrase: ")
+        out = unprotect_file(args.input_path, args.output_path, pw)
+        print(f"Restored -> {out}")
+    elif command == "scan-secrets":
+        from .cli_files import scan_paths_for_secrets
+
+        leaks = scan_paths_for_secrets(sys.argv[2:] or ["."])
+        if leaks:
+            for item in leaks:
+                print(f"LEAKED SECRET ({item['kind']}): {item['file']}:{item['line']}")
+            sys.exit(1)
+        print("No plaintext secret leaks detected.")
     else:
         print(f"Unknown command: {command}")
 
@@ -1356,5 +1495,104 @@ def __getattr__(name: str) -> Any:
             "hmac_auth": hmac_auth,
             "hkdf_derive": hkdf_derive,
             "pbkdf2_derive": pbkdf2_derive,
+        }[name]
+    elif name in {
+        "ToolManifestRegistry",
+        "SignedToolManifest",
+        "RugPullDetectedError",
+        "PolicyDeniedError",
+        "StdioSafetyError",
+        "screen_tool_description",
+        "ToolScreenFinding",
+        "ServerPolicyEnforcer",
+        "StdioSandboxRunner",
+    }:
+        from .mcp_security import (
+            PolicyDeniedError,
+            RugPullDetectedError,
+            ServerPolicyEnforcer,
+            SignedToolManifest,
+            StdioSafetyError,
+            StdioSandboxRunner,
+            ToolManifestRegistry,
+            ToolScreenFinding,
+            screen_tool_description,
+        )
+
+        return {
+            "ToolManifestRegistry": ToolManifestRegistry,
+            "SignedToolManifest": SignedToolManifest,
+            "RugPullDetectedError": RugPullDetectedError,
+            "PolicyDeniedError": PolicyDeniedError,
+            "StdioSafetyError": StdioSafetyError,
+            "screen_tool_description": screen_tool_description,
+            "ToolScreenFinding": ToolScreenFinding,
+            "ServerPolicyEnforcer": ServerPolicyEnforcer,
+            "StdioSandboxRunner": StdioSandboxRunner,
+        }[name]
+    elif name in {"SecretBroker", "CapabilityToken", "CapabilityTokenError"}:
+        from .secret_broker import CapabilityToken, CapabilityTokenError, SecretBroker
+
+        return {
+            "SecretBroker": SecretBroker,
+            "CapabilityToken": CapabilityToken,
+            "CapabilityTokenError": CapabilityTokenError,
+        }[name]
+    elif name in {
+        "PluggableKemProvider",
+        "register_pqc_provider",
+        "get_pqc_provider",
+        "list_pqc_providers",
+    }:
+        from .profiles import (
+            PluggableKemProvider,
+            get_pqc_provider,
+            list_pqc_providers,
+            register_pqc_provider,
+        )
+
+        return {
+            "PluggableKemProvider": PluggableKemProvider,
+            "register_pqc_provider": register_pqc_provider,
+            "get_pqc_provider": get_pqc_provider,
+            "list_pqc_providers": list_pqc_providers,
+        }[name]
+    elif name in {"AdminSsoGuard", "AdminContext", "AdminAccessDenied"}:
+        from .admin_sso import AdminAccessDenied, AdminContext, AdminSsoGuard
+
+        return {
+            "AdminSsoGuard": AdminSsoGuard,
+            "AdminContext": AdminContext,
+            "AdminAccessDenied": AdminAccessDenied,
+        }[name]
+    elif name in {"CryptoFinding", "generate_cbom", "render_html_report", "scan_path"}:
+        from .crypto_scanner import CryptoFinding, generate_cbom, render_html_report, scan_path
+
+        return {
+            "CryptoFinding": CryptoFinding,
+            "generate_cbom": generate_cbom,
+            "render_html_report": render_html_report,
+            "scan_path": scan_path,
+        }[name]
+    elif name in {"init_local_vault", "protect_file", "unprotect_file", "scan_paths_for_secrets"}:
+        from .cli_files import (
+            init_local_vault,
+            protect_file,
+            scan_paths_for_secrets,
+            unprotect_file,
+        )
+
+        return {
+            "init_local_vault": init_local_vault,
+            "protect_file": protect_file,
+            "unprotect_file": unprotect_file,
+            "scan_paths_for_secrets": scan_paths_for_secrets,
+        }[name]
+    elif name in {"SignedAuditLog", "verify_signed_audit_file"}:
+        from .audit_siem import SignedAuditLog, verify_signed_audit_file
+
+        return {
+            "SignedAuditLog": SignedAuditLog,
+            "verify_signed_audit_file": verify_signed_audit_file,
         }[name]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

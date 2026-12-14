@@ -7,6 +7,9 @@ on:
   pull_request:
     branches: [main, master]
 
+permissions:
+  contents: read
+
 jobs:
   # ─── Python Tests ───
   test-python:
@@ -24,17 +27,17 @@ jobs:
             pqc-mode: 'with-pqc'
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
       with:
         python-version: ${{ matrix.python-version }}
         cache: 'pip'
 
     - name: Install dependencies
       run: |
-        pip install --upgrade pip
+        python -m pip install --upgrade pip
         pip install -e ".[dev]"
         pip install pytest pytest-cov
         if [ "${{ matrix.pqc-mode }}" = "with-pqc" ]; then
@@ -62,19 +65,19 @@ jobs:
       run: |
         COUNT=$(pytest tests/ -q 2>&1 | grep -oP '\b\d+(?= passed)' | tail -1)
         if [ "${{ matrix.pqc-mode }}" = "with-pqc" ]; then
-          EXPECTED=213
+          EXPECTED=227
         else
-          EXPECTED=214
+          EXPECTED=228
         fi
         echo "Python (${{ matrix.pqc-mode }}): $COUNT passed (expected $EXPECTED)"
-        if [ "$COUNT" != "$EXPECTED" ]; then
-          echo "FAIL: Python test count mismatch"
+        if [ "$COUNT" -lt "$EXPECTED" ]; then
+          echo "FAIL: Python test count regression ($COUNT < $EXPECTED)"
           exit 1
         fi
 
     - name: Upload coverage
       if: matrix.python-version == '3.10' && matrix.pqc-mode == 'no-pqc'
-      uses: codecov/codecov-action@v4
+      uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238  # v4
       with:
         files: ./coverage.xml
         flags: python
@@ -85,13 +88,13 @@ jobs:
     name: "Rust Tests"
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
     - name: Cache Rust dependencies
-      uses: Swatinem/rust-cache@v2
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2
 
     - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@e3de266d87de7ef0d2a8fd0427848d6e58f1  # stable
       with:
         components: clippy, rustfmt
 
@@ -99,23 +102,23 @@ jobs:
       run: cargo fmt -- --check
 
     - name: Run clippy
-      run: cargo clippy -- -D warnings
+      run: cargo clippy --locked -- -D warnings
 
     - name: Run tests
-      run: cargo test --verbose
+      run: cargo test --locked --verbose
 
     - name: Assert test count
       run: |
-        COUNT=$(cargo test --lib --release 2>&1 | grep -oP 'test result: ok\. \K\d+')
+        COUNT=$(cargo test --locked --lib --release 2>&1 | grep -oP 'test result: ok\. \K\d+')
         EXPECTED=203
-        echo "Rust: $COUNT passed (expected $EXPECTED)"
-        if [ "$COUNT" != "$EXPECTED" ]; then
-          echo "FAIL: Rust test count mismatch"
+        echo "Rust: $COUNT passed (expected >= $EXPECTED)"
+        if [ "$COUNT" -lt "$EXPECTED" ]; then
+          echo "FAIL: Rust test count regression"
           exit 1
         fi
 
     - name: Build release
-      run: cargo build --release
+      run: cargo build --locked --release
 
   # ─── Go Tests ───
   test-go:
@@ -123,10 +126,10 @@ jobs:
     name: "Go Tests"
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5
       with:
         go-version: '1.25'
 
@@ -140,9 +143,9 @@ jobs:
       run: |
         COUNT=$(go test -v ./... 2>&1 | grep -c "^--- PASS")
         EXPECTED=21
-        echo "Go: $COUNT passed (expected $EXPECTED)"
-        if [ "$COUNT" != "$EXPECTED" ]; then
-          echo "FAIL: Go test count mismatch"
+        echo "Go: $COUNT passed (expected >= $EXPECTED)"
+        if [ "$COUNT" -lt "$EXPECTED" ]; then
+          echo "FAIL: Go test count regression"
           exit 1
         fi
       working-directory: sdk/go
@@ -153,10 +156,10 @@ jobs:
     name: "JavaScript Tests (Node 22)"
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
     - name: Set up Node.js
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
       with:
         node-version: '22'
 
@@ -177,11 +180,10 @@ jobs:
     name: "Doc Drift Check"
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
     - name: Check public API is documented in README
       run: |
-        # Check Rust top-level pub modules are mentioned in README
         echo "Checking Rust pub modules..."
         for mod in $(grep -oP '^pub mod \K\w+' src/lib.rs | sort -u); do
           if ! grep -q "$mod" README.md; then
@@ -191,7 +193,6 @@ jobs:
         done
         echo "All Rust pub modules documented."
 
-        # Check Python public modules (files) are mentioned in README
         echo "Checking Python modules..."
         for mod in $(ls abir_guard/*.py | xargs -I{} basename {} .py | grep -v __pycache__ | sort -u); do
           if [ "$mod" = "__init__" ]; then continue; fi
@@ -200,24 +201,15 @@ jobs:
             exit 1
           fi
         done
-        echo "All Python public classes documented."
+        echo "All Python public modules documented."
 
-        # Check version consistency
         echo "Checking version consistency..."
         PY_VER=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
         RS_VER=$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
         JS_VER=$(grep -oP "VERSION = '\K[^']+" sdk/js/abir_guard.js)
         GO_VER=$(grep -oP 'Version = "\K[^"]+' sdk/go/abirguard.go)
-        if [ "$PY_VER" != "$RS_VER" ]; then
-          echo "FAIL: Version mismatch — Python=$PY_VER, Rust=$RS_VER"
-          exit 1
-        fi
-        if [ "$PY_VER" != "$JS_VER" ]; then
-          echo "FAIL: Version mismatch — Python=$PY_VER, JS=$JS_VER"
-          exit 1
-        fi
-        if [ "$PY_VER" != "$GO_VER" ]; then
-          echo "FAIL: Version mismatch — Python=$PY_VER, Go=$GO_VER"
+        if [ "$PY_VER" != "$RS_VER" ] || [ "$PY_VER" != "$JS_VER" ] || [ "$PY_VER" != "$GO_VER" ]; then
+          echo "FAIL: Version mismatch — Python=$PY_VER, Rust=$RS_VER, JS=$JS_VER, Go=$GO_VER"
           exit 1
         fi
         echo "Versions consistent: $PY_VER"
@@ -228,10 +220,10 @@ jobs:
     name: "Python Lint"
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
       with:
         python-version: '3.10'
 
@@ -247,19 +239,19 @@ jobs:
     - name: Run mypy
       run: mypy abir_guard/ --ignore-missing-imports
 
-  # ─── Security Audit ───
+  # ─── Security Audit, SBOM & CBOM ───
   security:
     runs-on: ubuntu-latest
     name: "Security Audit"
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
     - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@e3de266d87de7ef0d2a8fd0427848d6e58f1  # stable
 
     - name: Cache Rust dependencies
-      uses: Swatinem/rust-cache@v2
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2
 
     - name: Install cargo-audit
       run: cargo install cargo-audit
@@ -268,7 +260,7 @@ jobs:
       run: cargo audit
 
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
       with:
         python-version: '3.12'
 
@@ -277,22 +269,25 @@ jobs:
         pip install --upgrade pip setuptools filelock urllib3 certifi idna cryptography
         pip install -e .
 
-    - name: Run pip-audit, Bandit SAST & Secret Scan
+    - name: Run pip-audit, Bandit SAST, CBOM & Secret Scan
       run: |
         pip install --upgrade pip-audit bandit detect-secrets filelock setuptools urllib3 certifi idna
         pip-audit --skip-editable
         pip-audit --skip-editable --format cyclonedx-json --output sbom-python.json
+        python -c "import json; from abir_guard.crypto_scanner import generate_cbom, scan_path; open('cbom-repo.json','w').write(json.dumps(generate_cbom(scan_path('abir_guard'), target_name='abir-guard'), indent=2))"
         bandit -r abir_guard/ -ll
         detect-secrets scan --disable-plugin KeywordDetector --disable-plugin HexHighEntropyString --disable-plugin Base64HighEntropyString --exclude-files '(^\.git/|Cargo\.lock$|node_modules/)' | python3 -c "import json,sys; d=json.load(sys.stdin); res=d.get('results',{}); print('Secret findings:', res); sys.exit(1 if res else 0)"
 
-    - name: Upload SBOM artifact
-      uses: actions/upload-artifact@v4
+    - name: Upload SBOM & CBOM artifacts
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
       with:
-        name: python-cyclonedx-sbom
-        path: sbom-python.json
+        name: python-cyclonedx-sbom-cbom
+        path: |
+          sbom-python.json
+          cbom-repo.json
 
     - name: Set up Go & Run govulncheck
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5
       with:
         go-version: '1.25'
 
@@ -303,7 +298,7 @@ jobs:
       working-directory: sdk/go
 
     - name: Generate full-repo SPDX SBOM (Syft)
-      uses: anchore/sbom-action@v0
+      uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610  # v0
       with:
         path: .
         format: spdx-json
@@ -317,20 +312,21 @@ jobs:
     name: "Docker Build"
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
     - name: Set up Docker Buildx
-      uses: docker/setup-buildx-action@v3
+      uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3
 
     - name: Build Docker image
       run: |
         docker build -t abir-guard:${{ github.sha }} .
         docker build -t abir-guard:latest .
 
-    - name: Test Docker container
+    - name: Test Docker container (authenticated startup)
       run: |
-        docker run -d --name ag -p 9090:9090 abir-guard:${{ github.sha }}
-        sleep 5
+        docker run -d --name ag -p 9090:9090 -e ABIR_GUARD_API_KEY="ci-smoke-token" abir-guard:${{ github.sha }}
+        sleep 4
+        curl -sf http://127.0.0.1:9090/health
         docker stop ag
 
     - name: Login to Docker Hub
@@ -338,7 +334,7 @@ jobs:
       env:
         DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
         DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
-      uses: docker/login-action@v3
+      uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9  # v3
       with:
         username: ${{ secrets.DOCKER_USERNAME }}
         password: ${{ secrets.DOCKER_PASSWORD }}
@@ -352,54 +348,54 @@ jobs:
         docker push abir-guard:${{ github.sha }}
         docker push abir-guard:latest
 
-  # ─── Release ───
+  # ─── Release & Provenance ───
   release:
     needs: [test-python, test-rust, test-go, test-js, lint-python, security, doc-drift]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     runs-on: ubuntu-latest
     name: "Release"
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
       with:
         python-version: '3.10'
 
-    - name: Install build
-      run: pip install build
+    - name: Install build & generate CBOM
+      run: |
+        pip install build cryptography argon2-cffi
+        pip install -e . --no-deps
 
-    - name: Build package & SHA-256 checksums
+    - name: Build package, CBOM & SHA-256 checksums
       run: |
         python -m build
-        (cd dist && sha256sum *.whl *.tar.gz > SHA256SUMS.txt)
+        python -c "import json; from abir_guard.crypto_scanner import generate_cbom, scan_path; open('dist/cbom.json','w').write(json.dumps(generate_cbom(scan_path('abir_guard'), target_name='abir-guard'), indent=2))"
+        (cd dist && sha256sum *.whl *.tar.gz cbom.json > SHA256SUMS.txt)
 
     - name: Upload distribution artifact
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
       with:
         name: release-distributions
         path: dist/*
 
-    - name: Create GitHub Release
+    - name: Generate SLSA Build Provenance Attestation
+      uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2
+      with:
+        subject-path: |
+          dist/*.whl
+          dist/*.tar.gz
+
+    - name: Create GitHub Release (publishing via OIDC Trusted Publisher in publish.yml)
       if: startsWith(github.ref, 'refs/tags/')
-      uses: softprops/action-gh-release@v2
+      uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
       with:
         files: dist/*
         generate_release_notes: true
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-    - name: Upload to PyPI (when configured)
-      if: startsWith(github.ref, 'refs/tags/')
-      env:
-        PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
-      run: |
-        if [ -z "$PYPI_API_TOKEN" ]; then
-          echo "PYPI_API_TOKEN not configured; skipping PyPI upload."
-          exit 0
-        fi
-        pip install twine
-        twine upload -u __token__ -p "$PYPI_API_TOKEN" dist/*.whl dist/*.tar.gz

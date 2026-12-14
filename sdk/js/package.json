@@ -1,6 +1,6 @@
 {
   "name": "@aqdi/abir-guard",
-  "version": "4.2.2",
+  "version": "4.3.0",
   "description": "Abir Guard JavaScript/TypeScript SDK for AES-256-GCM agent memory encryption, HKDF-SHA384 hybrid combiners, and MCP tool clients",
   "main": "abir_guard.js",
   "types": "abir_guard.d.ts",

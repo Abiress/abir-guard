@@ -1,0 +1,9 @@
+repos:
+  - repo: local
+    hooks:
+      - id: abir-guard-scan-secrets
+        name: Abir Guard — Block Leaked Secrets & Private Keys
+        entry: abir-guard scan-secrets
+        language: system
+        types: [text]
+        pass_filenames: true
