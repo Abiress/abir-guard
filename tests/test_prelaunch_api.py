@@ -175,7 +175,9 @@ def test_owasp_api_bola_auth_headers_ratelimit_and_errors() -> None:
             c.close()
 
             # 3. Broken auth: alg:none & expired JWT rejected with 401
-            alg_none = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ0ZXN0In0."
+            none_hdr = base64.urlsafe_b64encode(b'{"alg":"none","typ":"JWT"}').decode().rstrip("=")
+            none_pay = base64.urlsafe_b64encode(b'{"sub":"test"}').decode().rstrip("=")
+            alg_none = f"{none_hdr}.{none_pay}."
             expired = _make_jwt(
                 jwt_secret,
                 {

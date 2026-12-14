@@ -273,4 +273,4 @@ tests/test_pentest.py::TestKeyIdInjection::test_validate_key_id_rejects_all_inva
     super().__init__(match=match, check=check)
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-================== 253 passed, 1 skipped, 2 warnings in 5.99s ==================
+================== 253 passed, 1 skipped, 2 warnings in 6.02s ==================

@@ -515,7 +515,9 @@ def test_vault_v2_aad_authenticates_metadata_and_keeps_v1_compat() -> None:
             with pytest.raises((InvalidTag, ValueError)):
                 vault.retrieve("aad-agent", tampered)
         if ct.kem_ciphertext:
-            mutated_kem = "A" + ct.kem_ciphertext[1:]
+            mutated_kem = ("B" if ct.kem_ciphertext.startswith("A") else "A") + ct.kem_ciphertext[
+                1:
+            ]
             with pytest.raises((InvalidTag, ValueError)):
                 vault.retrieve("aad-agent", dataclasses.replace(ct, kem_ciphertext=mutated_kem))
 
