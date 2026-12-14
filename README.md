@@ -546,15 +546,22 @@ const mcp = new AbirGuardMCP({ port: 9090, apiKey: 'your-secret-key' });
 
 Experimental application-layer protocol implementations across Python ([abir_guard/space_satcom.py](abir_guard/space_satcom.py)) and Rust ([src/space_satcom.rs](src/space_satcom.rs)) — **inspired by CCSDS concepts, not validated against formal CCSDS test specifications** (custom schemes requiring independent cryptographic review):
 
-- **SDLS-Style Link Protection (`SdlsSpaceFrameSeal` / `SdlsFrameSealer`)**: Application-layer authenticated `TM`/`TC`/`AOS`/`USLP` frame sealing inspired by CCSDS 355.0-B with a 64-bit sliding anti-replay window.
-- **NatSatCom Beam Handover (`NatSatComBeamHandover` / `BeamHandoverManager`)**: Monotonic-epoch beam handover key derivation and HMAC-SHA256 signed `BeamHandoverTicket` tokens.
-- **Custom Cauchy `GF(256)` Erasure Coding (`Gf256ErasureCodec`)**: Systematic erasure coding over `GF(2^8)` (`0x11d`) across `k + m` shards.
-- **Stateful Merkle-OTS Signing (`MerkleOtsSigner` / `MerkleOtsKeypair`)**: Stateful Winternitz-SHA256 Merkle tree signing. Supports atomic `state_file` (`fsync` + `rename`, HMAC-SHA256) counter persistence before returning a signature, **which still requires hardware NV counters if VM snapshot/backup restores can occur**.
+- **Stateful NIST SP 800-208 LMS / HSS & XMSS Signing (`LmsSigner`/`HssSigner`/`XmssSigner` and Rust `LmsKeypair`/`HssKeypair`/`XmssKeypair`):** Standardized stateful hash-based signature schemes (RFC 8554 `LMOTS_SHA256_N32_W4/W8` + `LMS_SHA256_M32_H5/H10` + 2-level `HssSigner`, and RFC 8391 `XMSS-SHA2_10_256`) for long-life unpatchable spacecraft and ground firmware assets, replacing legacy custom `MerkleOtsSigner` (retained as deprecated alias). Supports atomic `state_file` (`fsync` + `rename`, HMAC-SHA256) and `MonotonicCounterHook` persistence before signing, **and still requires hardware NV counters if VM snapshot/backup restores can occur**.
+- **SDLS-Style Link Protection (`SdlsSpaceFrameSeal` / `SdlsFrameSealer`):** Application-layer authenticated `TM`/`TC`/`AOS`/`USLP` frame sealing inspired by CCSDS 355.0-B with a sliding anti-replay window, SA `rekey()`, `SHA-384` HKDF support, and `HybridKem` bootstrap (`establish_hybrid_session_keys`).
+- **NatSatCom Beam Handover (`NatSatComBeamHandover` / `BeamHandoverManager`):** Monotonic-epoch beam handover key derivation, HMAC-SHA256 tickets, and compromised beam/satellite revocation (`revoke_beam`, `revoke_satellite`).
+- **Custom Cauchy `GF(256)` Erasure Coding (`Gf256ErasureCodec`):** Systematic erasure coding over `GF(2^8)` (`0x11d`) across `k + m` shards.
 
 ```python
-from abir_guard.space_satcom import Gf256ErasureCodec, MerkleOtsSigner, SdlsSpaceFrameSeal
+from abir_guard.space_satcom import (
+    LMS_SHA256_M32_H5,
+    LMOTS_SHA256_N32_W8,
+    Gf256ErasureCodec,
+    HssSigner,
+    LmsSigner,
+    SdlsSpaceFrameSeal,
+)
 
-sealer = SdlsSpaceFrameSeal(b"orbital-session-secret-key-32byte", spi=101)
+sealer = SdlsSpaceFrameSeal(b"orbital-session-secret-key-32byte", spi=101, kdf_hash="sha384")
 frame = sealer.seal_frame(spacecraft_id=42, vcid=1, payload=b"ATTITUDE_HOLD", frame_type="TC")
 cmd = sealer.unseal_frame(frame)
 
@@ -562,18 +569,20 @@ codec = Gf256ErasureCodec(data_shards=4, parity_shards=3)
 shards = codec.encode(b"KA-BAND-KEY-BUNDLE")
 recovered = codec.decode(shards[3:])  # Recovers with 1 data + 3 parity shards
 
-ots = MerkleOtsSigner(height=3)
-sig = ots.sign(b"OBC-FIRMWARE-v3.5.0")
-assert MerkleOtsSigner.verify(b"OBC-FIRMWARE-v3.5.0", sig, ots.root)
+lms = LmsSigner(LMS_SHA256_M32_H5, LMOTS_SHA256_N32_W8)
+sig = lms.sign(b"OBC-FIRMWARE-v4.4")
+assert LmsSigner.verify(b"OBC-FIRMWARE-v4.4", sig, lms.public_key_bytes)
+hss = HssSigner()  # 2-level LMS H5/H5 (1,024 signatures)
+assert HssSigner.verify(b"BOOT-v4.4", hss.sign(b"BOOT-v4.4"), hss.public_key_bytes)
 ```
 
 ### Experimental Domain Modules: Energy, Telecom & Tactical Protocols
 
 Experimental application-layer protocol models across Python ([abir_guard/energy_grid.py](abir_guard/energy_grid.py), [abir_guard/critical_domains.py](abir_guard/critical_domains.py)) and Rust ([src/energy_grid.rs](src/energy_grid.rs), [src/critical_domains.rs](src/critical_domains.rs)) — **not externally validated against formal utility/telecom standards**:
 
-- **Substation Guard (`Iec62351SubstationGuard`)**: ChaCha20-Poly1305 command sealing inspired by IEC 62351 / DNP3-SA with role binding (`PROTECTION_RELAY`, `SCADA_MASTER`, `DER_GATEWAY`, `PMU_SYNCHRO`), monotonic sequences, and `max_age_ms` freshness checks.
+- **Substation Guard (`Iec62351SubstationGuard`) & GOOSE/SV Guard (`GooseSvFrameGuard`):** Authenticated OT command sealing (`ChaCha20-Poly1305` / `AES-256-GCM`, `HKDF-SHA384`, `rotate_session_key()`, reflection-blocking `tx_direction`/`rx_direction`, hybrid ML-KEM session bootstrap) plus sub-millisecond IEC 61850 / IEC 62351-6 `GooseSvFrameGuard` enforcing strict `(st_num, sq_num)` ordering and rejecting spoofed `simulation=True` frames.
 - **DER Private Aggregation (`DerPrivateAggregator`)**: Zero-sum pairwise additive blinding over $Z_{2^{64}}$ so utility feeders obtain exact aggregate smart-meter / solar-inverter totals with SHA-256 commitments without inspecting individual customer readings.
-- **Microgrid Quorum Dispatch (`MicrogridQuorumGuard`)**: Threshold `t`-of-`n` operator approval verification and replay-locked epoch tracking for islanding and black-start switching.
+- **Microgrid Quorum Dispatch (`MicrogridQuorumGuard`)**: Threshold `t`-of-`n` operator approval verification supporting both symmetric HMAC-SHA256 and non-repudiable asymmetric **`ML-DSA-87`** operator public keys with monotonic epoch replay locks.
 
 ```python
 from abir_guard.energy_grid import DerPrivateAggregator, Iec62351SubstationGuard
@@ -591,18 +600,27 @@ assert agg.aggregate(reports, epoch=1) == 5400
 
 Custom application-layer protocol modules needing formal cryptanalytic review:
 
-- **Continuous PQ Double Ratchet (`PqDoubleRatchet`)**: Symmetric HKDF chain stepping combined with asymmetric DH/KEM epoch ratcheting and bounded skipped-key support for autonomous swarms and tactical messaging.
-- **5G/6G/NTN SUCI-PQC (`TelecomSuciPq`)**: Ephemeral X25519 / hybrid ML-KEM subscriber identity concealment (`conceal_supi` / `reveal_supi`) plus slice-isolated key derivation (`eMBB`, `URLLC`, `mMTC`, `NTN`, `V2X`).
+- **Continuous PQ Double Ratchet (`PqDoubleRatchet`)**: Symmetric HKDF chain stepping combined with asymmetric DH and `rekey_pq_epoch()` (`HKDF-SHA384`) post-compromise ratcheting with bounded skipped-key support for autonomous swarms and tactical messaging.
+- **5G/6G/NTN SUCI-PQC & Core Network (`TelecomSuciPq` / `TelecomCoreNetworkGuard`)**: `TelecomSuciPq` defaults to **Hybrid `ML-KEM-1024 + X25519 + HKDF-SHA384`** (`require_pq=True`) with `hn_key_id` binding and Profile-B downgrade rejection, plus slice isolation (`eMBB`, `URLLC`, `mMTC`, `NTN`, `V2X`, `REDCAP`, `AI_RAN`). `TelecomCoreNetworkGuard` adds Serving-Network-bound `K_SEAF`/`K_AMF`/`K_gNB`/`K_NAS` key hierarchy derivation, USIM `SQN` replay gating, `ML-DSA-87` SBA service tokens, and N32-f SEPP inter-PLMN encrypted tunnels.
 - **TESLA Broadcast Auth (`TeslaBroadcastAuth`)**: One-way SHA-256 delayed key-disclosure chains for low-overhead Avionics ADS-B, UAV telemetry, and V2X beacons.
-- **Cipher Agility (`CipherAgilityEngine`)**: Unified AEAD abstraction switching seamlessly between `AES-256-GCM` and `ChaCha20-Poly1305` for constrained RTUs and embedded silicon.
+- **Cipher Agility (`CipherAgilityEngine`)**: Unified AEAD abstraction switching seamlessly between `AES-256-GCM`, `AES-256-GCM-SIV`, and `ChaCha20-Poly1305` for constrained RTUs and embedded silicon.
 
 ```python
-from abir_guard.critical_domains import CipherAgilityEngine, TelecomSuciPq, TeslaBroadcastAuth
+from abir_guard.critical_domains import (
+    CipherAgilityEngine,
+    TelecomCoreNetworkGuard,
+    TelecomSuciPq,
+    TeslaBroadcastAuth,
+)
 
-suci = TelecomSuciPq("mcc404.mnc10.3gppnetwork.org")
+suci = TelecomSuciPq("mcc404.mnc10.3gppnetwork.org")  # Defaults to Hybrid ML-KEM-1024 + X25519
 pk, sk = suci.generate_home_network_keypair()
 concealed = suci.conceal_supi("404100011223344", pk)
 assert suci.reveal_supi(concealed, sk) == "404100011223344"
+
+core = TelecomCoreNetworkGuard("mcc404.mnc10.3gppnetwork.org")
+tok = core.issue_sba_token(subject_nf="nudm", target_nf="nausf", scope="nudm-ueau")
+assert core.verify_sba_token(tok, expected_target_nf="nausf", required_scope="nudm-ueau")
 
 engine = CipherAgilityEngine("CHACHA20-POLY1305")
 env = engine.seal(b"k" * 32, b"rtu-payload", aad=b"plc-zone-2")

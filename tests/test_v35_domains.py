@@ -8,18 +8,30 @@ import time
 import pytest
 
 from abir_guard import (
+    LMOTS_SHA256_N32_W8,
+    LMS_SHA256_M32_H5,
+    XMSS_SHA2_5_256,
+    XMSS_SHA2_10_256,
     CipherAgilityEngine,
     DerPrivateAggregator,
     Gf256ErasureCodec,
+    GooseSvFrameGuard,
+    HssSigner,
     Iec62351SubstationGuard,
+    LmsSignature,
+    LmsSigner,
     MerkleOtsSigner,
     MicrogridQuorumGuard,
     NatSatComBeamHandover,
+    PqcSigner,
     PqDoubleRatchet,
     SdlsSpaceFrameSeal,
+    TelecomCoreNetworkGuard,
     TelecomSuciPq,
     TeslaBroadcastAuth,
     Vault,
+    XmssSignature,
+    XmssSigner,
 )
 
 
@@ -209,3 +221,206 @@ def test_telecom_suci_pq_tesla_and_cipher_agility() -> None:
         eng = CipherAgilityEngine(alg)
         env = eng.seal(key, b"constrain-rtu-payload", aad=b"plc-4")
         assert eng.open(key, env, aad=b"plc-4") == b"constrain-rtu-payload"
+
+
+def test_space_lms_hss_xmss_swap_and_sdls_rekey_revocation(tmp_path) -> None:
+    seed = secrets.token_bytes(32)
+
+    # 1. LMS swap: refuses deterministic master_seed without persistence
+    with pytest.raises(ValueError, match="persistent state_file"):
+        LmsSigner(master_seed=seed)
+
+    # 2. LMS SP 800-208 W8 with atomic state persistence + wire verify + tamper block
+    lms_state = tmp_path / "lms_state.json"
+    lms = LmsSigner(
+        LMS_SHA256_M32_H5,
+        LMOTS_SHA256_N32_W8,
+        master_seed=seed,
+        state_file=lms_state,
+    )
+    sig0 = lms.sign(b"GEO-SAT-FW-v4.4")
+    raw_sig = sig0.to_bytes()
+    assert LmsSigner.verify(b"GEO-SAT-FW-v4.4", raw_sig, lms.public_key_bytes) is True
+    assert LmsSigner.verify(b"GEO-SAT-FW-TAMPER", raw_sig, lms.public_key_bytes) is False
+    parsed = LmsSignature.from_bytes(raw_sig)
+    assert parsed.q == 0
+
+    lms_reload = LmsSigner(
+        LMS_SHA256_M32_H5,
+        LMOTS_SHA256_N32_W8,
+        master_seed=seed,
+        state_file=lms_state,
+    )
+    assert lms_reload.sign(b"next-cmd").q == 1
+
+    # 3. HSS 2-level hierarchy rollover across parent leaves (34 sigs on H5/H5)
+    hss_state = tmp_path / "hss_state.json"
+    hss = HssSigner(master_seed=seed, state_file=hss_state)
+    for i in range(34):
+        hsig = hss.sign(f"PATCH-{i}".encode())
+        assert HssSigner.verify(f"PATCH-{i}".encode(), hsig.to_bytes(), hss.public_key_bytes)
+        assert not HssSigner.verify(b"FORGED", hsig.to_bytes(), hss.public_key_bytes)
+    assert hss._active_child_idx == 1
+    hss_reload = HssSigner(master_seed=seed, state_file=hss_state)
+    assert hss_reload.remaining == 1024 - 34
+
+    # 4. XMSS RFC 8391 (official OID 0x00000001 + lightweight profile)
+    xmss_state = tmp_path / "xmss_state.json"
+    xmss = XmssSigner(XMSS_SHA2_10_256, master_seed=seed, state_file=xmss_state)
+    xsig = xmss.sign(b"LONG-LIFE-KEY-ROOT")
+    xbytes = xsig.to_bytes()
+    assert XmssSignature.from_bytes(xbytes, XMSS_SHA2_10_256).leaf_index == 0
+    assert XmssSigner.verify(b"LONG-LIFE-KEY-ROOT", xbytes, xmss.public_key_bytes) is True
+    assert XmssSigner.verify(b"WRONG", xbytes, xmss.public_key_bytes) is False
+    xmss_fast = XmssSigner(XMSS_SHA2_5_256, master_seed=seed, state_file=tmp_path / "xf.json")
+    assert XmssSigner.verify(b"beacon", xmss_fast.sign(b"beacon"), xmss_fast.public_key_bytes)
+
+    # 5. SDLS SHA-384 rekey + NatSatCom beam/satellite revocation
+    sdls = SdlsSpaceFrameSeal(secrets.token_bytes(32), spi=1, kdf_hash="sha384")
+    f_old = sdls.seal_frame(1, 0, b"PRE-REKEY")
+    assert sdls.rekey(secrets.token_bytes(32)) == 2
+    with pytest.raises(ValueError, match="SPI mismatch"):
+        sdls.unseal_frame(f_old)
+
+    bh = NatSatComBeamHandover(secrets.token_bytes(32), secrets.token_bytes(32), kdf_hash="sha384")
+    t_ok, _ = bh.issue_handover("SAT-9", "B1", "B2", epoch=1)
+    bh.revoke_beam("B2")
+    with pytest.raises(ValueError, match="revoked"):
+        bh.derive_beam_key(t_ok)
+    bh.revoke_satellite("SAT-10")
+    with pytest.raises(ValueError, match="revoked"):
+        bh.issue_handover("SAT-10", "B3", "B4", epoch=1)
+
+
+def test_energy_goose_sv_pqc_quorum_and_substation_rekey_reflection() -> None:
+    # 1. IEC 62351-6 GOOSE/SV strict (st_num, sq_num) ordering + simulation block
+    now = int(time.time() * 1000)
+    goose_tx = GooseSvFrameGuard(b"g" * 32, "SUB01/LLN0$GO$gcb01", app_id=0x0001, max_age_ms=1000)
+    goose_rx = GooseSvFrameGuard(b"g" * 32, "SUB01/LLN0$GO$gcb01", app_id=0x0001, max_age_ms=1000)
+    with pytest.raises(ValueError, match="simulation"):
+        goose_tx.authenticate_frame(1, 0, b"TEST", timestamp_ms=now, simulation=True)
+
+    g1 = goose_tx.authenticate_frame(1, 0, b"STATUS_OK", timestamp_ms=now)
+    g2 = goose_tx.authenticate_frame(1, 1, b"HEARTBEAT", timestamp_ms=now + 10)
+    g3 = goose_tx.authenticate_frame(2, 0, b"TRIP_FAULT", timestamp_ms=now + 20)
+    assert goose_rx.verify_frame(g1, now_ms=now + 5) == b"STATUS_OK"
+    assert goose_rx.verify_frame(g2, now_ms=now + 15) == b"HEARTBEAT"
+    assert goose_rx.verify_frame(g3, now_ms=now + 25) == b"TRIP_FAULT"
+    with pytest.raises(ValueError, match="replay"):
+        goose_rx.verify_frame(g2, now_ms=now + 30)
+
+    # 2. Directional reflection guard + AES-256-GCM + SHA-384 + key_epoch rotation
+    sec = secrets.token_bytes(32)
+    master = Iec62351SubstationGuard(
+        sec,
+        "SUB-HVDC",
+        max_age_ms=1000,
+        cipher="AES-256-GCM",
+        kdf_hash="sha384",
+        tx_direction="MASTER_TO_RELAY",
+        rx_direction="RELAY_TO_MASTER",
+    )
+    relay = Iec62351SubstationGuard(
+        sec,
+        "SUB-HVDC",
+        max_age_ms=1000,
+        cipher="AES-256-GCM",
+        kdf_hash="sha384",
+        tx_direction="RELAY_TO_MASTER",
+        rx_direction="MASTER_TO_RELAY",
+    )
+    cmd = master.seal_command("SCADA_MASTER", b"CLOSE_LINE_2", timestamp_ms=now)
+    with pytest.raises(ValueError, match="Reflection"):
+        master.verify_command(cmd, now_ms=now + 10)
+    assert relay.verify_command(cmd, now_ms=now + 10) == b"CLOSE_LINE_2"
+    assert master.rotate_session_key(secrets.token_bytes(32)) == 2
+    cmd_ep2 = master.seal_command("SCADA_MASTER", b"NEW_KEY", timestamp_ms=now + 20)
+    with pytest.raises(ValueError, match="key_epoch"):
+        relay.verify_command(cmd_ep2, now_ms=now + 25)
+
+    # 3. Asymmetric operator quorum consensus (ML-DSA-87 when pqcrypto is installed)
+    pytest.importorskip("pqcrypto")
+    signer = PqcSigner("ML-DSA-87")
+    pk1, sk1 = signer.generate_keypair()
+    pk2, sk2 = signer.generate_keypair()
+    pk3, _sk3 = signer.generate_keypair()
+    q_pq = MicrogridQuorumGuard(
+        threshold=2,
+        operator_public_keys={"grid-north": pk1, "grid-south": pk2, "grid-west": pk3},
+    )
+    ap1 = q_pq.sign_approval(
+        "grid-north", "HVDC-B", "ISLAND", 50_000, epoch=10, operator_secret_key=sk1
+    )
+    ap2 = q_pq.sign_approval(
+        "grid-south", "HVDC-B", "ISLAND", 50_000, epoch=10, operator_secret_key=sk2
+    )
+    assert q_pq.authorize_dispatch("HVDC-B", "ISLAND", 50_000, 10, [ap1]) is False
+    assert q_pq.authorize_dispatch("HVDC-B", "ISLAND", 50_000, 10, [ap1, ap2]) is True
+    with pytest.raises(ValueError, match="stale"):
+        q_pq.authorize_dispatch("HVDC-B", "ISLAND", 50_000, 9, [ap1, ap2])
+
+
+def test_telecom_core_key_hierarchy_sqn_n32_and_ratchet() -> None:
+    # Core Network Key Hierarchy SN binding, SQN freshness, N32-f, and PQ double-ratchet step
+    k_ausf = secrets.token_bytes(32)
+    h1 = TelecomCoreNetworkGuard.derive_core_keys(
+        k_ausf, "5G:mnc010.mcc404.3gppnetwork.org", "sub-hash-1"
+    )
+    h2 = TelecomCoreNetworkGuard.derive_core_keys(
+        k_ausf, "5G:mnc099.mcc310.3gppnetwork.org", "sub-hash-1"
+    )
+    assert h1.k_seaf != h2.k_seaf and h1.k_amf != h2.k_amf and h1.k_gnb != h2.k_gnb
+
+    home_core = TelecomCoreNetworkGuard("mcc404.mnc10.3gppnetwork.org")
+    home_core.verify_and_advance_sqn("imsi-1", 42)
+    with pytest.raises(ValueError, match="replay"):
+        home_core.verify_and_advance_sqn("imsi-1", 42)
+
+    visited_core = TelecomCoreNetworkGuard("mcc310.mnc410.3gppnetwork.org")
+    roam_sec = secrets.token_bytes(32)
+    env = visited_core.seal_n32_payload(roam_sec, "mcc404.mnc10.3gppnetwork.org", b"SEPP-AUTH")
+    assert home_core.open_n32_payload(roam_sec, env) == b"SEPP-AUTH"
+    with pytest.raises(ValueError, match="replay"):
+        home_core.open_n32_payload(roam_sec, env)
+
+    root = secrets.token_bytes(32)
+    bob = PqDoubleRatchet(root, is_initiator=False)
+    alice = PqDoubleRatchet(root, is_initiator=True, peer_dh_pub=bob.public_key)
+    msg1 = alice.encrypt(b"pre-pq")
+    assert bob.decrypt(msg1) == b"pre-pq"
+    pq_ss = secrets.token_bytes(32)
+    alice.rekey_pq_epoch(pq_ss)
+    bob.rekey_pq_epoch(pq_ss)
+    msg2 = alice.encrypt(b"post-pq")
+    assert bob.decrypt(msg2) == b"post-pq"
+
+
+def test_telecom_pq_suci_downgrade_block_and_sba_mldsa87() -> None:
+    pytest.importorskip("pqcrypto")
+    pq_home = TelecomSuciPq("mcc404.mnc10.3gppnetwork.org", hn_key_id=7)
+    assert pq_home.require_pq is True
+    pk, sk = pq_home.generate_home_network_keypair()
+    suci = pq_home.conceal_supi("404109988776655", pk)
+    assert suci.scheme_id == "SUCI-MLKEM1024-X25519"
+    assert suci.hn_key_id == 7
+    assert pq_home.reveal_supi(suci, sk) == "404109988776655"
+
+    # Blocks Profile B classical downgrade attack on PQ home network
+    classical_ue = TelecomSuciPq("mcc404.mnc10.3gppnetwork.org", require_pq=False)
+    c_pk, _c_sk = classical_ue.generate_home_network_keypair()
+    downgrade_tok = classical_ue.conceal_supi("404109988776655", c_pk)
+    with pytest.raises(ValueError, match="downgrade"):
+        pq_home.reveal_supi(downgrade_tok, sk)
+
+    home_core = TelecomCoreNetworkGuard("mcc404.mnc10.3gppnetwork.org")
+    tok = home_core.issue_sba_token(
+        subject_nf="nudm", target_nf="nausf", scope="nudm-ueau", ttl_seconds=60
+    )
+    assert (
+        home_core.verify_sba_token(tok, expected_target_nf="nausf", required_scope="nudm-ueau")
+        is True
+    )
+    assert (
+        home_core.verify_sba_token(tok, expected_target_nf="namf", required_scope="nudm-ueau")
+        is False
+    )

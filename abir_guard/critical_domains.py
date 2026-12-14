@@ -21,10 +21,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import secrets
 import struct
+import threading
+import time
+import warnings
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple, cast
+from typing import Any, Dict, List, Optional, Tuple, cast
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
@@ -32,14 +36,16 @@ from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESGCMSIV, ChaCha20Poly1305
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-_VALID_SLICES = {"eMBB", "URLLC", "mMTC", "NTN", "V2X"}
+_VALID_SLICES = {"eMBB", "URLLC", "mMTC", "NTN", "V2X", "REDCAP", "AI_RAN"}
 _VALID_CIPHERS = {"AES-256-GCM", "AES-256-GCM-SIV", "CHACHA20-POLY1305"}
 _MAX_RATCHET_SKIP = 64
 
 
-def _hkdf_split(salt: bytes, ikm: bytes, info: bytes) -> Tuple[bytes, bytes]:
+def _hkdf_split(
+    salt: bytes, ikm: bytes, info: bytes, use_sha384: bool = False
+) -> Tuple[bytes, bytes]:
     derived = HKDF(
-        algorithm=hashes.SHA256(),
+        algorithm=hashes.SHA384() if use_sha384 else hashes.SHA256(),
         length=64,
         salt=salt,
         info=info,
@@ -77,6 +83,8 @@ class PqDoubleRatchet:
         self._recv_n = 0
         self._prev_send_n = 0
         self._skipped_keys: Dict[Tuple[bytes, int], bytes] = {}
+        self._pq_epoch_key: bytes = b""
+        self._is_initiator = is_initiator
 
         if is_initiator:
             if peer_dh_pub is None or len(peer_dh_pub) != 32:
@@ -95,6 +103,20 @@ class PqDoubleRatchet:
         next_chain = hmac.new(chain_key, b"\x02", hashlib.sha256).digest()
         return next_chain, msg_key
 
+    def _effective_msg_key(self, msg_key: bytes) -> bytes:
+        if not self._pq_epoch_key:
+            return msg_key
+        return cast(
+            bytes,
+            HKDF(
+                algorithm=hashes.SHA384(),
+                length=32,
+                salt=self._pq_epoch_key,
+                info=b"Abir-Guard-Ratchet-PQ-Msg",
+                backend=default_backend(),
+            ).derive(msg_key),
+        )
+
     def _skip_message_keys(self, until: int) -> None:
         if self._recv_chain is None or self._peer_dh_pub is None:
             return
@@ -102,7 +124,7 @@ class PqDoubleRatchet:
             raise ValueError("Exceeded maximum skipped ratchet message window")
         while self._recv_n < until:
             self._recv_chain, mk = self._kdf_chain(self._recv_chain)
-            self._skipped_keys[(self._peer_dh_pub, self._recv_n)] = mk
+            self._skipped_keys[(self._peer_dh_pub, self._recv_n)] = self._effective_msg_key(mk)
             self._recv_n += 1
 
     def _dh_ratchet_step(self, new_peer_pub: bytes) -> None:
@@ -134,11 +156,12 @@ class PqDoubleRatchet:
                 self._root_key, dh_out, b"Abir-Guard-Ratchet-DH"
             )
         self._send_chain, msg_key = self._kdf_chain(self._send_chain)
+        eff_key = self._effective_msg_key(msg_key)
         n = self._send_n
         self._send_n += 1
         nonce = secrets.token_bytes(12)
         aad = associated_data + self._dh_pub + struct.pack("!II", n, self._prev_send_n)
-        ct = ChaCha20Poly1305(msg_key).encrypt(nonce, plaintext, aad)
+        ct = ChaCha20Poly1305(eff_key).encrypt(nonce, plaintext, aad)
         return RatchetMessage(
             dh_public_key=base64.b64encode(self._dh_pub).decode("ascii"),
             msg_number=n,
@@ -146,6 +169,18 @@ class PqDoubleRatchet:
             nonce=base64.b64encode(nonce).decode("ascii"),
             ciphertext=base64.b64encode(ct).decode("ascii"),
         )
+
+    def rekey_pq_epoch(self, pq_shared_secret: bytes) -> None:
+        """Mix a post-quantum ML-KEM shared secret into all subsequent message keys."""
+        if len(pq_shared_secret) < 16:
+            raise ValueError("pq_shared_secret must be at least 16 bytes")
+        self._pq_epoch_key = HKDF(
+            algorithm=hashes.SHA384(),
+            length=32,
+            salt=self._pq_epoch_key or b"Abir-Guard-Ratchet-PQ-Init",
+            info=b"Abir-Guard-Ratchet-PQ-Epoch",
+            backend=default_backend(),
+        ).derive(pq_shared_secret)
 
     def decrypt(self, msg: RatchetMessage, associated_data: bytes = b"") -> bytes:
         peer_pub = base64.b64decode(msg.dh_public_key)
@@ -166,7 +201,7 @@ class PqDoubleRatchet:
             raise ValueError("Ratchet receive chain uninitialized")
         self._recv_chain, msg_key = self._kdf_chain(self._recv_chain)
         self._recv_n += 1
-        return bytes(ChaCha20Poly1305(msg_key).decrypt(nonce, ct, aad))
+        return bytes(ChaCha20Poly1305(self._effective_msg_key(msg_key)).decrypt(nonce, ct, aad))
 
 
 @dataclass
@@ -179,21 +214,38 @@ class ConcealedSuci:
     kem_ct: Optional[str]
     nonce: str
     ciphertext: str
+    hn_key_id: int = 1
 
 
 class TelecomSuciPq:
-    """5G/6G SUCI-PQC home-network identity concealment and network slice KDF."""
+    """5G/6G SUCI-PQC home-network identity concealment and network slice KDF.
 
-    def __init__(self, home_network_id: str, require_pq: bool = False) -> None:
+    Defaults to ``require_pq=True`` (Hybrid ML-KEM-1024 + X25519 + HKDF-SHA384)
+    and rejects downgrade tokens when ``require_pq=True``. Pass ``require_pq=False``
+    explicitly only for legacy classical 3GPP Profile B interoperability.
+    """
+
+    def __init__(self, home_network_id: str, require_pq: bool = True, hn_key_id: int = 1) -> None:
         if not home_network_id:
             raise ValueError("home_network_id must be non-empty")
+        if hn_key_id < 0 or hn_key_id > 255:
+            raise ValueError("hn_key_id must fit in 8-bit 3GPP Home Network Key ID (0..255)")
         self.home_network_id = home_network_id
         self.require_pq = require_pq
+        self.hn_key_id = hn_key_id
         self._kem = None
         if require_pq:
             from .ml_kem import HybridKem
 
             self._kem = HybridKem(require_pq=True)
+        else:
+            warnings.warn(
+                "TelecomSuciPq(require_pq=False) uses classical X25519 Profile B "
+                "(NOT quantum-safe); use default require_pq=True for Hybrid "
+                "ML-KEM-1024 + X25519.",
+                UserWarning,
+                stacklevel=2,
+            )
 
     def generate_home_network_keypair(self) -> Tuple[bytes, bytes]:
         if self._kem is not None:
@@ -210,21 +262,26 @@ class TelecomSuciPq:
             kem_ct_b64 = base64.b64encode(kem_ct).decode("ascii")
             eph_pk_bytes = b""
             scheme = "SUCI-MLKEM1024-X25519"
+            hash_alg = hashes.SHA384()
+            info = f"Abir-Guard-5G-SUCI-PQC|hnk={self.hn_key_id}".encode("utf-8")
+            aad = f"{self.home_network_id}|{scheme}|hnk={self.hn_key_id}".encode("utf-8")
         else:
             eph_sk = x25519.X25519PrivateKey.generate()
             eph_pk_bytes = eph_sk.public_key().public_bytes_raw()
             shared = eph_sk.exchange(x25519.X25519PublicKey.from_public_bytes(home_public_key))
             scheme = "SUCI-X25519-PROFILE-B"
+            hash_alg = hashes.SHA256()
+            info = b"Abir-Guard-5G-SUCI-PQC"
+            aad = f"{self.home_network_id}|{scheme}".encode("utf-8")
 
         key = HKDF(
-            algorithm=hashes.SHA256(),
+            algorithm=hash_alg,
             length=32,
             salt=self.home_network_id.encode("utf-8"),
-            info=b"Abir-Guard-5G-SUCI-PQC",
+            info=info,
             backend=default_backend(),
         ).derive(shared)
         nonce = secrets.token_bytes(12)
-        aad = f"{self.home_network_id}|{scheme}".encode("utf-8")
         ct = AESGCM(key).encrypt(nonce, supi.encode("utf-8"), aad)
         return ConcealedSuci(
             home_network_id=self.home_network_id,
@@ -233,31 +290,49 @@ class TelecomSuciPq:
             kem_ct=kem_ct_b64,
             nonce=base64.b64encode(nonce).decode("ascii"),
             ciphertext=base64.b64encode(ct).decode("ascii"),
+            hn_key_id=self.hn_key_id,
         )
 
     def reveal_supi(self, suci: ConcealedSuci, home_secret_key: bytes) -> str:
         if suci.home_network_id != self.home_network_id:
             raise ValueError("Home network ID mismatch")
-        if self._kem is not None and suci.kem_ct is not None:
+        if self.require_pq:
+            if (
+                self._kem is None
+                or suci.kem_ct is None
+                or suci.scheme_id != "SUCI-MLKEM1024-X25519"
+            ):
+                raise ValueError("Refusing classical SUCI Profile B downgrade when require_pq=True")
             shared = self._kem.decapsulate(base64.b64decode(suci.kem_ct), home_secret_key)
+            hash_alg = hashes.SHA384()
+            info = f"Abir-Guard-5G-SUCI-PQC|hnk={suci.hn_key_id}".encode("utf-8")
+            aad = f"{self.home_network_id}|{suci.scheme_id}|hnk={suci.hn_key_id}".encode("utf-8")
         else:
+            if suci.kem_ct is not None or suci.scheme_id != "SUCI-X25519-PROFILE-B":
+                raise ValueError(
+                    f"Unsupported SUCI scheme for Profile B instance: {suci.scheme_id}"
+                )
             sk = x25519.X25519PrivateKey.from_private_bytes(home_secret_key)
             eph_pk = x25519.X25519PublicKey.from_public_bytes(base64.b64decode(suci.ephemeral_pk))
             shared = sk.exchange(eph_pk)
+            hash_alg = hashes.SHA256()
+            info = b"Abir-Guard-5G-SUCI-PQC"
+            aad = f"{self.home_network_id}|{suci.scheme_id}".encode("utf-8")
 
         key = HKDF(
-            algorithm=hashes.SHA256(),
+            algorithm=hash_alg,
             length=32,
             salt=self.home_network_id.encode("utf-8"),
-            info=b"Abir-Guard-5G-SUCI-PQC",
+            info=info,
             backend=default_backend(),
         ).derive(shared)
         nonce = base64.b64decode(suci.nonce)
         ct = base64.b64decode(suci.ciphertext)
-        aad = f"{self.home_network_id}|{suci.scheme_id}".encode("utf-8")
         return cast(str, AESGCM(key).decrypt(nonce, ct, aad).decode("utf-8"))
 
-    def derive_slice_key(self, session_secret: bytes, slice_type: str, nssai: str) -> bytes:
+    def derive_slice_key(
+        self, session_secret: bytes, slice_type: str, nssai: str, *, use_sha384: bool = False
+    ) -> bytes:
         if slice_type not in _VALID_SLICES:
             raise ValueError(f"Unsupported 5G/6G slice type: {slice_type}")
         if len(session_secret) < 16 or not nssai:
@@ -265,13 +340,281 @@ class TelecomSuciPq:
         return cast(
             bytes,
             HKDF(
-                algorithm=hashes.SHA256(),
+                algorithm=hashes.SHA384() if (use_sha384 or self.require_pq) else hashes.SHA256(),
                 length=32,
                 salt=b"Abir-Guard-5G-Slice-Isolation",
                 info=f"{self.home_network_id}|{slice_type}|{nssai}".encode("utf-8"),
                 backend=default_backend(),
             ).derive(session_secret),
         )
+
+
+@dataclass
+class CoreKeyHierarchy:
+    """5G/6G Core Network SN-bound key derivation hierarchy (HKDF-SHA384)."""
+
+    serving_network_name: str
+    k_ausf: bytes
+    k_seaf: bytes
+    k_amf: bytes
+    k_gnb: bytes
+    k_nas_int: bytes
+    k_nas_enc: bytes
+
+
+@dataclass
+class SbaServiceToken:
+    """ML-DSA-87 signed 5G/6G Service-Based Architecture (SBA) NF access token."""
+
+    issuer_nf: str
+    subject_nf: str
+    target_nf: str
+    scope: str
+    plmn_id: str
+    exp: int
+    jti: str
+    signature_b64: str
+
+
+@dataclass
+class N32RoamingEnvelope:
+    """SEPP-to-SEPP N32-f encrypted inter-PLMN roaming signaling message."""
+
+    src_plmn: str
+    dst_plmn: str
+    sequence: int
+    nonce_b64: str
+    ciphertext_b64: str
+
+
+class TelecomCoreNetworkGuard:
+    """5G-Advanced / 6G Core Network cryptographic protections (inspired by 3GPP TS 33.501):
+
+    - Serving-Network-bound HKDF-SHA384 key hierarchy (`K_AUSF -> K_SEAF -> K_AMF -> K_gNB / NAS`)
+    - USIM/AuC monotonic Authentication Vector SQN replay gate
+    - ML-DSA-87 signed NRF-to-NF Service-Based Architecture (SBA) OAuth2-like tokens
+    - N32-f SEPP-to-SEPP inter-PLMN AES-256-GCM authenticated & replay-protected tunnels
+    """
+
+    def __init__(self, home_plmn_id: str, max_sqn_delta: int = 2**20) -> None:
+        if not home_plmn_id:
+            raise ValueError("home_plmn_id must be non-empty")
+        if max_sqn_delta < 1:
+            raise ValueError("max_sqn_delta must be >= 1")
+        self.home_plmn_id = home_plmn_id
+        self.max_sqn_delta = max_sqn_delta
+        self._sqn_tracker: Dict[str, int] = {}
+        self._n32_tx_seq: Dict[str, int] = {}
+        self._n32_rx_seq: Dict[str, int] = {}
+        self._lock = threading.RLock()
+        self._sba_signer: Any = None
+        self._nrf_public_key: Optional[bytes] = None
+        self._nrf_secret_key: Optional[bytes] = None
+
+    def _ensure_sba_signer(self) -> Tuple[Any, bytes, bytes]:
+        with self._lock:
+            if self._sba_signer is None:
+                from .pqc_signatures import PqcSigner
+
+                signer = PqcSigner("ML-DSA-87")
+                pk, sk = signer.generate_keypair()
+                self._sba_signer = signer
+                self._nrf_public_key = pk
+                self._nrf_secret_key = sk
+            if self._nrf_public_key is None or self._nrf_secret_key is None:
+                raise RuntimeError("SBA ML-DSA-87 signer keys uninitialized")
+            return self._sba_signer, self._nrf_public_key, self._nrf_secret_key
+
+    @property
+    def nrf_public_key(self) -> bytes:
+        _, pk, _ = self._ensure_sba_signer()
+        return pk
+
+    @staticmethod
+    def derive_core_keys(
+        root_k_ausf: bytes, serving_network_name: str, supi_hash: str
+    ) -> CoreKeyHierarchy:
+        if len(root_k_ausf) < 32:
+            raise ValueError("root_k_ausf must be >= 32 bytes")
+        if not serving_network_name.startswith(("5G:", "6G:")):
+            raise ValueError("serving_network_name must carry '5G:' or '6G:' domain prefix")
+        if not supi_hash:
+            raise ValueError("supi_hash must be non-empty")
+
+        def _kdf(key: bytes, info: bytes) -> bytes:
+            return cast(
+                bytes,
+                HKDF(
+                    algorithm=hashes.SHA384(),
+                    length=32,
+                    salt=b"Abir-Guard-Core-3GPP-PQ-v1",
+                    info=info,
+                    backend=default_backend(),
+                ).derive(key),
+            )
+
+        sn_bytes = serving_network_name.encode("utf-8")
+        k_seaf = _kdf(root_k_ausf, b"K_SEAF|" + sn_bytes)
+        k_amf = _kdf(k_seaf, b"K_AMF|" + supi_hash.encode("utf-8") + b"|" + sn_bytes)
+        k_gnb = _kdf(k_amf, b"K_gNB|" + sn_bytes)
+        k_nas_int = _kdf(k_amf, b"K_NAS_INT|" + sn_bytes)
+        k_nas_enc = _kdf(k_amf, b"K_NAS_ENC|" + sn_bytes)
+        return CoreKeyHierarchy(
+            serving_network_name=serving_network_name,
+            k_ausf=root_k_ausf,
+            k_seaf=k_seaf,
+            k_amf=k_amf,
+            k_gnb=k_gnb,
+            k_nas_int=k_nas_int,
+            k_nas_enc=k_nas_enc,
+        )
+
+    def verify_and_advance_sqn(self, subscriber_id: str, sqn: int) -> None:
+        """Accept strictly increasing Authentication Vector SQNs within bounded delta window."""
+        if not subscriber_id or sqn < 1:
+            raise ValueError("subscriber_id non-empty and sqn >= 1 required")
+        with self._lock:
+            last = self._sqn_tracker.get(subscriber_id, 0)
+            if sqn <= last:
+                raise ValueError(f"USIM/AuC SQN replay rejected: {sqn} <= {last}")
+            if sqn - last > self.max_sqn_delta:
+                raise ValueError("USIM/AuC SQN out-of-sync delta threshold exceeded")
+            self._sqn_tracker[subscriber_id] = sqn
+
+    @staticmethod
+    def _sba_claims_bytes(
+        issuer_nf: str,
+        subject_nf: str,
+        target_nf: str,
+        scope: str,
+        plmn_id: str,
+        exp: int,
+        jti: str,
+    ) -> bytes:
+        return json.dumps(
+            {
+                "exp": exp,
+                "iss": issuer_nf,
+                "jti": jti,
+                "plmn": plmn_id,
+                "scope": scope,
+                "sub": subject_nf,
+                "aud": target_nf,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+
+    def issue_sba_token(
+        self,
+        *,
+        subject_nf: str,
+        target_nf: str,
+        scope: str,
+        ttl_seconds: int = 300,
+    ) -> SbaServiceToken:
+        if not subject_nf or not target_nf or not scope or ttl_seconds <= 0:
+            raise ValueError("Invalid SBA token parameters")
+        exp = int(time.time()) + ttl_seconds
+        jti = secrets.token_hex(16)
+        msg = self._sba_claims_bytes(
+            "NRF", subject_nf, target_nf, scope, self.home_plmn_id, exp, jti
+        )
+        signer, _, sk = self._ensure_sba_signer()
+        sig = signer.sign(msg, sk)
+        return SbaServiceToken(
+            issuer_nf="NRF",
+            subject_nf=subject_nf,
+            target_nf=target_nf,
+            scope=scope,
+            plmn_id=self.home_plmn_id,
+            exp=exp,
+            jti=jti,
+            signature_b64=base64.b64encode(sig).decode("ascii"),
+        )
+
+    def verify_sba_token(
+        self,
+        token: SbaServiceToken,
+        *,
+        expected_target_nf: str,
+        required_scope: str,
+        now: Optional[int] = None,
+    ) -> bool:
+        cur = int(time.time()) if now is None else now
+        if token.plmn_id != self.home_plmn_id or token.target_nf != expected_target_nf:
+            return False
+        if token.exp <= cur:
+            return False
+        if set(required_scope.split()) - set(token.scope.split()):
+            return False
+        msg = self._sba_claims_bytes(
+            token.issuer_nf,
+            token.subject_nf,
+            token.target_nf,
+            token.scope,
+            token.plmn_id,
+            token.exp,
+            token.jti,
+        )
+        try:
+            sig = base64.b64decode(token.signature_b64, validate=True)
+        except Exception:
+            return False
+        signer, pk, _ = self._ensure_sba_signer()
+        return bool(signer.verify(msg, sig, pk))
+
+    @staticmethod
+    def _n32_aead_key(roaming_secret: bytes, src_plmn: str, dst_plmn: str) -> bytes:
+        return cast(
+            bytes,
+            HKDF(
+                algorithm=hashes.SHA384(),
+                length=32,
+                salt=b"Abir-Guard-N32f-SEPP-v1",
+                info=f"{src_plmn}->{dst_plmn}".encode("utf-8"),
+                backend=default_backend(),
+            ).derive(roaming_secret),
+        )
+
+    def seal_n32_payload(
+        self, roaming_secret: bytes, dst_plmn: str, payload: bytes
+    ) -> N32RoamingEnvelope:
+        if len(roaming_secret) < 32 or not dst_plmn:
+            raise ValueError("roaming_secret (>=32B) and dst_plmn required")
+        with self._lock:
+            seq = self._n32_tx_seq.get(dst_plmn, 0) + 1
+            self._n32_tx_seq[dst_plmn] = seq
+        key = self._n32_aead_key(roaming_secret, self.home_plmn_id, dst_plmn)
+        nonce = secrets.token_bytes(12)
+        aad = f"N32|{self.home_plmn_id}|{dst_plmn}|{seq}".encode("utf-8")
+        ct = AESGCM(key).encrypt(nonce, payload, aad)
+        return N32RoamingEnvelope(
+            src_plmn=self.home_plmn_id,
+            dst_plmn=dst_plmn,
+            sequence=seq,
+            nonce_b64=base64.b64encode(nonce).decode("ascii"),
+            ciphertext_b64=base64.b64encode(ct).decode("ascii"),
+        )
+
+    def open_n32_payload(self, roaming_secret: bytes, env: N32RoamingEnvelope) -> bytes:
+        if env.dst_plmn != self.home_plmn_id:
+            raise ValueError("N32 roaming destination PLMN mismatch")
+        if len(roaming_secret) < 32 or env.sequence < 1:
+            raise ValueError("Invalid N32 roaming parameters")
+        key = self._n32_aead_key(roaming_secret, env.src_plmn, env.dst_plmn)
+        nonce = base64.b64decode(env.nonce_b64, validate=True)
+        ct = base64.b64decode(env.ciphertext_b64, validate=True)
+        if len(nonce) != 12:
+            raise ValueError("Invalid N32 nonce length")
+        aad = f"N32|{env.src_plmn}|{env.dst_plmn}|{env.sequence}".encode("utf-8")
+        with self._lock:
+            last = self._n32_rx_seq.get(env.src_plmn, 0)
+            if env.sequence <= last:
+                raise ValueError(f"N32 SEPP replay detected from {env.src_plmn}")
+            plaintext = AESGCM(key).decrypt(nonce, ct, aad)
+            self._n32_rx_seq[env.src_plmn] = env.sequence
+            return bytes(plaintext)
 
 
 @dataclass

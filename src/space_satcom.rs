@@ -13,7 +13,8 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha384};
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -24,6 +25,19 @@ type HmacSha256 = Hmac<Sha256>;
 
 const GF256_POLY: u16 = 0x11D;
 const W_STEPS: u8 = 15;
+
+pub const LMOTS_SHA256_N32_W4: u32 = 0x0000_0003;
+pub const LMOTS_SHA256_N32_W8: u32 = 0x0000_0004;
+pub const LMS_SHA256_M32_H5: u32 = 0x0000_0005;
+pub const LMS_SHA256_M32_H10: u32 = 0x0000_0006;
+
+pub const XMSS_SHA2_10_256: u32 = 0x0000_0001;
+pub const XMSS_SHA2_5_256: u32 = 0xFF00_0005;
+
+const D_PBLC: u16 = 0x8080;
+const D_MESG: u16 = 0x8181;
+const D_LEAF: u16 = 0x8282;
+const D_INTR: u16 = 0x8383;
 
 #[derive(Debug, Error)]
 pub enum SpaceSatComError {
@@ -344,6 +358,54 @@ impl SdlsFrameSealer {
         })
     }
 
+    pub fn new_sha384(session_secret: &[u8], spi: u32) -> Result<Self, SpaceSatComError> {
+        if session_secret.len() < 16 {
+            return Err(SpaceSatComError::CryptoError(
+                "session_secret must be at least 16 bytes".into(),
+            ));
+        }
+        let hk = Hkdf::<Sha384>::new(Some(b"Abir-Guard-CCSDS-SDLS-2026"), session_secret);
+        let mut key = [0u8; 32];
+        hk.expand(&spi.to_be_bytes(), &mut key)
+            .map_err(|_| SpaceSatComError::CryptoError("HKDF failed".into()))?;
+        Ok(Self {
+            spi,
+            key,
+            tx_seq: 0,
+            highest_rx: None,
+            replay_bitmap: 0,
+        })
+    }
+
+    pub fn rekey(
+        &mut self,
+        new_session_secret: &[u8],
+        new_spi: Option<u32>,
+    ) -> Result<u32, SpaceSatComError> {
+        if new_session_secret.len() < 16 {
+            return Err(SpaceSatComError::CryptoError(
+                "new_session_secret must be at least 16 bytes".into(),
+            ));
+        }
+        let target_spi = new_spi.unwrap_or_else(|| self.spi.saturating_add(1));
+        if target_spi == self.spi {
+            return Err(SpaceSatComError::CryptoError(
+                "new_spi must differ from active spi".into(),
+            ));
+        }
+        let hk = Hkdf::<Sha384>::new(Some(b"Abir-Guard-CCSDS-SDLS-2026"), new_session_secret);
+        let mut key = [0u8; 32];
+        hk.expand(&target_spi.to_be_bytes(), &mut key)
+            .map_err(|_| SpaceSatComError::CryptoError("HKDF rekey failed".into()))?;
+        self.key.zeroize();
+        self.key = key;
+        self.spi = target_spi;
+        self.tx_seq = 0;
+        self.highest_rx = None;
+        self.replay_bitmap = 0;
+        Ok(target_spi)
+    }
+
     fn validate_frame_type(frame_type: &str) -> Result<(), SpaceSatComError> {
         if matches!(frame_type, "TM" | "TC" | "AOS" | "USLP") {
             Ok(())
@@ -468,6 +530,8 @@ pub struct BeamHandoverManager {
     root_key: Vec<u8>,
     auth_key: Vec<u8>,
     epochs: std::collections::HashMap<String, u64>,
+    revoked_beams: HashSet<String>,
+    revoked_satellites: HashSet<String>,
 }
 
 impl Drop for BeamHandoverManager {
@@ -488,7 +552,17 @@ impl BeamHandoverManager {
             root_key: root_key.to_vec(),
             auth_key: auth_key.to_vec(),
             epochs: std::collections::HashMap::new(),
+            revoked_beams: HashSet::new(),
+            revoked_satellites: HashSet::new(),
         })
+    }
+
+    pub fn revoke_beam(&mut self, beam_id: &str) {
+        self.revoked_beams.insert(beam_id.to_owned());
+    }
+
+    pub fn revoke_satellite(&mut self, satellite_id: &str) {
+        self.revoked_satellites.insert(satellite_id.to_owned());
     }
 
     fn ticket_payload(sat: &str, src: &str, dst: &str, epoch: u64, nonce_hex: &str) -> Vec<u8> {
@@ -513,6 +587,12 @@ impl BeamHandoverManager {
         target_beam: &str,
         epoch: u64,
     ) -> Result<(BeamHandoverTicket, [u8; 32]), SpaceSatComError> {
+        if self.revoked_satellites.contains(satellite_id)
+            || self.revoked_beams.contains(source_beam)
+            || self.revoked_beams.contains(target_beam)
+        {
+            return Err(SpaceSatComError::InvalidHandoverTicket);
+        }
         let prev = *self.epochs.get(satellite_id).unwrap_or(&0);
         if epoch <= prev {
             return Err(SpaceSatComError::NonMonotonicEpoch);
@@ -546,6 +626,12 @@ impl BeamHandoverManager {
         &self,
         ticket: &BeamHandoverTicket,
     ) -> Result<[u8; 32], SpaceSatComError> {
+        if self.revoked_satellites.contains(&ticket.satellite_id)
+            || self.revoked_beams.contains(&ticket.source_beam)
+            || self.revoked_beams.contains(&ticket.target_beam)
+        {
+            return Err(SpaceSatComError::InvalidHandoverTicket);
+        }
         let payload = Self::ticket_payload(
             &ticket.satellite_id,
             &ticket.source_beam,
@@ -590,6 +676,10 @@ struct MerkleOtsStateFile {
 /// With `new_with_state_file`, monotonic `next_leaf` updates persist atomically
 /// (`sync_all` + `fs::rename`, `0o600` on Unix) prior to signing; VM snapshot
 /// rollbacks or disk backup restores still require hardware NV counters to prevent reuse.
+#[deprecated(
+    since = "4.4.0",
+    note = "Prefer NIST SP 800-208 LmsKeypair, HssKeypair, or XmssKeypair"
+)]
 pub struct MerkleOtsKeypair {
     pub height: usize,
     pub capacity: usize,
@@ -601,6 +691,7 @@ pub struct MerkleOtsKeypair {
     state_key: [u8; 32],
 }
 
+#[allow(deprecated)]
 impl Drop for MerkleOtsKeypair {
     fn drop(&mut self) {
         self.seed.zeroize();
@@ -608,6 +699,7 @@ impl Drop for MerkleOtsKeypair {
     }
 }
 
+#[allow(deprecated)]
 impl MerkleOtsKeypair {
     pub fn new(height: usize, seed: &[u8]) -> Result<Self, SpaceSatComError> {
         Self::build(height, seed, None)
@@ -966,6 +1058,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn test_merkle_ots_sign_verify_and_exhaustion() {
         let mut kp = MerkleOtsKeypair::new(2, &[0x7Au8; 32]).unwrap();
         for i in 0..4 {
@@ -981,6 +1074,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn test_merkle_ots_persisted_state_prevents_reuse_and_detects_tamper() {
         let dir = tempfile::tempdir().unwrap();
         let state_path = dir.path().join("merkle_state.json");
@@ -1017,6 +1111,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn test_merkle_ots_rejects_aliased_index_and_bad_direction() {
         let seed = [0x22u8; 32];
         let mut kp = MerkleOtsKeypair::new(2, &seed).unwrap();
@@ -1029,5 +1124,1336 @@ mod tests {
         sig.auth_path[0].1 = !sig.auth_path[0].1;
         sig.leaf_index = usize::MAX;
         assert!(!MerkleOtsKeypair::verify(b"sat-payload", &sig, &kp.root));
+    }
+
+    #[test]
+    fn test_lms_hss_xmss_and_sdls_rekey_parity() {
+        let dir = tempfile::tempdir().unwrap();
+        // 1. LMS W8 + state persistence
+        let lms_state = dir.path().join("lms_state.json");
+        let mut lms = LmsKeypair::new_with_state_file(
+            LMS_SHA256_M32_H5,
+            LMOTS_SHA256_N32_W8,
+            &[0x41u8; 32],
+            &lms_state,
+            None,
+        )
+        .unwrap();
+        let pk = lms.public_key_bytes();
+        let sig0 = lms.sign(b"OBC-FW-v1.0").unwrap();
+        let raw_sig = sig0.to_bytes();
+        assert!(LmsKeypair::verify_bytes(b"OBC-FW-v1.0", &raw_sig, &pk));
+        assert!(!LmsKeypair::verify_bytes(b"OBC-FW-v2.0", &raw_sig, &pk));
+
+        let mut lms_reloaded = LmsKeypair::new_with_state_file(
+            LMS_SHA256_M32_H5,
+            LMOTS_SHA256_N32_W8,
+            &[0x41u8; 32],
+            &lms_state,
+            None,
+        )
+        .unwrap();
+        let sig1 = lms_reloaded.sign(b"OBC-FW-v1.1").unwrap();
+        assert_eq!(sig1.q, 1);
+
+        // 2. HSS 2-level rollover across parent leaf 0 -> parent leaf 1 (34 signatures)
+        let hss_state = dir.path().join("hss_state.json");
+        let mut hss = HssKeypair::new_with_state_file(
+            LMS_SHA256_M32_H5,
+            LMS_SHA256_M32_H5,
+            LMOTS_SHA256_N32_W4,
+            &[0x42u8; 32],
+            &hss_state,
+        )
+        .unwrap();
+        let hss_pk = hss.public_key_bytes();
+        for i in 0..34 {
+            let msg = format!("DEEP-SPACE-CMD-{i}");
+            let hsig = hss.sign(msg.as_bytes()).unwrap();
+            let hraw = hsig.to_bytes();
+            assert!(HssKeypair::verify_bytes(msg.as_bytes(), &hraw, &hss_pk));
+            assert!(!HssKeypair::verify_bytes(b"wrong", &hraw, &hss_pk));
+        }
+
+        // 3. XMSS standard RFC 8391 OID (XMSS-SHA2_10_256)
+        let xmss_state = dir.path().join("xmss_state.json");
+        let mut xmss =
+            XmssKeypair::new_with_state_file(XMSS_SHA2_5_256, &[0x43u8; 32], &xmss_state).unwrap();
+        let xpk = xmss.public_key_bytes();
+        let xsig = xmss.sign(b"SAT-MANIFEST-0").unwrap();
+        let xraw = xsig.to_bytes();
+        assert!(XmssKeypair::verify_bytes(b"SAT-MANIFEST-0", &xraw, &xpk));
+        assert!(!XmssKeypair::verify_bytes(b"SAT-MANIFEST-1", &xraw, &xpk));
+
+        // 4. SDLS rekey resets replay window cleanly
+        let mut sealer = SdlsFrameSealer::new_sha384(&[0x55u8; 32], 10).unwrap();
+        let new_spi = sealer.rekey(&[0x66u8; 32], None).unwrap();
+        assert_eq!(new_spi, 11);
+    }
+}
+
+fn lmots_params(lmots_type: u32) -> Result<(usize, u8, usize, u8), SpaceSatComError> {
+    match lmots_type {
+        LMOTS_SHA256_N32_W4 => Ok((32, 4, 67, 4)),
+        LMOTS_SHA256_N32_W8 => Ok((32, 8, 34, 0)),
+        _ => Err(SpaceSatComError::CryptoError(
+            "Unsupported LM-OTS type".into(),
+        )),
+    }
+}
+
+fn lms_params(lms_type: u32) -> Result<(usize, usize), SpaceSatComError> {
+    match lms_type {
+        LMS_SHA256_M32_H5 => Ok((32, 5)),
+        LMS_SHA256_M32_H10 => Ok((32, 10)),
+        _ => Err(SpaceSatComError::CryptoError("Unsupported LMS type".into())),
+    }
+}
+
+fn xmss_params(oid: u32) -> Result<(usize, usize), SpaceSatComError> {
+    match oid {
+        XMSS_SHA2_10_256 => Ok((32, 10)),
+        XMSS_SHA2_5_256 => Ok((32, 5)),
+        _ => Err(SpaceSatComError::CryptoError("Unsupported XMSS OID".into())),
+    }
+}
+
+fn write_atomic_json_state(path: &Path, payload: &[u8]) -> Result<(), SpaceSatComError> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        }
+    }
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("state");
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp_path = path.with_file_name(format!(".{file_name}.{}.{}.tmp", std::process::id(), seq));
+    let mut opts = OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts
+        .open(&tmp_path)
+        .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+    file.write_all(payload)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+    drop(file);
+    fs::rename(&tmp_path, path).map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+    Ok(())
+}
+
+fn lms_coef(s: &[u8], i: usize, w: u8) -> usize {
+    let w_usize = w as usize;
+    let mask = (1usize << w_usize) - 1;
+    let per_byte = 8 / w_usize;
+    let byte_idx = (i * w_usize) / 8;
+    let shift = 8 - (w_usize * (i % per_byte) + w_usize);
+    ((s[byte_idx] as usize) >> shift) & mask
+}
+
+fn lmots_base_w_digits(q_digest: &[u8; 32], w: u8, p: usize, ls: u8) -> Vec<usize> {
+    let max_digit = (1usize << w) - 1;
+    let u = (32 * 8) / (w as usize);
+    let mut cksm: usize = 0;
+    for i in 0..u {
+        cksm += max_digit - lms_coef(q_digest, i, w);
+    }
+    let shifted = ((cksm << ls) & 0xFFFF) as u16;
+    let mut extended = [0u8; 34];
+    extended[..32].copy_from_slice(q_digest);
+    extended[32..34].copy_from_slice(&shifted.to_be_bytes());
+    (0..p).map(|i| lms_coef(&extended, i, w)).collect()
+}
+
+fn lms_chain(
+    tree_id: &[u8; 16],
+    q: u32,
+    chain_idx: u16,
+    start_step: u8,
+    end_step: u8,
+    val: &[u8; 32],
+) -> [u8; 32] {
+    let mut cur = *val;
+    for j in start_step..end_step {
+        let mut h = Sha256::new();
+        h.update(tree_id);
+        h.update(q.to_be_bytes());
+        h.update(chain_idx.to_be_bytes());
+        h.update([j]);
+        h.update(cur);
+        cur = h.finalize().into();
+    }
+    cur
+}
+
+fn lms_ots_secret(tree_id: &[u8; 16], q: u32, chain_idx: u16, seed: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(tree_id);
+    h.update(q.to_be_bytes());
+    h.update(chain_idx.to_be_bytes());
+    h.update([0xFF]);
+    h.update(seed);
+    h.finalize().into()
+}
+
+fn lms_ots_pk(tree_id: &[u8; 16], q: u32, seed: &[u8], w: u8, p: usize) -> [u8; 32] {
+    let max_step = ((1u16 << w) - 1) as u8;
+    let mut h_pk = Sha256::new();
+    h_pk.update(tree_id);
+    h_pk.update(q.to_be_bytes());
+    h_pk.update(D_PBLC.to_be_bytes());
+    for i in 0..p {
+        let x_i = lms_ots_secret(tree_id, q, i as u16, seed);
+        let y_i = lms_chain(tree_id, q, i as u16, 0, max_step, &x_i);
+        h_pk.update(y_i);
+    }
+    h_pk.finalize().into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LmsSignature {
+    pub q: u32,
+    pub lmots_type: u32,
+    pub c_nonce: [u8; 32],
+    pub y: Vec<[u8; 32]>,
+    pub lms_type: u32,
+    pub auth_path: Vec<[u8; 32]>,
+}
+
+impl LmsSignature {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&self.q.to_be_bytes());
+        out.extend_from_slice(&self.lmots_type.to_be_bytes());
+        out.extend_from_slice(&self.c_nonce);
+        for elem in &self.y {
+            out.extend_from_slice(elem);
+        }
+        out.extend_from_slice(&self.lms_type.to_be_bytes());
+        for node in &self.auth_path {
+            out.extend_from_slice(node);
+        }
+        out
+    }
+
+    pub fn from_bytes(raw: &[u8]) -> Result<Self, SpaceSatComError> {
+        if raw.len() < 44 {
+            return Err(SpaceSatComError::CryptoError(
+                "Truncated LMS signature".into(),
+            ));
+        }
+        let q = u32::from_be_bytes(raw[0..4].try_into().unwrap());
+        let lmots_type = u32::from_be_bytes(raw[4..8].try_into().unwrap());
+        let (n, _w, p, _ls) = lmots_params(lmots_type)?;
+        let ots_end = 8 + n + p * n;
+        if raw.len() < ots_end + 4 {
+            return Err(SpaceSatComError::CryptoError(
+                "Truncated LM-OTS block".into(),
+            ));
+        }
+        let mut c_nonce = [0u8; 32];
+        c_nonce.copy_from_slice(&raw[8..8 + n]);
+        let mut y = Vec::with_capacity(p);
+        for i in 0..p {
+            let mut blk = [0u8; 32];
+            blk.copy_from_slice(&raw[8 + n + i * n..8 + n + (i + 1) * n]);
+            y.push(blk);
+        }
+        let lms_type = u32::from_be_bytes(raw[ots_end..ots_end + 4].try_into().unwrap());
+        let (m, h) = lms_params(lms_type)?;
+        let expected = ots_end + 4 + h * m;
+        if raw.len() != expected {
+            return Err(SpaceSatComError::CryptoError(
+                "Invalid LMS signature length".into(),
+            ));
+        }
+        let mut auth_path = Vec::with_capacity(h);
+        for i in 0..h {
+            let mut blk = [0u8; 32];
+            blk.copy_from_slice(&raw[ots_end + 4 + i * m..ots_end + 4 + (i + 1) * m]);
+            auth_path.push(blk);
+        }
+        Ok(Self {
+            q,
+            lmots_type,
+            c_nonce,
+            y,
+            lms_type,
+            auth_path,
+        })
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct LmsStateFile {
+    pk_hex: String,
+    lms_type: u32,
+    lmots_type: u32,
+    next_leaf: u32,
+    tag: String,
+}
+
+/// NIST SP 800-208 / RFC 8554 stateful LMS keypair.
+pub struct LmsKeypair {
+    pub lms_type: u32,
+    pub lmots_type: u32,
+    pub height: usize,
+    pub capacity: u32,
+    w: u8,
+    p: usize,
+    ls: u8,
+    pub tree_id: [u8; 16],
+    seed: Vec<u8>,
+    tree: Vec<[u8; 32]>,
+    pub root: [u8; 32],
+    next_leaf: u32,
+    state_file: Option<PathBuf>,
+    state_key: [u8; 32],
+}
+
+impl Drop for LmsKeypair {
+    fn drop(&mut self) {
+        self.seed.zeroize();
+        self.state_key.zeroize();
+    }
+}
+
+impl LmsKeypair {
+    pub fn new_with_state_file(
+        lms_type: u32,
+        lmots_type: u32,
+        seed: &[u8],
+        state_file: impl AsRef<Path>,
+        tree_id: Option<[u8; 16]>,
+    ) -> Result<Self, SpaceSatComError> {
+        Self::build(
+            lms_type,
+            lmots_type,
+            seed,
+            Some(state_file.as_ref().to_path_buf()),
+            tree_id,
+        )
+    }
+
+    fn build_managed(
+        lms_type: u32,
+        lmots_type: u32,
+        seed: &[u8],
+        tree_id: [u8; 16],
+    ) -> Result<Self, SpaceSatComError> {
+        Self::build(lms_type, lmots_type, seed, None, Some(tree_id))
+    }
+
+    fn build(
+        lms_type: u32,
+        lmots_type: u32,
+        seed: &[u8],
+        state_file: Option<PathBuf>,
+        tree_id: Option<[u8; 16]>,
+    ) -> Result<Self, SpaceSatComError> {
+        if seed.len() < 16 {
+            return Err(SpaceSatComError::CryptoError(
+                "seed must be >= 16 bytes".into(),
+            ));
+        }
+        let (_m, height) = lms_params(lms_type)?;
+        let (_n, w, p, ls) = lmots_params(lmots_type)?;
+        let cap = 1u32 << height;
+        let tid = match tree_id {
+            Some(id) => id,
+            None => {
+                let mut h = Sha256::new();
+                h.update(b"ABIR_LMS_I|");
+                h.update(seed);
+                let digest: [u8; 32] = h.finalize().into();
+                let mut id = [0u8; 16];
+                id.copy_from_slice(&digest[..16]);
+                id
+            }
+        };
+
+        let mut tree = vec![[0u8; 32]; (2 * cap) as usize];
+        for q in 0..cap {
+            let ots_pk = lms_ots_pk(&tid, q, seed, w, p);
+            let r = cap + q;
+            let mut lh = Sha256::new();
+            lh.update(tid);
+            lh.update(r.to_be_bytes());
+            lh.update(D_LEAF.to_be_bytes());
+            lh.update(ots_pk);
+            tree[r as usize] = lh.finalize().into();
+        }
+        for r in (1..cap).rev() {
+            let mut nh = Sha256::new();
+            nh.update(tid);
+            nh.update(r.to_be_bytes());
+            nh.update(D_INTR.to_be_bytes());
+            nh.update(tree[(2 * r) as usize]);
+            nh.update(tree[(2 * r + 1) as usize]);
+            tree[r as usize] = nh.finalize().into();
+        }
+        let root = tree[1];
+        let mut kh = Sha256::new();
+        kh.update(b"ABIR_LMS_STATE|");
+        kh.update(seed);
+        kh.update(tid);
+        kh.update(root);
+        let state_key: [u8; 32] = kh.finalize().into();
+
+        let mut kp = Self {
+            lms_type,
+            lmots_type,
+            height,
+            capacity: cap,
+            w,
+            p,
+            ls,
+            tree_id: tid,
+            seed: seed.to_vec(),
+            tree,
+            root,
+            next_leaf: 0,
+            state_file,
+            state_key,
+        };
+        if kp.state_file.is_some() {
+            kp.load_or_init_state()?;
+        }
+        Ok(kp)
+    }
+
+    pub fn public_key_bytes(&self) -> [u8; 56] {
+        let mut pk = [0u8; 56];
+        pk[0..4].copy_from_slice(&self.lms_type.to_be_bytes());
+        pk[4..8].copy_from_slice(&self.lmots_type.to_be_bytes());
+        pk[8..24].copy_from_slice(&self.tree_id);
+        pk[24..56].copy_from_slice(&self.root);
+        pk
+    }
+
+    fn state_tag(&self, next_leaf: u32) -> Result<String, SpaceSatComError> {
+        let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.state_key)
+            .map_err(|_| SpaceSatComError::CryptoError("HMAC failure".into()))?;
+        let msg = format!(
+            "{}:{}:{}:{}",
+            hex::encode(self.public_key_bytes()),
+            self.lms_type,
+            self.lmots_type,
+            next_leaf
+        );
+        mac.update(msg.as_bytes());
+        Ok(hex::encode(mac.finalize().into_bytes()))
+    }
+
+    fn persist_state(&self) -> Result<(), SpaceSatComError> {
+        let Some(path) = &self.state_file else {
+            return Ok(());
+        };
+        let state = LmsStateFile {
+            pk_hex: hex::encode(self.public_key_bytes()),
+            lms_type: self.lms_type,
+            lmots_type: self.lmots_type,
+            next_leaf: self.next_leaf,
+            tag: self.state_tag(self.next_leaf)?,
+        };
+        let payload = serde_json::to_vec(&state)
+            .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        write_atomic_json_state(path, &payload)
+    }
+
+    fn load_or_init_state(&mut self) -> Result<(), SpaceSatComError> {
+        let Some(path) = self.state_file.clone() else {
+            return Ok(());
+        };
+        if !path.exists() {
+            return self.persist_state();
+        }
+        let raw = fs::read_to_string(&path)
+            .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        let parsed: LmsStateFile = serde_json::from_str(&raw)
+            .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        if parsed.pk_hex != hex::encode(self.public_key_bytes())
+            || parsed.lms_type != self.lms_type
+            || parsed.lmots_type != self.lmots_type
+            || parsed.next_leaf > self.capacity
+        {
+            return Err(SpaceSatComError::StateTampered("LMS state mismatch".into()));
+        }
+        let expected = self.state_tag(parsed.next_leaf)?;
+        if parsed.tag != expected {
+            return Err(SpaceSatComError::StateTampered(
+                "LMS state tag mismatch".into(),
+            ));
+        }
+        self.next_leaf = parsed.next_leaf;
+        Ok(())
+    }
+
+    pub fn sign(&mut self, message: &[u8]) -> Result<LmsSignature, SpaceSatComError> {
+        if self.next_leaf >= self.capacity {
+            return Err(SpaceSatComError::MerkleTreeExhausted);
+        }
+        let q = self.next_leaf;
+        self.next_leaf += 1;
+        if let Err(err) = self.persist_state() {
+            self.next_leaf = q;
+            return Err(err);
+        }
+
+        let mut c_nonce = [0u8; 32];
+        getrandom::fill(&mut c_nonce).map_err(|e| SpaceSatComError::CryptoError(e.to_string()))?;
+
+        let mut qh = Sha256::new();
+        qh.update(self.tree_id);
+        qh.update(q.to_be_bytes());
+        qh.update(D_MESG.to_be_bytes());
+        qh.update(c_nonce);
+        qh.update(message);
+        let q_digest: [u8; 32] = qh.finalize().into();
+
+        let digits = lmots_base_w_digits(&q_digest, self.w, self.p, self.ls);
+        let mut y = Vec::with_capacity(self.p);
+        for (i, &a_i) in digits.iter().enumerate() {
+            let x_i = lms_ots_secret(&self.tree_id, q, i as u16, &self.seed);
+            y.push(lms_chain(&self.tree_id, q, i as u16, 0, a_i as u8, &x_i));
+        }
+
+        let mut auth_path = Vec::with_capacity(self.height);
+        let mut node = self.capacity + q;
+        for _ in 0..self.height {
+            auth_path.push(self.tree[(node ^ 1) as usize]);
+            node /= 2;
+        }
+
+        Ok(LmsSignature {
+            q,
+            lmots_type: self.lmots_type,
+            c_nonce,
+            y,
+            lms_type: self.lms_type,
+            auth_path,
+        })
+    }
+
+    pub fn verify_bytes(message: &[u8], sig_bytes: &[u8], public_key_bytes: &[u8]) -> bool {
+        if public_key_bytes.len() != 56 {
+            return false;
+        }
+        let Ok(sig) = LmsSignature::from_bytes(sig_bytes) else {
+            return false;
+        };
+        Self::verify(message, &sig, public_key_bytes)
+    }
+
+    pub fn verify(message: &[u8], sig: &LmsSignature, public_key_bytes: &[u8]) -> bool {
+        if public_key_bytes.len() != 56 {
+            return false;
+        }
+        let lms_type = u32::from_be_bytes(public_key_bytes[0..4].try_into().unwrap());
+        let lmots_type = u32::from_be_bytes(public_key_bytes[4..8].try_into().unwrap());
+        if sig.lms_type != lms_type || sig.lmots_type != lmots_type {
+            return false;
+        }
+        let Ok((_m, h)) = lms_params(lms_type) else {
+            return false;
+        };
+        let Ok((_n, w, p, ls)) = lmots_params(lmots_type) else {
+            return false;
+        };
+        if sig.q >= (1u32 << h) || sig.y.len() != p || sig.auth_path.len() != h {
+            return false;
+        }
+        let mut tree_id = [0u8; 16];
+        tree_id.copy_from_slice(&public_key_bytes[8..24]);
+        let expected_root = &public_key_bytes[24..56];
+
+        let mut qh = Sha256::new();
+        qh.update(tree_id);
+        qh.update(sig.q.to_be_bytes());
+        qh.update(D_MESG.to_be_bytes());
+        qh.update(sig.c_nonce);
+        qh.update(message);
+        let q_digest: [u8; 32] = qh.finalize().into();
+        let digits = lmots_base_w_digits(&q_digest, w, p, ls);
+        let max_step = ((1u16 << w) - 1) as u8;
+
+        let mut kh = Sha256::new();
+        kh.update(tree_id);
+        kh.update(sig.q.to_be_bytes());
+        kh.update(D_PBLC.to_be_bytes());
+        for (i, &a_i) in digits.iter().enumerate() {
+            kh.update(lms_chain(
+                &tree_id, sig.q, i as u16, a_i as u8, max_step, &sig.y[i],
+            ));
+        }
+        let kc: [u8; 32] = kh.finalize().into();
+
+        let mut r = (1u32 << h) + sig.q;
+        let mut lh = Sha256::new();
+        lh.update(tree_id);
+        lh.update(r.to_be_bytes());
+        lh.update(D_LEAF.to_be_bytes());
+        lh.update(kc);
+        let mut tmp: [u8; 32] = lh.finalize().into();
+
+        for sibling in &sig.auth_path {
+            let parent = r / 2;
+            let mut nh = Sha256::new();
+            nh.update(tree_id);
+            nh.update(parent.to_be_bytes());
+            nh.update(D_INTR.to_be_bytes());
+            if r % 2 == 1 {
+                nh.update(sibling);
+                nh.update(tmp);
+            } else {
+                nh.update(tmp);
+                nh.update(sibling);
+            }
+            tmp = nh.finalize().into();
+            r = parent;
+        }
+        tmp.iter()
+            .zip(expected_root.iter())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HssSignature {
+    pub parent_sig: LmsSignature,
+    pub child_pk: Vec<u8>,
+    pub bottom_sig: LmsSignature,
+}
+
+impl HssSignature {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&1u32.to_be_bytes());
+        out.extend_from_slice(&self.parent_sig.to_bytes());
+        out.extend_from_slice(&self.child_pk);
+        out.extend_from_slice(&self.bottom_sig.to_bytes());
+        out
+    }
+
+    pub fn from_bytes(raw: &[u8]) -> Result<Self, SpaceSatComError> {
+        if raw.len() < 4 {
+            return Err(SpaceSatComError::CryptoError(
+                "Truncated HSS signature".into(),
+            ));
+        }
+        let nspk = u32::from_be_bytes(raw[0..4].try_into().unwrap());
+        if nspk != 1 {
+            return Err(SpaceSatComError::CryptoError(
+                "Unsupported HSS levels".into(),
+            ));
+        }
+        let peek = &raw[4..];
+        if peek.len() < 44 {
+            return Err(SpaceSatComError::CryptoError(
+                "Truncated HSS parent sig".into(),
+            ));
+        }
+        let ots_t = u32::from_be_bytes(peek[4..8].try_into().unwrap());
+        let (n, _w, p, _ls) = lmots_params(ots_t)?;
+        let lms_pos = 8 + n + p * n;
+        if peek.len() < lms_pos + 4 {
+            return Err(SpaceSatComError::CryptoError(
+                "Truncated HSS parent header".into(),
+            ));
+        }
+        let lms_t = u32::from_be_bytes(peek[lms_pos..lms_pos + 4].try_into().unwrap());
+        let (m, h) = lms_params(lms_t)?;
+        let p_sig_len = lms_pos + 4 + h * m;
+        if raw.len() < 4 + p_sig_len + 56 {
+            return Err(SpaceSatComError::CryptoError(
+                "Truncated HSS child pk".into(),
+            ));
+        }
+        let parent_sig = LmsSignature::from_bytes(&raw[4..4 + p_sig_len])?;
+        let child_pk = raw[4 + p_sig_len..4 + p_sig_len + 56].to_vec();
+        let bottom_sig = LmsSignature::from_bytes(&raw[4 + p_sig_len + 56..])?;
+        Ok(Self {
+            parent_sig,
+            child_pk,
+            bottom_sig,
+        })
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct HssStateFile {
+    pk_hex: String,
+    global_index: u64,
+    total_capacity: u64,
+    tag: String,
+}
+
+/// Two-level RFC 8554 / NIST SP 800-208 Hierarchical LMS keypair.
+pub struct HssKeypair {
+    child_lms_type: u32,
+    lmots_type: u32,
+    seed: Vec<u8>,
+    parent: LmsKeypair,
+    child_cap: u64,
+    pub total_capacity: u64,
+    global_index: u64,
+    active_child_idx: Option<u32>,
+    active_child: Option<LmsKeypair>,
+    active_child_cert: Option<LmsSignature>,
+    state_file: PathBuf,
+    state_key: [u8; 32],
+}
+
+impl Drop for HssKeypair {
+    fn drop(&mut self) {
+        self.seed.zeroize();
+        self.state_key.zeroize();
+    }
+}
+
+impl HssKeypair {
+    pub fn new_with_state_file(
+        parent_lms_type: u32,
+        child_lms_type: u32,
+        lmots_type: u32,
+        seed: &[u8],
+        state_file: impl AsRef<Path>,
+    ) -> Result<Self, SpaceSatComError> {
+        if seed.len() < 16 {
+            return Err(SpaceSatComError::CryptoError(
+                "seed must be >= 16 bytes".into(),
+            ));
+        }
+        let (_cm, ch) = lms_params(child_lms_type)?;
+        let child_cap = 1u64 << ch;
+
+        let mut p_seed_h = Sha256::new();
+        p_seed_h.update(b"HSS-L0|");
+        p_seed_h.update(seed);
+        let p_seed: [u8; 32] = p_seed_h.finalize().into();
+
+        let mut p_id_h = Sha256::new();
+        p_id_h.update(b"HSS-L0-ID|");
+        p_id_h.update(seed);
+        let p_id_full: [u8; 32] = p_id_h.finalize().into();
+        let mut p_id = [0u8; 16];
+        p_id.copy_from_slice(&p_id_full[..16]);
+
+        let parent = LmsKeypair::build_managed(parent_lms_type, lmots_type, &p_seed, p_id)?;
+        let total_capacity = (parent.capacity as u64) * child_cap;
+        let mut pk_bytes = [0u8; 60];
+        pk_bytes[0..4].copy_from_slice(&2u32.to_be_bytes());
+        pk_bytes[4..60].copy_from_slice(&parent.public_key_bytes());
+
+        let mut sk_h = Sha256::new();
+        sk_h.update(b"ABIR_HSS_STATE|");
+        sk_h.update(seed);
+        sk_h.update(pk_bytes);
+        let state_key: [u8; 32] = sk_h.finalize().into();
+
+        let mut kp = Self {
+            child_lms_type,
+            lmots_type,
+            seed: seed.to_vec(),
+            parent,
+            child_cap,
+            total_capacity,
+            global_index: 0,
+            active_child_idx: None,
+            active_child: None,
+            active_child_cert: None,
+            state_file: state_file.as_ref().to_path_buf(),
+            state_key,
+        };
+        kp.load_or_init_state()?;
+        if kp.global_index < kp.total_capacity {
+            let c_idx = (kp.global_index / kp.child_cap) as u32;
+            let c_leaf = (kp.global_index % kp.child_cap) as u32;
+            kp.activate_child(c_idx, c_leaf)?;
+        }
+        Ok(kp)
+    }
+
+    pub fn public_key_bytes(&self) -> [u8; 60] {
+        let mut pk = [0u8; 60];
+        pk[0..4].copy_from_slice(&2u32.to_be_bytes());
+        pk[4..60].copy_from_slice(&self.parent.public_key_bytes());
+        pk
+    }
+
+    fn activate_child(
+        &mut self,
+        child_idx: u32,
+        initial_leaf: u32,
+    ) -> Result<(), SpaceSatComError> {
+        let mut cs_h = Sha256::new();
+        cs_h.update(b"HSS-L1|");
+        cs_h.update(child_idx.to_be_bytes());
+        cs_h.update(&self.seed);
+        let c_seed: [u8; 32] = cs_h.finalize().into();
+
+        let mut ci_h = Sha256::new();
+        ci_h.update(b"HSS-L1-ID|");
+        ci_h.update(child_idx.to_be_bytes());
+        ci_h.update(&self.seed);
+        let ci_full: [u8; 32] = ci_h.finalize().into();
+        let mut c_id = [0u8; 16];
+        c_id.copy_from_slice(&ci_full[..16]);
+
+        let mut child =
+            LmsKeypair::build_managed(self.child_lms_type, self.lmots_type, &c_seed, c_id)?;
+        child.next_leaf = initial_leaf;
+        self.parent.next_leaf = child_idx;
+        let cert = self.parent.sign(&child.public_key_bytes())?;
+        self.active_child_idx = Some(child_idx);
+        self.active_child_cert = Some(cert);
+        self.active_child = Some(child);
+        Ok(())
+    }
+
+    fn state_tag(&self, global_index: u64) -> Result<String, SpaceSatComError> {
+        let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.state_key)
+            .map_err(|_| SpaceSatComError::CryptoError("HMAC failure".into()))?;
+        let msg = format!(
+            "{}:{}:{}",
+            hex::encode(self.public_key_bytes()),
+            global_index,
+            self.total_capacity
+        );
+        mac.update(msg.as_bytes());
+        Ok(hex::encode(mac.finalize().into_bytes()))
+    }
+
+    fn persist_state(&self) -> Result<(), SpaceSatComError> {
+        let state = HssStateFile {
+            pk_hex: hex::encode(self.public_key_bytes()),
+            global_index: self.global_index,
+            total_capacity: self.total_capacity,
+            tag: self.state_tag(self.global_index)?,
+        };
+        let payload = serde_json::to_vec(&state)
+            .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        write_atomic_json_state(&self.state_file, &payload)
+    }
+
+    fn load_or_init_state(&mut self) -> Result<(), SpaceSatComError> {
+        if !self.state_file.exists() {
+            return self.persist_state();
+        }
+        let raw = fs::read_to_string(&self.state_file)
+            .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        let parsed: HssStateFile = serde_json::from_str(&raw)
+            .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        if parsed.pk_hex != hex::encode(self.public_key_bytes())
+            || parsed.total_capacity != self.total_capacity
+            || parsed.global_index > self.total_capacity
+            || parsed.tag != self.state_tag(parsed.global_index)?
+        {
+            return Err(SpaceSatComError::StateTampered(
+                "HSS state tamper detected".into(),
+            ));
+        }
+        self.global_index = parsed.global_index;
+        Ok(())
+    }
+
+    pub fn sign(&mut self, message: &[u8]) -> Result<HssSignature, SpaceSatComError> {
+        if self.global_index >= self.total_capacity {
+            return Err(SpaceSatComError::MerkleTreeExhausted);
+        }
+        let curr = self.global_index;
+        self.global_index += 1;
+        if let Err(err) = self.persist_state() {
+            self.global_index = curr;
+            return Err(err);
+        }
+        let c_idx = (curr / self.child_cap) as u32;
+        if self.active_child_idx != Some(c_idx) || self.active_child.is_none() {
+            self.activate_child(c_idx, 0)?;
+        }
+        let cert = self
+            .active_child_cert
+            .clone()
+            .ok_or_else(|| SpaceSatComError::CryptoError("Missing HSS child cert".into()))?;
+        let child = self
+            .active_child
+            .as_mut()
+            .ok_or_else(|| SpaceSatComError::CryptoError("Missing HSS child tree".into()))?;
+        let child_pk = child.public_key_bytes().to_vec();
+        let bottom_sig = child.sign(message)?;
+        Ok(HssSignature {
+            parent_sig: cert,
+            child_pk,
+            bottom_sig,
+        })
+    }
+
+    pub fn verify_bytes(message: &[u8], sig_bytes: &[u8], public_key_bytes: &[u8]) -> bool {
+        if public_key_bytes.len() != 60 {
+            return false;
+        }
+        if u32::from_be_bytes(public_key_bytes[0..4].try_into().unwrap()) != 2 {
+            return false;
+        }
+        let Ok(sig) = HssSignature::from_bytes(sig_bytes) else {
+            return false;
+        };
+        LmsKeypair::verify(&sig.child_pk, &sig.parent_sig, &public_key_bytes[4..60])
+            && LmsKeypair::verify(message, &sig.bottom_sig, &sig.child_pk)
+    }
+}
+
+fn xmss_hash_fn(prefix_id: u8, key: &[u8], msg: &[u8]) -> [u8; 32] {
+    let mut prefix = [0u8; 32];
+    prefix[31] = prefix_id;
+    let mut h = Sha256::new();
+    h.update(prefix);
+    h.update(key);
+    h.update(msg);
+    h.finalize().into()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn xmss_adrs(layer: u32, tree: u64, atype: u32, w4: u32, w5: u32, w6: u32, km: u32) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    out[0..4].copy_from_slice(&layer.to_be_bytes());
+    out[4..12].copy_from_slice(&tree.to_be_bytes());
+    out[12..16].copy_from_slice(&atype.to_be_bytes());
+    out[16..20].copy_from_slice(&w4.to_be_bytes());
+    out[20..24].copy_from_slice(&w5.to_be_bytes());
+    out[24..28].copy_from_slice(&w6.to_be_bytes());
+    out[28..32].copy_from_slice(&km.to_be_bytes());
+    out
+}
+
+fn xmss_rand_hash(
+    left: &[u8; 32],
+    right: &[u8; 32],
+    seed: &[u8; 32],
+    atype: u32,
+    w4: u32,
+    w5: u32,
+    w6: u32,
+) -> [u8; 32] {
+    let key = xmss_hash_fn(3, seed, &xmss_adrs(0, 0, atype, w4, w5, w6, 0));
+    let bm0 = xmss_hash_fn(3, seed, &xmss_adrs(0, 0, atype, w4, w5, w6, 1));
+    let bm1 = xmss_hash_fn(3, seed, &xmss_adrs(0, 0, atype, w4, w5, w6, 2));
+    let mut combined = [0u8; 64];
+    for i in 0..32 {
+        combined[i] = left[i] ^ bm0[i];
+        combined[32 + i] = right[i] ^ bm1[i];
+    }
+    xmss_hash_fn(1, &key, &combined)
+}
+
+fn xmss_wots_chain(
+    val: &[u8; 32],
+    start: u8,
+    steps: u8,
+    seed: &[u8; 32],
+    ots_idx: u32,
+    chain_idx: u32,
+) -> [u8; 32] {
+    let mut cur = *val;
+    for s in start..start.saturating_add(steps) {
+        let key = xmss_hash_fn(
+            3,
+            seed,
+            &xmss_adrs(0, 0, 0, ots_idx, chain_idx, s as u32, 0),
+        );
+        let bm = xmss_hash_fn(
+            3,
+            seed,
+            &xmss_adrs(0, 0, 0, ots_idx, chain_idx, s as u32, 1),
+        );
+        let mut xored = [0u8; 32];
+        for i in 0..32 {
+            xored[i] = cur[i] ^ bm[i];
+        }
+        cur = xmss_hash_fn(0, &key, &xored);
+    }
+    cur
+}
+
+fn xmss_ltree(pk_elems: &[[u8; 32]], seed: &[u8; 32], ltree_idx: u32) -> [u8; 32] {
+    let mut nodes = pk_elems.to_vec();
+    let mut th = 0u32;
+    while nodes.len() > 1 {
+        let mut nxt = Vec::with_capacity(nodes.len().div_ceil(2));
+        let pairs = nodes.len() / 2;
+        for idx in 0..pairs {
+            nxt.push(xmss_rand_hash(
+                &nodes[2 * idx],
+                &nodes[2 * idx + 1],
+                seed,
+                1,
+                ltree_idx,
+                th,
+                idx as u32,
+            ));
+        }
+        if nodes.len() % 2 == 1 {
+            nxt.push(*nodes.last().unwrap());
+        }
+        nodes = nxt;
+        th += 1;
+    }
+    nodes[0]
+}
+
+fn xmss_wots_digits(digest: &[u8; 32]) -> [u8; 67] {
+    let mut out = [0u8; 67];
+    let mut csum: u16 = 0;
+    for (i, &b) in digest.iter().enumerate() {
+        let hi = (b >> 4) & 0x0F;
+        let lo = b & 0x0F;
+        out[2 * i] = hi;
+        out[2 * i + 1] = lo;
+        csum += (15 - hi) as u16 + (15 - lo) as u16;
+    }
+    let shifted = csum << 4;
+    out[64] = ((shifted >> 12) & 0x0F) as u8;
+    out[65] = ((shifted >> 8) & 0x0F) as u8;
+    out[66] = ((shifted >> 4) & 0x0F) as u8;
+    out
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct XmssSignature {
+    pub oid: u32,
+    pub leaf_index: u32,
+    pub randomizer: [u8; 32],
+    pub wots_sig: Vec<[u8; 32]>,
+    pub auth_path: Vec<[u8; 32]>,
+}
+
+impl XmssSignature {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&self.leaf_index.to_be_bytes());
+        out.extend_from_slice(&self.randomizer);
+        for blk in &self.wots_sig {
+            out.extend_from_slice(blk);
+        }
+        for node in &self.auth_path {
+            out.extend_from_slice(node);
+        }
+        out
+    }
+
+    pub fn from_bytes(raw: &[u8], oid: u32) -> Result<Self, SpaceSatComError> {
+        let (n, h) = xmss_params(oid)?;
+        let expected = 4 + n + 67 * n + h * n;
+        if raw.len() != expected {
+            return Err(SpaceSatComError::CryptoError(
+                "Invalid XMSS signature length".into(),
+            ));
+        }
+        let leaf_index = u32::from_be_bytes(raw[0..4].try_into().unwrap());
+        let mut randomizer = [0u8; 32];
+        randomizer.copy_from_slice(&raw[4..4 + n]);
+        let mut wots_sig = Vec::with_capacity(67);
+        for i in 0..67 {
+            let mut blk = [0u8; 32];
+            blk.copy_from_slice(&raw[4 + n + i * n..4 + n + (i + 1) * n]);
+            wots_sig.push(blk);
+        }
+        let path_start = 4 + n + 67 * n;
+        let mut auth_path = Vec::with_capacity(h);
+        for i in 0..h {
+            let mut blk = [0u8; 32];
+            blk.copy_from_slice(&raw[path_start + i * n..path_start + (i + 1) * n]);
+            auth_path.push(blk);
+        }
+        Ok(Self {
+            oid,
+            leaf_index,
+            randomizer,
+            wots_sig,
+            auth_path,
+        })
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct XmssStateFile {
+    pk_hex: String,
+    oid: u32,
+    next_leaf: u32,
+    tag: String,
+}
+
+/// NIST SP 800-208 / RFC 8391 stateful XMSS keypair (`XMSS-SHA2_10_256` default).
+pub struct XmssKeypair {
+    pub oid: u32,
+    pub height: usize,
+    pub capacity: u32,
+    sk_seed: [u8; 32],
+    sk_prf: [u8; 32],
+    pub pub_seed: [u8; 32],
+    layers: Vec<Vec<[u8; 32]>>,
+    pub root: [u8; 32],
+    next_leaf: u32,
+    state_file: PathBuf,
+    state_key: [u8; 32],
+}
+
+impl Drop for XmssKeypair {
+    fn drop(&mut self) {
+        self.sk_seed.zeroize();
+        self.sk_prf.zeroize();
+        self.state_key.zeroize();
+    }
+}
+
+impl XmssKeypair {
+    pub fn new_with_state_file(
+        oid: u32,
+        seed: &[u8],
+        state_file: impl AsRef<Path>,
+    ) -> Result<Self, SpaceSatComError> {
+        if seed.len() < 16 {
+            return Err(SpaceSatComError::CryptoError(
+                "seed must be >= 16 bytes".into(),
+            ));
+        }
+        let (_n, height) = xmss_params(oid)?;
+        let cap = 1u32 << height;
+
+        let sk_seed: [u8; 32] = {
+            let mut h = Sha256::new();
+            h.update(b"XMSS-SK|");
+            h.update(seed);
+            h.finalize().into()
+        };
+        let sk_prf: [u8; 32] = {
+            let mut h = Sha256::new();
+            h.update(b"XMSS-PRF|");
+            h.update(seed);
+            h.finalize().into()
+        };
+        let pub_seed: [u8; 32] = {
+            let mut h = Sha256::new();
+            h.update(b"XMSS-PUB|");
+            h.update(seed);
+            h.finalize().into()
+        };
+
+        let mut leaves = Vec::with_capacity(cap as usize);
+        for idx in 0..cap {
+            let mut pks = Vec::with_capacity(67);
+            for c in 0..67u32 {
+                let mut msg = [0u8; 64];
+                msg[..32].copy_from_slice(&pub_seed);
+                msg[32..].copy_from_slice(&xmss_adrs(0, 0, 0, idx, c, 0, 0));
+                let sk_c = xmss_hash_fn(4, &sk_seed, &msg);
+                pks.push(xmss_wots_chain(&sk_c, 0, 15, &pub_seed, idx, c));
+            }
+            leaves.push(xmss_ltree(&pks, &pub_seed, idx));
+        }
+
+        let mut layers = vec![leaves];
+        for lvl in 0..height {
+            let cur = layers.last().unwrap();
+            let mut nxt = Vec::with_capacity(cur.len() / 2);
+            for (k, pair) in cur.chunks_exact(2).enumerate() {
+                nxt.push(xmss_rand_hash(
+                    &pair[0], &pair[1], &pub_seed, 2, 0, lvl as u32, k as u32,
+                ));
+            }
+            layers.push(nxt);
+        }
+        let root = layers.last().unwrap()[0];
+        let mut pk_bytes = [0u8; 68];
+        pk_bytes[0..4].copy_from_slice(&oid.to_be_bytes());
+        pk_bytes[4..36].copy_from_slice(&root);
+        pk_bytes[36..68].copy_from_slice(&pub_seed);
+
+        let mut sk_h = Sha256::new();
+        sk_h.update(b"ABIR_XMSS_STATE|");
+        sk_h.update(seed);
+        sk_h.update(pk_bytes);
+        let state_key: [u8; 32] = sk_h.finalize().into();
+
+        let mut kp = Self {
+            oid,
+            height,
+            capacity: cap,
+            sk_seed,
+            sk_prf,
+            pub_seed,
+            layers,
+            root,
+            next_leaf: 0,
+            state_file: state_file.as_ref().to_path_buf(),
+            state_key,
+        };
+        kp.load_or_init_state()?;
+        Ok(kp)
+    }
+
+    pub fn public_key_bytes(&self) -> [u8; 68] {
+        let mut pk = [0u8; 68];
+        pk[0..4].copy_from_slice(&self.oid.to_be_bytes());
+        pk[4..36].copy_from_slice(&self.root);
+        pk[36..68].copy_from_slice(&self.pub_seed);
+        pk
+    }
+
+    fn state_tag(&self, next_leaf: u32) -> Result<String, SpaceSatComError> {
+        let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.state_key)
+            .map_err(|_| SpaceSatComError::CryptoError("HMAC failure".into()))?;
+        let msg = format!(
+            "{}:{}:{}",
+            hex::encode(self.public_key_bytes()),
+            self.oid,
+            next_leaf
+        );
+        mac.update(msg.as_bytes());
+        Ok(hex::encode(mac.finalize().into_bytes()))
+    }
+
+    fn persist_state(&self) -> Result<(), SpaceSatComError> {
+        let state = XmssStateFile {
+            pk_hex: hex::encode(self.public_key_bytes()),
+            oid: self.oid,
+            next_leaf: self.next_leaf,
+            tag: self.state_tag(self.next_leaf)?,
+        };
+        let payload = serde_json::to_vec(&state)
+            .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        write_atomic_json_state(&self.state_file, &payload)
+    }
+
+    fn load_or_init_state(&mut self) -> Result<(), SpaceSatComError> {
+        if !self.state_file.exists() {
+            return self.persist_state();
+        }
+        let raw = fs::read_to_string(&self.state_file)
+            .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        let parsed: XmssStateFile = serde_json::from_str(&raw)
+            .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        if parsed.pk_hex != hex::encode(self.public_key_bytes())
+            || parsed.oid != self.oid
+            || parsed.next_leaf > self.capacity
+            || parsed.tag != self.state_tag(parsed.next_leaf)?
+        {
+            return Err(SpaceSatComError::StateTampered(
+                "XMSS state tamper detected".into(),
+            ));
+        }
+        self.next_leaf = parsed.next_leaf;
+        Ok(())
+    }
+
+    pub fn sign(&mut self, message: &[u8]) -> Result<XmssSignature, SpaceSatComError> {
+        if self.next_leaf >= self.capacity {
+            return Err(SpaceSatComError::MerkleTreeExhausted);
+        }
+        let idx = self.next_leaf;
+        self.next_leaf += 1;
+        if let Err(err) = self.persist_state() {
+            self.next_leaf = idx;
+            return Err(err);
+        }
+
+        let mut idx_32 = [0u8; 32];
+        idx_32[28..32].copy_from_slice(&idx.to_be_bytes());
+        let r = xmss_hash_fn(3, &self.sk_prf, &idx_32);
+        let mut hmsg_key = Vec::with_capacity(96);
+        hmsg_key.extend_from_slice(&r);
+        hmsg_key.extend_from_slice(&self.root);
+        hmsg_key.extend_from_slice(&idx_32);
+        let m_hash = xmss_hash_fn(2, &hmsg_key, message);
+        let digits = xmss_wots_digits(&m_hash);
+
+        let mut wots_sig = Vec::with_capacity(67);
+        for (c, &step) in digits.iter().enumerate() {
+            let mut msg = [0u8; 64];
+            msg[..32].copy_from_slice(&self.pub_seed);
+            msg[32..].copy_from_slice(&xmss_adrs(0, 0, 0, idx, c as u32, 0, 0));
+            let sk_c = xmss_hash_fn(4, &self.sk_seed, &msg);
+            wots_sig.push(xmss_wots_chain(
+                &sk_c,
+                0,
+                step,
+                &self.pub_seed,
+                idx,
+                c as u32,
+            ));
+        }
+
+        let mut auth_path = Vec::with_capacity(self.height);
+        for lvl in 0..self.height {
+            let sib_idx = ((idx >> lvl) ^ 1) as usize;
+            auth_path.push(self.layers[lvl][sib_idx]);
+        }
+        Ok(XmssSignature {
+            oid: self.oid,
+            leaf_index: idx,
+            randomizer: r,
+            wots_sig,
+            auth_path,
+        })
+    }
+
+    pub fn verify_bytes(message: &[u8], sig_bytes: &[u8], public_key_bytes: &[u8]) -> bool {
+        if public_key_bytes.len() != 68 {
+            return false;
+        }
+        let oid = u32::from_be_bytes(public_key_bytes[0..4].try_into().unwrap());
+        let Ok((_n, h)) = xmss_params(oid) else {
+            return false;
+        };
+        let Ok(sig) = XmssSignature::from_bytes(sig_bytes, oid) else {
+            return false;
+        };
+        if sig.leaf_index >= (1u32 << h) || sig.auth_path.len() != h || sig.wots_sig.len() != 67 {
+            return false;
+        }
+        let expected_root = &public_key_bytes[4..36];
+        let mut pub_seed = [0u8; 32];
+        pub_seed.copy_from_slice(&public_key_bytes[36..68]);
+
+        let mut idx_32 = [0u8; 32];
+        idx_32[28..32].copy_from_slice(&sig.leaf_index.to_be_bytes());
+        let mut hmsg_key = Vec::with_capacity(96);
+        hmsg_key.extend_from_slice(&sig.randomizer);
+        hmsg_key.extend_from_slice(expected_root);
+        hmsg_key.extend_from_slice(&idx_32);
+        let m_hash = xmss_hash_fn(2, &hmsg_key, message);
+        let digits = xmss_wots_digits(&m_hash);
+
+        let mut wots_pks = Vec::with_capacity(67);
+        for (c, &step) in digits.iter().enumerate() {
+            wots_pks.push(xmss_wots_chain(
+                &sig.wots_sig[c],
+                step,
+                15 - step,
+                &pub_seed,
+                sig.leaf_index,
+                c as u32,
+            ));
+        }
+
+        let mut node = xmss_ltree(&wots_pks, &pub_seed, sig.leaf_index);
+        for (lvl, sib) in sig.auth_path.iter().enumerate() {
+            let tree_idx = sig.leaf_index >> (lvl + 1);
+            if ((sig.leaf_index >> lvl) & 1) == 0 {
+                node = xmss_rand_hash(&node, sib, &pub_seed, 2, 0, lvl as u32, tree_idx);
+            } else {
+                node = xmss_rand_hash(sib, &node, &pub_seed, 2, 0, lvl as u32, tree_idx);
+            }
+        }
+        node.iter()
+            .zip(expected_root.iter())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
     }
 }

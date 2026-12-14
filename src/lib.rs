@@ -74,13 +74,14 @@ pub use blockchain::{
     KeyAnchorError, OnChainVerificationResult, SimulatedContractAnchor, SmartContractAnchor,
 };
 pub use critical_domains::{
-    AeadAlgorithm, AgileEnvelope, CipherAgilityEngine, ConcealedSuci, CriticalDomainError,
-    PqDoubleRatchet, RatchetEnvelope, TelecomSuciPq, TeslaBroadcastAuth, TeslaPacket,
+    AeadAlgorithm, AgileEnvelope, CipherAgilityEngine, ConcealedSuci, ConcealedSuciPq,
+    CoreKeyHierarchy, CriticalDomainError, N32RoamingEnvelope, PqDoubleRatchet, RatchetEnvelope,
+    SbaServiceToken, TelecomCoreNetworkGuard, TelecomSuciPq, TeslaBroadcastAuth, TeslaPacket,
 };
 pub use differential_privacy::{DifferentialEntropyCollector, SpectreMeltdownDefender};
 pub use energy_grid::{
-    BlindedMeterReport, DerPrivateAggregator, DispatchApproval, EnergyGridError,
-    Iec62351SubstationGuard, MicrogridQuorumGuard, SubstationFrame,
+    BlindedMeterReport, DerPrivateAggregator, DispatchApproval, EnergyGridError, GooseSvFrame,
+    GooseSvFrameGuard, Iec62351SubstationGuard, MicrogridQuorumGuard, SubstationFrame,
 };
 pub use entropy_inject::EntropyCollector;
 pub use hashing::{
@@ -114,9 +115,12 @@ pub use quantum_kernel::{
 pub use revocation::{RevocationList, RevocationReason};
 pub use rotation::{KeyMetadata, KeyRotationManager};
 pub use shamir::{reconstruct as shamir_reconstruct, split as shamir_split, Share};
+#[allow(deprecated)]
 pub use space_satcom::{
-    BeamHandoverManager, BeamHandoverTicket, ErasureShard, Gf256ErasureCodec, MerkleOtsKeypair,
-    MerkleOtsSignature, SdlsFrame, SdlsFrameSealer, SpaceSatComError,
+    BeamHandoverManager, BeamHandoverTicket, ErasureShard, Gf256ErasureCodec, HssKeypair,
+    HssSignature, LmsKeypair, LmsSignature, MerkleOtsKeypair, MerkleOtsSignature, SdlsFrame,
+    SdlsFrameSealer, SpaceSatComError, XmssKeypair, XmssSignature, LMOTS_SHA256_N32_W4,
+    LMOTS_SHA256_N32_W8, LMS_SHA256_M32_H10, LMS_SHA256_M32_H5, XMSS_SHA2_10_256, XMSS_SHA2_5_256,
 };
 pub use zero_copy::ZeroCopyVault;
 

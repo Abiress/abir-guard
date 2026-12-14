@@ -6,16 +6,19 @@
 //! black-start/microgrid quorum dispatch authorization.
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use fips204::ml_dsa_87;
+use fips204::traits::{SerDes as DsaSerDes, Signer as DsaSigner, Verifier as DsaVerifier};
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha384};
 use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 use zeroize::Zeroize;
 
 type HmacSha256 = Hmac<Sha256>;
+type HmacSha384 = Hmac<Sha384>;
 
 #[derive(Debug, Error)]
 pub enum EnergyGridError {
@@ -43,15 +46,40 @@ pub struct SubstationFrame {
     pub timestamp_ms: u64,
     pub nonce: String,
     pub ciphertext: String,
+    #[serde(default = "default_epoch")]
+    pub key_epoch: u64,
+    #[serde(default = "default_direction")]
+    pub direction: String,
+}
+
+fn default_epoch() -> u64 {
+    1
+}
+
+fn default_direction() -> String {
+    "BIDI".to_owned()
 }
 
 impl SubstationFrame {
     fn aad(&self) -> Vec<u8> {
-        format!(
-            "{}|{}|{}|{}",
-            self.substation_id, self.role, self.sequence, self.timestamp_ms
-        )
-        .into_bytes()
+        if self.key_epoch == 1 && self.direction == "BIDI" {
+            format!(
+                "{}|{}|{}|{}",
+                self.substation_id, self.role, self.sequence, self.timestamp_ms
+            )
+            .into_bytes()
+        } else {
+            format!(
+                "{}|{}|{}|{}|ep={}|dir={}",
+                self.substation_id,
+                self.role,
+                self.sequence,
+                self.timestamp_ms,
+                self.key_epoch,
+                self.direction
+            )
+            .into_bytes()
+        }
     }
 }
 
@@ -59,6 +87,9 @@ impl SubstationFrame {
 pub struct Iec62351SubstationGuard {
     pub substation_id: String,
     pub max_age_ms: u64,
+    pub key_epoch: u64,
+    pub tx_direction: String,
+    pub rx_direction: String,
     key: [u8; 32],
     tx_seq: u64,
     last_rx_seq: u64,
@@ -88,16 +119,48 @@ impl Iec62351SubstationGuard {
         Ok(Self {
             substation_id: substation_id.to_owned(),
             max_age_ms,
+            key_epoch: 1,
+            tx_direction: "BIDI".to_owned(),
+            rx_direction: "BIDI".to_owned(),
             key,
             tx_seq: 0,
             last_rx_seq: 0,
         })
     }
 
+    pub fn set_directions(&mut self, tx_direction: &str, rx_direction: &str) {
+        self.tx_direction = tx_direction.to_owned();
+        self.rx_direction = rx_direction.to_owned();
+    }
+
+    pub fn rotate_session_key(&mut self, new_update_secret: &[u8]) -> Result<u64, EnergyGridError> {
+        if new_update_secret.len() < 16 {
+            return Err(EnergyGridError::InvalidConfig(
+                "new_update_secret must be >= 16 bytes".into(),
+            ));
+        }
+        self.key_epoch = self.key_epoch.saturating_add(1);
+        let hk = Hkdf::<Sha384>::new(Some(b"Abir-Guard-IEC62351-Grid-2026"), new_update_secret);
+        let mut new_key = [0u8; 32];
+        let info = format!("{}|epoch={}", self.substation_id, self.key_epoch);
+        hk.expand(info.as_bytes(), &mut new_key)
+            .map_err(|_| EnergyGridError::CryptoError("HKDF expand failed".into()))?;
+        self.key.zeroize();
+        self.key = new_key;
+        self.tx_seq = 0;
+        self.last_rx_seq = 0;
+        Ok(self.key_epoch)
+    }
+
     fn validate_role(role: &str) -> Result<(), EnergyGridError> {
         if matches!(
             role,
-            "PROTECTION_RELAY" | "SCADA_MASTER" | "DER_GATEWAY" | "PMU_SYNCHRO"
+            "PROTECTION_RELAY"
+                | "SCADA_MASTER"
+                | "DER_GATEWAY"
+                | "PMU_SYNCHRO"
+                | "RTU_BAY_CONTROLLER"
+                | "SUBSTATION_HMI"
         ) {
             Ok(())
         } else {
@@ -136,6 +199,8 @@ impl Iec62351SubstationGuard {
             timestamp_ms,
             nonce: BASE64.encode(nonce_bytes),
             ciphertext: String::new(),
+            key_epoch: self.key_epoch,
+            direction: self.tx_direction.clone(),
         };
         let aad = frame.aad();
         let unbound = UnboundKey::new(&ring::aead::CHACHA20_POLY1305, &self.key)
@@ -164,6 +229,12 @@ impl Iec62351SubstationGuard {
             return Err(EnergyGridError::SubstationMismatch);
         }
         Self::validate_role(&frame.role)?;
+        if self.rx_direction != "BIDI" && frame.direction != self.rx_direction {
+            return Err(EnergyGridError::ReplayDetected);
+        }
+        if frame.key_epoch != self.key_epoch {
+            return Err(EnergyGridError::ReplayDetected);
+        }
         if now_ms.abs_diff(frame.timestamp_ms) > self.max_age_ms {
             return Err(EnergyGridError::ExpiredFrame);
         }
@@ -195,6 +266,145 @@ impl Iec62351SubstationGuard {
 
         self.last_rx_seq = frame.sequence;
         Ok(plain.to_vec())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GooseSvFrame {
+    pub gocb_ref: String,
+    pub app_id: u16,
+    pub st_num: u64,
+    pub sq_num: u64,
+    pub timestamp_ms: u64,
+    pub simulation: bool,
+    pub payload_b64: String,
+    pub mac_hex: String,
+}
+
+impl GooseSvFrame {
+    fn canonical_bytes(&self) -> Vec<u8> {
+        format!(
+            "GOOSE|{}|0x{:04x}|{}|{}|{}|sim={}|{}",
+            self.gocb_ref,
+            self.app_id,
+            self.st_num,
+            self.sq_num,
+            self.timestamp_ms,
+            u8::from(self.simulation),
+            self.payload_b64
+        )
+        .into_bytes()
+    }
+}
+
+/// IEC 61850 / IEC 62351-6 inspired sub-millisecond GOOSE/SV anti-spoofing guard.
+pub struct GooseSvFrameGuard {
+    pub gocb_ref: String,
+    pub app_id: u16,
+    pub max_age_ms: u64,
+    pub allow_simulation: bool,
+    mac_key: [u8; 32],
+    last_rx_tuple: (u64, u64),
+}
+
+impl Drop for GooseSvFrameGuard {
+    fn drop(&mut self) {
+        self.mac_key.zeroize();
+    }
+}
+
+impl GooseSvFrameGuard {
+    pub fn new(
+        shared_secret: &[u8],
+        gocb_ref: &str,
+        app_id: u16,
+        max_age_ms: u64,
+        allow_simulation: bool,
+    ) -> Result<Self, EnergyGridError> {
+        if shared_secret.len() < 16 || gocb_ref.is_empty() || max_age_ms == 0 {
+            return Err(EnergyGridError::InvalidConfig(
+                "Invalid GOOSE/SV parameters".into(),
+            ));
+        }
+        let hk = Hkdf::<Sha384>::new(Some(b"Abir-Guard-IEC62351-6-GOOSE"), shared_secret);
+        let mut mac_key = [0u8; 32];
+        let info = format!("{gocb_ref}|{app_id}");
+        hk.expand(info.as_bytes(), &mut mac_key)
+            .map_err(|_| EnergyGridError::CryptoError("HKDF failed".into()))?;
+        Ok(Self {
+            gocb_ref: gocb_ref.to_owned(),
+            app_id,
+            max_age_ms,
+            allow_simulation,
+            mac_key,
+            last_rx_tuple: (0, 0),
+        })
+    }
+
+    pub fn authenticate_frame(
+        &self,
+        st_num: u64,
+        sq_num: u64,
+        payload: &[u8],
+        timestamp_ms: u64,
+        simulation: bool,
+    ) -> Result<GooseSvFrame, EnergyGridError> {
+        if st_num == 0 {
+            return Err(EnergyGridError::InvalidConfig("st_num must be >= 1".into()));
+        }
+        if simulation && !self.allow_simulation {
+            return Err(EnergyGridError::InvalidConfig(
+                "Refusing simulation=True GOOSE frame in production mode".into(),
+            ));
+        }
+        let mut frame = GooseSvFrame {
+            gocb_ref: self.gocb_ref.clone(),
+            app_id: self.app_id,
+            st_num,
+            sq_num,
+            timestamp_ms,
+            simulation,
+            payload_b64: BASE64.encode(payload),
+            mac_hex: String::new(),
+        };
+        let mut mac = <HmacSha384 as Mac>::new_from_slice(&self.mac_key)
+            .map_err(|e| EnergyGridError::CryptoError(e.to_string()))?;
+        mac.update(&frame.canonical_bytes());
+        frame.mac_hex = hex::encode(mac.finalize().into_bytes());
+        Ok(frame)
+    }
+
+    pub fn verify_frame(
+        &mut self,
+        frame: &GooseSvFrame,
+        now_ms: u64,
+    ) -> Result<Vec<u8>, EnergyGridError> {
+        if frame.gocb_ref != self.gocb_ref || frame.app_id != self.app_id {
+            return Err(EnergyGridError::SubstationMismatch);
+        }
+        if frame.simulation && !self.allow_simulation {
+            return Err(EnergyGridError::CryptoError(
+                "Spoofed simulation=True GOOSE frame".into(),
+            ));
+        }
+        if now_ms.abs_diff(frame.timestamp_ms) > self.max_age_ms {
+            return Err(EnergyGridError::ExpiredFrame);
+        }
+        let mut mac = <HmacSha384 as Mac>::new_from_slice(&self.mac_key)
+            .map_err(|e| EnergyGridError::CryptoError(e.to_string()))?;
+        mac.update(&frame.canonical_bytes());
+        let raw_mac =
+            hex::decode(&frame.mac_hex).map_err(|e| EnergyGridError::CryptoError(e.to_string()))?;
+        mac.verify_slice(&raw_mac)
+            .map_err(|_| EnergyGridError::CryptoError("GOOSE MAC mismatch".into()))?;
+        let cand = (frame.st_num, frame.sq_num);
+        if cand <= self.last_rx_tuple {
+            return Err(EnergyGridError::ReplayDetected);
+        }
+        self.last_rx_tuple = cand;
+        BASE64
+            .decode(&frame.payload_b64)
+            .map_err(|e| EnergyGridError::CryptoError(e.to_string()))
     }
 }
 
@@ -349,10 +559,12 @@ pub struct DispatchApproval {
     pub mac: String,
 }
 
-/// Threshold t-of-n authorization for black-start and microgrid switching.
+/// Threshold t-of-n authorization for black-start and microgrid switching
+/// supporting HMAC-SHA256 and non-repudiable ML-DSA-87 operator public keys.
 pub struct MicrogridQuorumGuard {
     pub threshold: usize,
     operator_keys: HashMap<String, Vec<u8>>,
+    operator_pks: HashMap<String, Vec<u8>>,
     consumed_epochs: HashSet<(String, u64)>,
 }
 
@@ -382,6 +594,29 @@ impl MicrogridQuorumGuard {
         Ok(Self {
             threshold,
             operator_keys,
+            operator_pks: HashMap::new(),
+            consumed_epochs: HashSet::new(),
+        })
+    }
+
+    pub fn new_pqc(
+        threshold: usize,
+        operator_public_keys: HashMap<String, Vec<u8>>,
+    ) -> Result<Self, EnergyGridError> {
+        if threshold == 0
+            || threshold > operator_public_keys.len()
+            || operator_public_keys
+                .iter()
+                .any(|(k, v)| k.is_empty() || v.len() != ml_dsa_87::PK_LEN)
+        {
+            return Err(EnergyGridError::InvalidConfig(
+                "Invalid ML-DSA-87 microgrid quorum setup".into(),
+            ));
+        }
+        Ok(Self {
+            threshold,
+            operator_keys: HashMap::new(),
+            operator_pks: operator_public_keys,
             consumed_epochs: HashSet::new(),
         })
     }
@@ -393,6 +628,33 @@ impl MicrogridQuorumGuard {
         epoch: u64,
     ) -> Vec<u8> {
         format!("MICROGRID|{substation_id}|{command}|{frequency_mhz}|{epoch}").into_bytes()
+    }
+
+    pub fn sign_approval_pqc(
+        operator_id: &str,
+        substation_id: &str,
+        command: &str,
+        frequency_mhz: u32,
+        epoch: u64,
+        secret_key: &[u8],
+    ) -> Result<DispatchApproval, EnergyGridError> {
+        let sk_arr: [u8; ml_dsa_87::SK_LEN] = secret_key
+            .try_into()
+            .map_err(|_| EnergyGridError::CryptoError("Invalid ML-DSA-87 secret key".into()))?;
+        let sk = ml_dsa_87::PrivateKey::try_from_bytes(sk_arr)
+            .map_err(|e| EnergyGridError::CryptoError(e.to_string()))?;
+        let msg = Self::canonical_msg(substation_id, command, frequency_mhz, epoch);
+        let sig = sk
+            .try_sign(&msg, &[])
+            .map_err(|e| EnergyGridError::CryptoError(e.to_string()))?;
+        Ok(DispatchApproval {
+            operator_id: operator_id.to_owned(),
+            substation_id: substation_id.to_owned(),
+            command: command.to_owned(),
+            frequency_mhz,
+            epoch,
+            mac: BASE64.encode(sig),
+        })
     }
 
     pub fn sign_approval(
@@ -445,7 +707,21 @@ impl MicrogridQuorumGuard {
             {
                 continue;
             }
-            if let Some(key) = self.operator_keys.get(&app.operator_id) {
+            if let Some(pk_bytes) = self.operator_pks.get(&app.operator_id) {
+                if let (Ok(pk_arr), Ok(sig_vec)) = (
+                    <[u8; ml_dsa_87::PK_LEN]>::try_from(pk_bytes.as_slice()),
+                    BASE64.decode(&app.mac),
+                ) {
+                    if let (Ok(pk), Ok(sig_arr)) = (
+                        ml_dsa_87::PublicKey::try_from_bytes(pk_arr),
+                        <[u8; ml_dsa_87::SIG_LEN]>::try_from(sig_vec.as_slice()),
+                    ) {
+                        if pk.verify(&msg, &sig_arr, &[]) {
+                            valid_ops.insert(app.operator_id.clone());
+                        }
+                    }
+                }
+            } else if let Some(key) = self.operator_keys.get(&app.operator_id) {
                 let mut mac = <HmacSha256 as Mac>::new_from_slice(key)
                     .map_err(|e| EnergyGridError::CryptoError(e.to_string()))?;
                 mac.update(&msg);
@@ -536,5 +812,73 @@ mod tests {
         assert!(guard
             .authorize_dispatch("ISLAND-WEST", "BLACK_START", 50_000, 1, &[a1, a2])
             .unwrap());
+    }
+
+    #[test]
+    fn test_goose_sv_guard_and_pqc_quorum_and_substation_rekey() {
+        // 1. IEC 62351-6 GOOSE/SV anti-spoof & S-bit simulation block
+        let mut goose =
+            GooseSvFrameGuard::new(&[0x19u8; 32], "SUB01/LLN0$GO$gcb01", 0x0001, 500, false)
+                .unwrap();
+        let gf = goose
+            .authenticate_frame(1, 0, b"TRIP_CB1", 10_000, false)
+            .unwrap();
+        assert_eq!(goose.verify_frame(&gf, 10_100).unwrap(), b"TRIP_CB1");
+        assert!(matches!(
+            goose.verify_frame(&gf, 10_101).unwrap_err(),
+            EnergyGridError::ReplayDetected
+        ));
+        assert!(goose
+            .authenticate_frame(2, 0, b"SIM_SPOOF", 10_200, true)
+            .is_err());
+
+        // 2. ML-DSA-87 asymmetric operator quorum consensus
+        let (pk1, sk1) = ml_dsa_87::try_keygen().unwrap();
+        let (pk2, sk2) = ml_dsa_87::try_keygen().unwrap();
+        let mut pks = HashMap::new();
+        pks.insert("op-1".into(), pk1.into_bytes().to_vec());
+        pks.insert("op-2".into(), pk2.into_bytes().to_vec());
+        let mut pqc_q = MicrogridQuorumGuard::new_pqc(2, pks).unwrap();
+        let sig1 = MicrogridQuorumGuard::sign_approval_pqc(
+            "op-1",
+            "HVDC-01",
+            "BLACK_START",
+            50_000,
+            1,
+            &sk1.into_bytes(),
+        )
+        .unwrap();
+        let sig2 = MicrogridQuorumGuard::sign_approval_pqc(
+            "op-2",
+            "HVDC-01",
+            "BLACK_START",
+            50_000,
+            1,
+            &sk2.into_bytes(),
+        )
+        .unwrap();
+        assert!(pqc_q
+            .authorize_dispatch("HVDC-01", "BLACK_START", 50_000, 1, &[sig1, sig2])
+            .unwrap());
+
+        // 3. Substation key_epoch rotation + directional reflection guard
+        let mut master = Iec62351SubstationGuard::new(&[0x55u8; 32], "SUB-TX", 500).unwrap();
+        let mut relay = Iec62351SubstationGuard::new(&[0x55u8; 32], "SUB-TX", 500).unwrap();
+        master.set_directions("MASTER_TO_RELAY", "RELAY_TO_MASTER");
+        relay.set_directions("RELAY_TO_MASTER", "MASTER_TO_RELAY");
+        let cmd = master
+            .seal_command("SCADA_MASTER", b"CLOSE_B2", 50_000, None)
+            .unwrap();
+        assert!(master.verify_command(&cmd, 50_010).is_err());
+        assert_eq!(relay.verify_command(&cmd, 50_010).unwrap(), b"CLOSE_B2");
+        assert_eq!(master.rotate_session_key(&[0x77u8; 32]).unwrap(), 2);
+        assert!(relay
+            .verify_command(
+                &master
+                    .seal_command("SCADA_MASTER", b"NEW", 50_020, None)
+                    .unwrap(),
+                50_025
+            )
+            .is_err());
     }
 }
