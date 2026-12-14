@@ -1,7 +1,7 @@
 # Security Remediation Log
 
 **Organization:** Artificial Quantum Dyson Intelligence Private Limited ([AQDI](https://aqdi.world))  
-**Scope:** Internal findings tracked and resolved across `v3.4.0`–`v3.6.0`
+**Scope:** Internal findings tracked and resolved across `v3.4.0`–`v4.4` Validation Programme
 
 ---
 
@@ -30,3 +30,17 @@
 - **Root Cause:** Flagged by `bandit` (`B101`): internal state checks used `assert` instead of raising exceptions.
 - **Fix:** Replaced `assert` state guards with explicit `ValueError(...)` raises.
 - **Retest:** Verified in `mypy_ruff.log` and `pytest_full.log`.
+
+---
+
+## `v4.3.2`–`v4.4` Validation Programme Remediations (2026-12-14)
+
+Full CVSS 4.0 reproduction details, fixes, and regression test mappings for all Critical, High, and Medium findings discovered during the v4.4 internal security validation programme (`AG-V44-001` through `AG-V44-008G`) are published in [docs/v4.4/VULNERABILITY_REGISTER.md](docs/v4.4/VULNERABILITY_REGISTER.md). Highlights verified in `SECURITY_TEST_LOGS/`:
+- **`AG-V44-001` (`abir_guard/yubikey_integration.py`):** Implemented real Ed25519 PIV verification, fail-closed unknown algorithm handling, removed default `"123456"` PIN, and raised `NotImplementedError` on unimplemented hardware touch waits (`test_yubikey_ed25519_verify_rejects_forgeries_and_no_default_pin`).
+- **`AG-V44-002` (`abir_guard/model_weight_encryption.py`):** Removed deterministic XOR `"mock"` KMS default; requires explicit KMS provider or `allow_insecure_mock=True` (`test_v44_model_weights_enclave_and_domain_hardening`).
+- **`AG-V44-003` (`abir_guard/revocation.py`, `src/revocation.rs`):** Signed empty CRLs at construction and enforced minimum `16`-byte HMAC key length (`test_revocation_list_empty_crl_integrity_and_min_key_len`).
+- **`AG-V44-004` (`src/critical_domains.rs`):** Blocked TESLA `slot == 0` public-anchor forgery and `slot > 1_000_000` CPU exhaustion (`test_tesla_slot_zero_anchor_forgery_and_max_slot_rejected`).
+- **`AG-V44-005` (`abir_guard/attestation.py`, `abir_guard/__init__.py`):** Enforced finite timestamps, fail-closed binary allowlisting, single-use challenges, and per-vault 32-byte HMAC keys (`test_attestation_nan_timestamp_unregistered_binary_replay_and_hmac`).
+- **`AG-V44-006` (`abir_guard/space_satcom.py`, `src/space_satcom.rs`):** Enforced exact unsigned integer frame field ranges and safe `u32` leaf-index bounds (`test_sdls_sequence_overflow_and_merkle_ots_validation`).
+- **`AG-V44-007` (`sdk/js/abir_guard.js`):** Blocked partial-provider silent downgrades in `PQCAdapter` when `requirePq: true` (`sdk/js/abir_guard_test.js`).
+- **`AG-V44-008A`–`G` (Cross-Stack Hardening):** Fixed non-ASCII Bearer crashes, pre-auth rate limiting, `HybridKem` real `ml_pk` transcript binding, FIPS 203 Section 7.2 `< 3329` EK modulus checks, `Dockerfile`/`pyproject.toml` dependency & PQC hardening, `0o600` atomic `O_NOFOLLOW` file creation (removing `/etc/machine-id` KDF fallback), Shamir bounds across Python/Rust/Go/JS, `Vault.migrate_ciphertext` non-downgrade enforcement, Vault Transit redirect blocking, Unicode `Mn`/`Mc`/Greek confusable screening, and thread-safety locks (`tests/test_vuln_fixes.py`, `tests/test_v44_validation.py`).

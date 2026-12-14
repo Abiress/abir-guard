@@ -12,6 +12,7 @@ Rotation is a two-phase process:
 3. Generate new keypair and migrate encrypted data
 """
 
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
@@ -72,6 +73,7 @@ class KeyRotationManager:
         default_max_operations: int = 0,  # operations, 0 = unlimited
     ):
         self._metadata: Dict[str, KeyMetadata] = {}
+        self._lock = threading.RLock()
         self._default_max_lifetime = default_max_lifetime
         self._default_max_operations = default_max_operations
 
@@ -81,43 +83,63 @@ class KeyRotationManager:
         max_lifetime: Optional[float] = None,
         max_operations: Optional[int] = None,
     ) -> KeyMetadata:
-        """Register a new key with rotation policy."""
-        meta = KeyMetadata(
-            key_id=key_id,
-            max_lifetime_seconds=(
-                max_lifetime if max_lifetime is not None else self._default_max_lifetime
-            ),
-            max_operations=(
-                max_operations if max_operations is not None else self._default_max_operations
-            ),
-        )
-        self._metadata[key_id] = meta
-        return meta
+        """Register or rotate a key while preserving existing per-key rotation limits."""
+        with self._lock:
+            existing = self._metadata.get(key_id)
+            resolved_lifetime = (
+                max_lifetime
+                if max_lifetime is not None
+                else (
+                    existing.max_lifetime_seconds
+                    if existing is not None
+                    else self._default_max_lifetime
+                )
+            )
+            resolved_ops = (
+                max_operations
+                if max_operations is not None
+                else (
+                    existing.max_operations
+                    if existing is not None
+                    else self._default_max_operations
+                )
+            )
+            meta = KeyMetadata(
+                key_id=key_id,
+                max_lifetime_seconds=resolved_lifetime,
+                max_operations=resolved_ops,
+            )
+            self._metadata[key_id] = meta
+            return meta
 
     def record_usage(self, key_id: str, operation: str = "encrypt") -> None:
         """Record key usage for rotation tracking."""
-        if key_id in self._metadata:
-            meta = self._metadata[key_id]
-            if operation == "encrypt":
-                meta.record_encrypt()
-            elif operation == "decrypt":
-                meta.record_decrypt()
+        with self._lock:
+            if key_id in self._metadata:
+                meta = self._metadata[key_id]
+                if operation == "encrypt":
+                    meta.record_encrypt()
+                elif operation == "decrypt":
+                    meta.record_decrypt()
 
     def needs_rotation(self, key_id: str) -> bool:
         """Check if a key needs rotation."""
-        if key_id not in self._metadata:
-            return False
-        return self._metadata[key_id].should_expire()
+        with self._lock:
+            if key_id not in self._metadata:
+                return False
+            return self._metadata[key_id].should_expire()
 
     def expire_key(self, key_id: str, rotated_to: str = "") -> None:
         """Mark a key as expired."""
-        if key_id in self._metadata:
-            self._metadata[key_id].is_expired = True
-            self._metadata[key_id].rotated_to = rotated_to
+        with self._lock:
+            if key_id in self._metadata:
+                self._metadata[key_id].is_expired = True
+                self._metadata[key_id].rotated_to = rotated_to
 
     def get_metadata(self, key_id: str) -> Optional[KeyMetadata]:
         """Get key metadata."""
-        return self._metadata.get(key_id)
+        with self._lock:
+            return self._metadata.get(key_id)
 
     def list_keys(self) -> List[Dict[str, object]]:
         """List all keys with rotation status."""

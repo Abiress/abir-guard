@@ -66,6 +66,31 @@ class SecurityException(Exception):
     pass
 
 
+_MLKEM_SPECS = {
+    512: (2, 800, 1632, 768),
+    768: (3, 1184, 2400, 1088),
+    1024: (4, 1568, 3168, 1568),
+}
+
+
+def _validate_mlkem_ek(public_key: bytes, level: int = 1024) -> None:
+    """Validate FIPS 203 Section 7.2 encapsulation key size and 12-bit coefficient modulus."""
+    k, ek_len, _, _ = _MLKEM_SPECS[level]
+    if len(public_key) != ek_len:
+        raise SecurityException(
+            f"Invalid ML-KEM-{level} public key length: expected {ek_len}, got {len(public_key)}"
+        )
+    t_bytes = memoryview(public_key)[: 384 * k]
+    for i in range(0, len(t_bytes), 3):
+        b0, b1, b2 = t_bytes[i], t_bytes[i + 1], t_bytes[i + 2]
+        c0 = b0 | ((b1 & 0x0F) << 8)
+        c1 = (b1 >> 4) | (b2 << 4)
+        if c0 >= 3329 or c1 >= 3329:
+            raise SecurityException(
+                f"Invalid ML-KEM-{level} encapsulation key: coefficient >= 3329 (FIPS 203 Sec 7.2)"
+            )
+
+
 class MLKEM1024:
     """
     ML-KEM-1024 Key Encapsulation (NIST FIPS 203)
@@ -73,6 +98,7 @@ class MLKEM1024:
     """
 
     _FIPS_MODE: bool = False  # class-level FIPS enforcement flag
+    level: int = 1024
 
     def __init__(self, require_pq: bool = True, warn_on_fallback: bool = True):
         """
@@ -165,24 +191,32 @@ class MLKEM1024:
             return self._x25519_keygen()
 
     def encapsulate(self, public_key: bytes) -> Tuple[bytes, bytes]:
-        """Encapsulate with security watchdog"""
+        """Encapsulate with FIPS 203 validation and security watchdog"""
         with self._lock:
+            lvl = getattr(self, "level", 1024)
             if self._backend == "x25519" and MLKEM1024._FIPS_MODE:
                 from .fips_mode import FIPSModeError
 
                 raise FIPSModeError(
-                    "X25519 fallback blocked in FIPS mode. "
-                    "Install pqcrypto or liboqs for ML-KEM-1024."
+                    f"X25519 fallback blocked in FIPS mode. "
+                    f"Install pqcrypto or liboqs for ML-KEM-{lvl}."
                 )
+            if self._backend in {"pqcrypto", "liboqs"}:
+                _validate_mlkem_ek(public_key, lvl)
             start_time = time.perf_counter()
 
-            if self._backend == "pqcrypto":
-                ct, ss = self._kem["encrypt"](public_key)
-            elif self._backend == "liboqs":
-                ct = self._kem.encapsulate(public_key)
-                ss = self._kem.export_shared_secret()
-            else:
-                ct, ss = self._x25519_encapsulate(public_key)
+            try:
+                if self._backend == "pqcrypto":
+                    ct, ss = self._kem["encrypt"](public_key)
+                elif self._backend == "liboqs":
+                    ct = self._kem.encapsulate(public_key)
+                    ss = self._kem.export_shared_secret()
+                else:
+                    ct, ss = self._x25519_encapsulate(public_key)
+            except SecurityException:
+                raise
+            except Exception as exc:
+                raise SecurityException(f"ML-KEM-{lvl} encapsulation failed: {exc}") from exc
 
             elapsed = time.perf_counter() - start_time
 
@@ -199,23 +233,41 @@ class MLKEM1024:
         return self.encapsulate(public_key)
 
     def decapsulate(self, ciphertext: bytes, secret_key: bytes) -> bytes:
-        """Decapsulate with security watchdog."""
+        """Decapsulate with length validation and security watchdog."""
         with self._lock:
+            lvl = getattr(self, "level", 1024)
             if self._backend == "x25519" and MLKEM1024._FIPS_MODE:
                 from .fips_mode import FIPSModeError
 
                 raise FIPSModeError(
-                    "X25519 fallback blocked in FIPS mode. "
-                    "Install pqcrypto or liboqs for ML-KEM-1024."
+                    f"X25519 fallback blocked in FIPS mode. "
+                    f"Install pqcrypto or liboqs for ML-KEM-{lvl}."
                 )
+            if self._backend in {"pqcrypto", "liboqs"}:
+                _, _, dk_len, ct_len = _MLKEM_SPECS[lvl]
+                if len(ciphertext) != ct_len:
+                    raise SecurityException(
+                        f"Invalid ML-KEM-{lvl} ciphertext length: "
+                        f"expected {ct_len}, got {len(ciphertext)}"
+                    )
+                if len(secret_key) != dk_len:
+                    raise SecurityException(
+                        f"Invalid ML-KEM-{lvl} secret key length: "
+                        f"expected {dk_len}, got {len(secret_key)}"
+                    )
             start_time = time.perf_counter()
 
-            if self._backend == "pqcrypto":
-                ss = cast(bytes, self._kem["decrypt"](secret_key, ciphertext))
-            elif self._backend == "liboqs":
-                ss = cast(bytes, self._kem.decapsulate(ciphertext, secret_key))
-            else:
-                ss = self._x25519_decapsulate(ciphertext, secret_key)
+            try:
+                if self._backend == "pqcrypto":
+                    ss = cast(bytes, self._kem["decrypt"](secret_key, ciphertext))
+                elif self._backend == "liboqs":
+                    ss = cast(bytes, self._kem.decapsulate(ciphertext, secret_key))
+                else:
+                    ss = self._x25519_decapsulate(ciphertext, secret_key)
+            except SecurityException:
+                raise
+            except Exception as exc:
+                raise SecurityException(f"ML-KEM-{lvl} decapsulation failed: {exc}") from exc
 
             elapsed = time.perf_counter() - start_time
             if elapsed > HANDSHAKE_TIMEOUT:
@@ -233,34 +285,46 @@ class MLKEM1024:
         return pk.public_bytes_raw(), sk.private_bytes_raw()
 
     def _x25519_encapsulate(self, public_key_bytes: bytes) -> Tuple[bytes, bytes]:
-        ephemeral_sk = x25519.X25519PrivateKey.generate()
-        ephemeral_pk = ephemeral_sk.public_key()
-        eph_pk_bytes = ephemeral_pk.public_bytes_raw()
-        recipient_pk = x25519.X25519PublicKey.from_public_bytes(public_key_bytes)
-        shared_secret = ephemeral_sk.exchange(recipient_pk)
-        hkdf = HKDF(
-            algorithm=hashes.SHA256(),
-            length=32,
-            salt=b"Abir-Guard-PQC-2026",
-            info=b"Abir-Guard-X25519-KEM-v2|" + public_key_bytes + eph_pk_bytes,
-            backend=default_backend(),
-        )
-        derived_ss = hkdf.derive(shared_secret)
-        return eph_pk_bytes, derived_ss
+        try:
+            lvl = getattr(self, "level", 1024)
+            ephemeral_sk = x25519.X25519PrivateKey.generate()
+            ephemeral_pk = ephemeral_sk.public_key()
+            eph_pk_bytes = ephemeral_pk.public_bytes_raw()
+            recipient_pk = x25519.X25519PublicKey.from_public_bytes(public_key_bytes)
+            shared_secret = ephemeral_sk.exchange(recipient_pk)
+            hkdf = HKDF(
+                algorithm=hashes.SHA256(),
+                length=32,
+                salt=b"Abir-Guard-PQC-2026",
+                info=f"Abir-Guard-X25519-KEM-v2-{lvl}|".encode("ascii")
+                + public_key_bytes
+                + eph_pk_bytes,
+                backend=default_backend(),
+            )
+            derived_ss = hkdf.derive(shared_secret)
+            return eph_pk_bytes, derived_ss
+        except Exception as exc:
+            raise SecurityException(f"X25519 encapsulation failed: {exc}") from exc
 
     def _x25519_decapsulate(self, ciphertext: bytes, secret_key_bytes: bytes) -> bytes:
-        sk = x25519.X25519PrivateKey.from_private_bytes(secret_key_bytes)
-        recipient_pk_bytes = sk.public_key().public_bytes_raw()
-        ephemeral_pk = x25519.X25519PublicKey.from_public_bytes(ciphertext)
-        shared_secret = sk.exchange(ephemeral_pk)
-        hkdf = HKDF(
-            algorithm=hashes.SHA256(),
-            length=32,
-            salt=b"Abir-Guard-PQC-2026",
-            info=b"Abir-Guard-X25519-KEM-v2|" + recipient_pk_bytes + ciphertext,
-            backend=default_backend(),
-        )
-        return cast(bytes, hkdf.derive(shared_secret))
+        try:
+            lvl = getattr(self, "level", 1024)
+            sk = x25519.X25519PrivateKey.from_private_bytes(secret_key_bytes)
+            recipient_pk_bytes = sk.public_key().public_bytes_raw()
+            ephemeral_pk = x25519.X25519PublicKey.from_public_bytes(ciphertext)
+            shared_secret = sk.exchange(ephemeral_pk)
+            hkdf = HKDF(
+                algorithm=hashes.SHA256(),
+                length=32,
+                salt=b"Abir-Guard-PQC-2026",
+                info=f"Abir-Guard-X25519-KEM-v2-{lvl}|".encode("ascii")
+                + recipient_pk_bytes
+                + ciphertext,
+                backend=default_backend(),
+            )
+            return cast(bytes, hkdf.derive(shared_secret))
+        except Exception as exc:
+            raise SecurityException(f"X25519 decapsulation failed: {exc}") from exc
 
     def _derive_shared(self, peer_public: bytes, private_key: bytes) -> bytes:
         """Derive shared secret (legacy, not used by proper X25519 methods)"""
@@ -293,9 +357,28 @@ def create_ml_kem(**kwargs: Any) -> MLKEM1024:
 class HybridKem:
     """Hybrid ML-KEM + X25519"""
 
-    def __init__(self, require_pq: bool = True):
-        self.ml_kem = MLKEM1024(require_pq=require_pq)
+    def __init__(self, require_pq: bool = True, level: int = 1024):
+        if level == 1024:
+            self.ml_kem: MLKEM1024 = MLKEM1024(require_pq=require_pq)
+        else:
+            self.ml_kem = MlKemParameterized(level=level, require_pq=require_pq)
+        self.level = level
         self.is_quantum_safe = self.ml_kem.backend() in {"pqcrypto", "liboqs"}
+
+    def _extract_ml_pk_from_sk(self, ml_sk: bytes) -> bytes:
+        if self.ml_kem.backend() == "x25519":
+            return cast(
+                bytes,
+                x25519.X25519PrivateKey.from_private_bytes(ml_sk).public_key().public_bytes_raw(),
+            )
+        k, ek_len, dk_len, _ = _MLKEM_SPECS[self.level]
+        if len(ml_sk) != dk_len:
+            raise SecurityException(
+                f"Invalid ML-KEM-{self.level} secret key length: "
+                f"expected {dk_len}, got {len(ml_sk)}"
+            )
+        offset = 384 * k
+        return ml_sk[offset : offset + ek_len]
 
     def keygen(self) -> Tuple[bytes, bytes]:
         ml_pk, ml_sk = self.ml_kem.keygen()
@@ -336,7 +419,7 @@ class HybridKem:
         combined_ss = self.derive_transcript_key(
             ml_ss=ml_ss,
             x_ss=x_ss,
-            ml_pk=b"",
+            ml_pk=ml_pk,
             x_pk=x_pk_bytes,
             ml_ct=ml_ct,
             x_ct=x_ct_part,
@@ -356,11 +439,13 @@ class HybridKem:
             raise SecurityException("Invalid HybridKem ciphertext or secret_key length")
         ml_ct = ciphertext[:-32]
         x_eph_pk_bytes = ciphertext[-32:]
+        ml_sk = secret_key[:-32]
 
-        ml_ss = self.ml_kem.decapsulate(ml_ct, secret_key[:-32])
+        ml_ss = self.ml_kem.decapsulate(ml_ct, ml_sk)
 
-        # Recover X25519 shared secret and recipient public key (fails closed on invalid point)
+        # Recover X25519 shared secret and both recipient public keys (fails closed)
         try:
+            ml_pk_bytes = self._extract_ml_pk_from_sk(ml_sk)
             x_sk_bytes = secret_key[-32:]
             x_sk = x25519.X25519PrivateKey.from_private_bytes(x_sk_bytes)
             x_pk_bytes = x_sk.public_key().public_bytes_raw()
@@ -373,13 +458,15 @@ class HybridKem:
                 info=b"hybrid-kem-x25519",
                 backend=default_backend(),
             ).derive(x_raw_shared)
+        except SecurityException:
+            raise
         except Exception as exc:
             raise SecurityException(f"HybridKem X25519 decapsulation failed: {exc}") from exc
 
         return self.derive_transcript_key(
             ml_ss=ml_ss,
             x_ss=x_ss,
-            ml_pk=b"",
+            ml_pk=ml_pk_bytes,
             x_pk=x_pk_bytes,
             ml_ct=ml_ct,
             x_ct=x_eph_pk_bytes,

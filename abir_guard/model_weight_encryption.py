@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, Optional
 
-from .cloud_kms import CloudKmsEnvelope, EnvelopeCiphertext, KmsBackend
+from .cloud_kms import CloudKmsEnvelope, EnvelopeCiphertext, KmsBackend, KmsError
 
 
 @dataclass
@@ -36,10 +36,24 @@ class ModelWeightEncryptor:
 
     def __init__(
         self,
-        provider: str = "mock",
+        provider: str = "",
         key_id: str = "abir-guard:model-weights",
         backend: Optional[KmsBackend] = None,
+        *,
+        allow_insecure_mock: bool = False,
     ):
+        if backend is None:
+            normalized = provider.strip().lower()
+            if not normalized:
+                raise KmsError(
+                    "ModelWeightEncryptor requires an explicit KMS provider ('aws', 'gcp', "
+                    "or custom backend=...) — refusing silent insecure default"
+                )
+            if normalized == "mock" and not allow_insecure_mock:
+                raise KmsError(
+                    "LocalMockKmsBackend provides no real confidentiality; pass "
+                    "allow_insecure_mock=True explicitly for offline testing only"
+                )
         self._envelope = CloudKmsEnvelope(provider=provider, key_id=key_id, backend=backend)
 
     @staticmethod

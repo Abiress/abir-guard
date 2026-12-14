@@ -113,8 +113,10 @@ class SecretBroker:
         ttl_seconds: int = 300,
     ) -> CapabilityToken:
         """Issue a short-lived, scoped, audience-bound capability token (no raw secret!)."""
-        if ttl_seconds <= 0:
-            raise ValueError("ttl_seconds must be positive")
+        if not subject or not audience or not scope or not scope.strip():
+            raise ValueError("subject, audience, and scope must be non-empty")
+        if ttl_seconds <= 0 or ttl_seconds > 86400:
+            raise ValueError("ttl_seconds must be between 1 and 86400")
         with self._lock:
             if secret_key_id not in self._stored_secrets or self.vault._crl.is_revoked(
                 secret_key_id
@@ -192,7 +194,7 @@ class SecretBroker:
                     "broker_use_denied", token.secret_key_id, False, "underlying key revoked"
                 )
                 raise CapabilityTokenError("Underlying secret key has been revoked")
-            if token.exp < current:
+            if token.exp <= current:
                 self.vault.audit.log(
                     "broker_use_denied", token.secret_key_id, False, "token expired"
                 )
@@ -202,7 +204,9 @@ class SecretBroker:
                     "broker_use_denied", token.secret_key_id, False, "audience mismatch"
                 )
                 raise CapabilityTokenError("Capability token audience mismatch")
-            if required_scope not in token.scope.split():
+            granted_scopes = set(token.scope.split())
+            needed_scopes = set(required_scope.split())
+            if not needed_scopes or not needed_scopes.issubset(granted_scopes):
                 self.vault.audit.log(
                     "broker_use_denied", token.secret_key_id, False, "scope denied"
                 )

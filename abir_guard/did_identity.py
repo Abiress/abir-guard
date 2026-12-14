@@ -56,8 +56,9 @@ class DidIdentityManager:
         self._docs: Dict[str, DidDocument] = {}
 
     def create_document(self, did: str, method: VerificationMethod) -> DidDocument:
-        if not did.startswith("did:"):
-            raise DidError("invalid DID")
+        parts = did.split(":", 2)
+        if len(parts) != 3 or parts[0] != "did" or not parts[1] or not parts[2]:
+            raise DidError("invalid DID (expected did:<method>:<method-specific-id>)")
         doc = DidDocument(id=did, verificationMethod=[method], authentication=[method.id])
         self._docs[did] = doc
         return doc
@@ -70,6 +71,10 @@ class DidIdentityManager:
     def issue_credential(
         self, issuer: str, subject: str, claims: Dict[str, str], issuer_secret: bytes
     ) -> VerifiableCredential:
+        if len(issuer_secret) < 16:
+            raise DidError("issuer_secret must be at least 16 bytes")
+        if not issuer.startswith("did:") or len(issuer.split(":", 2)) != 3 or not subject:
+            raise DidError("invalid issuer or subject DID")
         issued_at = int(time.time())
         body = json.dumps(
             {"issuer": issuer, "subject": subject, "claims": claims, "issued_at": issued_at},
@@ -85,6 +90,8 @@ class DidIdentityManager:
         )
 
     def verify_credential(self, vc: VerifiableCredential, issuer_secret: bytes) -> bool:
+        if len(issuer_secret) < 16:
+            return False
         body = json.dumps(
             {
                 "issuer": vc.issuer,
@@ -95,4 +102,7 @@ class DidIdentityManager:
             sort_keys=True,
         ).encode("utf-8")
         expected = hmac.new(issuer_secret, body, hashlib.sha256).hexdigest()
-        return hmac.compare_digest(expected, vc.proof)
+        try:
+            return hmac.compare_digest(expected.encode("utf-8"), vc.proof.encode("utf-8"))
+        except Exception:
+            return False

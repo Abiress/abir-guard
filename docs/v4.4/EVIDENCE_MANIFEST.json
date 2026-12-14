@@ -1,0 +1,115 @@
+{
+  "programme": "ABIR GUARD v4.4 Security Validation Evidence Manifest",
+  "organization": "Artificial Quantum Dyson Intelligence Private Limited (AQDI)",
+  "assessment_type": "Type A (Automated) + Type B (Internal Adversarial); Type C external assessment NOT YET PERFORMED; Type D certifications NOT PERFORMED",
+  "git_commit_baseline": "098379eab19e2da30cf3af1be3e0cd79591e32ca",
+  "working_tree_dirty_before_commit": true,
+  "utc_timestamp": "2026-12-14T06:23:36Z",
+  "toolchain": {
+    "python": "3.14.4",
+    "cryptography": "51.0.1",
+    "argon2_cffi": "25.1.0",
+    "pqcrypto": "0.4.0",
+    "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+    "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+    "go": "go version go1.26.8 linux/amd64",
+    "node": "v24.22.2",
+    "npm": "11.19.1"
+  },
+  "signature_algorithm": "ML-DSA-87 (NIST FIPS 204)",
+  "public_key_b64": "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",
+  "artifacts": {
+    "SECURITY_AUDIT_REPORT.md": {
+      "sha256": "28b25292c9e8b4d8e03a26c4145b42b74e1692df3174e472f8cff55fa4e2d168",
+      "bytes": 9363
+    },
+    "SECURITY_REMEDIATION_LOG.md": {
+      "sha256": "e66c3c586127838cb409c49be634346ef27309f99ee296c4f3f4a484589b6547",
+      "bytes": 5065
+    },
+    "SECURITY_TEST_LOGS/bandit.log": {
+      "sha256": "6838cf6173b8a759a45f2fea7aff892cc81582ef87b389efd243c0573b3ffa0a",
+      "bytes": 625
+    },
+    "SECURITY_TEST_LOGS/cargo_audit.log": {
+      "sha256": "3d93c495adaa691730872fa92ffaace568bbcb4909fda056cde1feed2d224eed",
+      "bytes": 144
+    },
+    "SECURITY_TEST_LOGS/cargo_clippy.log": {
+      "sha256": "6733bf8f141ecc3ca6e694e20052fc09fbbf7d942151ae3f20c6dba36c8e04dd",
+      "bytes": 134
+    },
+    "SECURITY_TEST_LOGS/cargo_test_release.log": {
+      "sha256": "e0663dc59aaa269b40597fa430702446a4daf1a3b60f1d3df9ae0df48edf903f",
+      "bytes": 16287
+    },
+    "SECURITY_TEST_LOGS/cbom-repo.json": {
+      "sha256": "6888a9e5ebc30df76a11a5ff2eb972c6a0de87ecaaa0ab79fc7a43d7f0492068",
+      "bytes": 13757
+    },
+    "SECURITY_TEST_LOGS/go_race_fuzz.log": {
+      "sha256": "4d08a7f6ae8a55d26b7911e0fea2de20ed2f5873392e1165804abc14efcc41b5",
+      "bytes": 2586
+    },
+    "SECURITY_TEST_LOGS/js_sdk_test.log": {
+      "sha256": "10ab20371d74c34ef3f6e06ab6968023fb51e399131f913c92616882d339f211",
+      "bytes": 95
+    },
+    "SECURITY_TEST_LOGS/mypy_ruff.log": {
+      "sha256": "5368653f5ffb6cc79ef3edfeb4f0431dacb558af4b20f6d2881e8b9ff7db570c",
+      "bytes": 90
+    },
+    "SECURITY_TEST_LOGS/pip_audit.log": {
+      "sha256": "68b7a05db60912a1d155fad9f608ab4ad03b52ca161816d912ce6e35f5b2d69b",
+      "bytes": 140
+    },
+    "SECURITY_TEST_LOGS/pytest_full.log": {
+      "sha256": "1be3e6eb2aef6a0dc374afb6347a2cfeb1d0281bc1d653313a25aa612d66bd2a",
+      "bytes": 24607
+    },
+    "SECURITY_TEST_LOGS/sbom-python.json": {
+      "sha256": "c3582e9de7acceceb990930be2404ab8e6c613d36f660b86cdef4ba9a08d2a4e",
+      "bytes": 12677
+    },
+    "SECURITY_TEST_RESULTS.md": {
+      "sha256": "22d694ce3bc6396f39a2153c47d4981616c9b72fd949b3701847578db214760d",
+      "bytes": 2817
+    },
+    "THREAT_MODEL.md": {
+      "sha256": "4d8564ed344b23a6a7582fb6d0915ac67c4c5d8c8e87d9646801f7e61caeb2fd",
+      "bytes": 22505
+    },
+    "docs/v4.4/CROSS_SDK_INTEROP_REPORT.md": {
+      "sha256": "52002e84f180c87e35a5e75fe438526b32f63696a987dd4896b425f94f7a5f2b",
+      "bytes": 1733
+    },
+    "docs/v4.4/CRYPTOGRAPHIC_IMPLEMENTATION_REVIEW.md": {
+      "sha256": "6b7b6882486abd112f37f07ebc26b43ca5327a1fd4337ccd2a459e9bd7b53d34",
+      "bytes": 4040
+    },
+    "docs/v4.4/FUZZING_AND_SANITIZER_REPORT.md": {
+      "sha256": "88734f9599deee4fb53cb76d554bb27954d4c92e2d25a52c6d6418926c7c95d0",
+      "bytes": 1682
+    },
+    "docs/v4.4/INDEPENDENT_SECURITY_ASSESSMENT_REPORT.md": {
+      "sha256": "a570e1e23e92cd334150873df84e9a63027040974c8bf34fe2edf93c80136c80",
+      "bytes": 5100
+    },
+    "docs/v4.4/KAT_RESULTS.md": {
+      "sha256": "aeee34b05a92e5ec247e646ea7ba826d15cac9c0d31860885d0659377ebb33b6",
+      "bytes": 1827
+    },
+    "docs/v4.4/PENETRATION_TESTING_REPORT.md": {
+      "sha256": "bab00154837bd781c6989df1a09eb962da431f632ee2817a1944a447e6e2e2ea",
+      "bytes": 3589
+    },
+    "docs/v4.4/RELEASE_READINESS_ASSESSMENT.md": {
+      "sha256": "a4385009aa634fbc0b13cd70aa5d7cb9a124af3dd1cac229fa246ff00d2c8ee8",
+      "bytes": 2420
+    },
+    "docs/v4.4/VULNERABILITY_REGISTER.md": {
+      "sha256": "64b9ba4f317e10dedd17b8b20d617f4571a0445732bb6b6eb8805950f1573ac2",
+      "bytes": 10402
+    }
+  }
+}

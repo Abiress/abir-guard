@@ -142,6 +142,14 @@ def validate_negotiation(required_id: str, offered_id: str) -> CryptoProfile:
         raise ProfileDowngradeError(
             f"Profile {off.profile_id} lacks CNSA 2.0 alignment required by {req.profile_id}"
         )
+    if req.require_hardware_backing and not off.require_hardware_backing:
+        raise ProfileDowngradeError(
+            f"Profile {off.profile_id} lacks hardware backing required by {req.profile_id}"
+        )
+    if not req.allow_silent_fallback and off.allow_silent_fallback:
+        raise ProfileDowngradeError(
+            f"Profile {off.profile_id} permits silent fallback forbidden by {req.profile_id}"
+        )
     return off
 
 

@@ -60,6 +60,20 @@ _CONFUSABLE_MAP = str.maketrans(
         "ρ": "p",
         "τ": "t",
         "χ": "x",
+        "Α": "A",
+        "Β": "B",
+        "Ε": "E",
+        "Ζ": "Z",
+        "Η": "H",
+        "Ι": "I",
+        "Κ": "K",
+        "Μ": "M",
+        "Ν": "N",
+        "Ο": "O",
+        "Ρ": "P",
+        "Τ": "T",
+        "Υ": "Y",
+        "Χ": "X",
     }
 )
 _FORBIDDEN_ENV_KEYS = frozenset(
@@ -74,6 +88,17 @@ _FORBIDDEN_ENV_KEYS = frozenset(
         "PYTHONSTARTUP",
         "PYTHONINSPECT",
         "NODE_OPTIONS",
+        "JAVA_TOOL_OPTIONS",
+        "_JAVA_OPTIONS",
+        "RUBYOPT",
+        "PERL5OPT",
+        "SSL_CERT_FILE",
+        "REQUESTS_CA_BUNDLE",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "GCONV_PATH",
+        "HOSTALIASES",
         "BASH_ENV",
         "ENV",
         "GIT_SSH_COMMAND",
@@ -132,7 +157,9 @@ def _has_hidden_or_control_unicode(text: str) -> bool:
 
 def _normalize_for_screen(text: str) -> str:
     stripped = "".join(
-        ch for ch in unicodedata.normalize("NFKC", text) if unicodedata.category(ch) != "Cf"
+        ch
+        for ch in unicodedata.normalize("NFKC", text)
+        if unicodedata.category(ch) not in {"Cf", "Mn", "Mc"}
     )
     return stripped.translate(_CONFUSABLE_MAP)
 
@@ -197,16 +224,19 @@ def screen_tool_metadata(
     elif _INSTRUCTION_LIKE_RE.search(_normalize_for_screen(name)):
         reasons.append("instruction-like directive text matched in tool name")
 
-    for text in _iter_schema_strings(input_schema):
-        if len(text) > max_length:
-            reasons.append("oversized string in input_schema")
-            break
-        if _has_hidden_or_control_unicode(text):
-            reasons.append("hidden or bidi/tag Unicode characters detected in input_schema")
-            break
-        if _INSTRUCTION_LIKE_RE.search(_normalize_for_screen(text)):
-            reasons.append("instruction-like directive text matched in input_schema")
-            break
+    try:
+        for text in _iter_schema_strings(input_schema):
+            if len(text) > max_length:
+                reasons.append("oversized string in input_schema")
+                break
+            if _has_hidden_or_control_unicode(text):
+                reasons.append("hidden or bidi/tag Unicode characters detected in input_schema")
+                break
+            if _INSTRUCTION_LIKE_RE.search(_normalize_for_screen(text)):
+                reasons.append("instruction-like directive text matched in input_schema")
+                break
+    except ValueError as exc:
+        reasons.append(str(exc))
 
     return ToolScreenFinding(allowed=not reasons, tool_name=name, reasons=reasons)
 
@@ -352,6 +382,14 @@ class ToolManifestRegistry:
 
         canonical = canonical_tool_manifest(name, description, input_schema)
         runtime_hash = hashlib.sha256(canonical).hexdigest()
+        if pinned.algorithm != self._alg:
+            self._emit_audit(
+                "tool_rug_pull",
+                name,
+                False,
+                f"Algorithm mismatch pinned={pinned.algorithm} runtime={self._alg}",
+            )
+            raise RugPullDetectedError(f"Tool '{name}' manifest algorithm mismatch")
         if not hmac.compare_digest(runtime_hash, pinned.sha256_hex):
             msg = (
                 f"ALERT rug-pull detected for '{name}': "
@@ -384,11 +422,17 @@ class ServerPolicyEnforcer:
         self._deny_matrix.setdefault((source_server, target_server), set()).add(tool_name)
 
     def check_call(self, source_server: str, target_server: str, tool_name: str) -> None:
-        denied = self._deny_matrix.get((source_server, target_server), set())
-        if "*" in denied or tool_name in denied:
-            raise PolicyDeniedError(
-                f"Policy deny: '{source_server}' -> '{target_server}.{tool_name}'"
-            )
+        for pair in (
+            (source_server, target_server),
+            (source_server, "*"),
+            ("*", target_server),
+            ("*", "*"),
+        ):
+            denied = self._deny_matrix.get(pair, set())
+            if "*" in denied or tool_name in denied:
+                raise PolicyDeniedError(
+                    f"Policy deny: '{source_server}' -> '{target_server}.{tool_name}'"
+                )
         allowed = self._allow_matrix.get((source_server, target_server), set())
         if "*" not in allowed and tool_name not in allowed:
             raise PolicyDeniedError(
@@ -449,8 +493,6 @@ def build_minimal_stdio_env(
     for key in allowed_keys:
         if key in os.environ and key != "PATH":
             env[key] = os.environ[key]
-        elif key == "PATH" and "PATH" in os.environ:
-            env["PATH"] = os.environ["PATH"]
     if extra_env:
         for k, v in extra_env.items():
             ku = k.upper()

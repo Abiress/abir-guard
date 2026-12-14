@@ -42,9 +42,13 @@ class MultiAgentKeySharing:
         return value.to_bytes(length, "big")
 
     def split(self, secret: bytes, agent_ids: Iterable[str]) -> List[AgentShare]:
+        if not secret:
+            raise ValueError("secret cannot be empty")
         ids = list(agent_ids)
         if len(ids) != self.policy.total_agents:
             raise ValueError("agent count mismatch")
+        if len(set(ids)) != len(ids):
+            raise ValueError("duplicate agent_ids not permitted")
 
         secret_int = self._to_int(secret)
         if secret_int >= PRIME:
@@ -66,24 +70,32 @@ class MultiAgentKeySharing:
         if len(subset) < self.policy.threshold:
             raise ValueError("insufficient quorum")
 
-        subset = subset[: self.policy.threshold]
-        xs = [s.x for s in subset]
-        if any(x <= 0 for x in xs):
+        xs_all = [s.x for s in subset]
+        if any(x <= 0 for x in xs_all):
             raise ValueError("share x-coordinates must be positive")
-        if len(set(xs)) != len(xs):
+        if len(set(xs_all)) != len(xs_all):
             raise ValueError("duplicate share x-coordinates cannot reconstruct secret")
 
-        secret = 0
-        for i, share_i in enumerate(subset):
-            num = 1
-            den = 1
-            for j, share_j in enumerate(subset):
-                if i == j:
-                    continue
-                num = (num * (-share_j.x)) % PRIME
-                den = (den * (share_i.x - share_j.x)) % PRIME
-            lagrange = (num * pow(den, PRIME - 2, PRIME)) % PRIME
-            secret = (secret + (share_i.y * lagrange)) % PRIME
+        def _interp(group: List[AgentShare]) -> int:
+            val = 0
+            for i, share_i in enumerate(group):
+                num = 1
+                den = 1
+                for j, share_j in enumerate(group):
+                    if i == j:
+                        continue
+                    num = (num * (-share_j.x)) % PRIME
+                    den = (den * (share_i.x - share_j.x)) % PRIME
+                lagrange = (num * pow(den, PRIME - 2, PRIME)) % PRIME
+                val = (val + (share_i.y * lagrange)) % PRIME
+            return val
+
+        secret = _interp(subset[: self.policy.threshold])
+        if len(subset) > self.policy.threshold:
+            # Verify any extra submitted shares lie on the same polynomial cleanly
+            alt = _interp(subset[-self.policy.threshold :])
+            if alt != secret:
+                raise ValueError("Inconsistent shares submitted (tampered or mismatched quorum)")
         return self._to_bytes(secret, output_len)
 
     def quorum_authorized(self, active_agent_ids: Iterable[str]) -> bool:

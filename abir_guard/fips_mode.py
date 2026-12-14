@@ -57,10 +57,11 @@ class FIPSValidator:
 
     @staticmethod
     def validate_aes_key(key: bytes) -> None:
-        """Ensure AES key meets minimum length."""
-        if len(key) * 8 < FIPSConfig.MIN_AES_KEY_BITS:
+        """Ensure AES-256 key is exact 256-bit (32-byte) length."""
+        if len(key) * 8 != FIPSConfig.MIN_AES_KEY_BITS:
             raise FIPSModeError(
-                f"AES key too short: {len(key) * 8} bits (minimum {FIPSConfig.MIN_AES_KEY_BITS})"
+                f"Invalid AES-256 key length: {len(key) * 8} bits "
+                f"(required {FIPSConfig.MIN_AES_KEY_BITS})"
             )
 
     @staticmethod
@@ -147,6 +148,8 @@ class FIPSEncryptor:
         """FIPS-compliant decryption."""
         self.validator.validate_aes_key(key)
         self.validator.validate_nonce(nonce)
+        if len(auth_tag) != 16:
+            raise FIPSModeError(f"Invalid GCM auth_tag length: {len(auth_tag)} bytes (required 16)")
 
         ct_full = ciphertext + auth_tag
         cipher = AESGCM(key)
@@ -155,19 +158,23 @@ class FIPSEncryptor:
         self._log_operation("decrypt", len(plaintext))
         return cast(bytes, plaintext)
 
-    def derive_key(self, secret: bytes, info: bytes = b"") -> bytes:
+    def derive_key(self, secret: bytes, info: bytes = b"", salt: Optional[bytes] = None) -> bytes:
         """FIPS-compliant key derivation using HKDF-SHA256."""
         self.validator.validate_shared_secret(secret)
         self.validator.validate_hash_algorithm("sha256")
+        if not info and salt is None:
+            salt = b"Abir-Guard-FIPS-HKDF-2026"
 
         hkdf = HKDF(
             algorithm=hashes.SHA256(),
             length=32,
-            salt=None,
+            salt=salt,
             info=info,
             backend=default_backend(),
         )
-        return cast(bytes, hkdf.derive(secret))
+        out = cast(bytes, hkdf.derive(secret))
+        self._log_operation("derive_key", len(out))
+        return out
 
     def hash_data(self, data: bytes, algorithm: str = "sha256") -> bytes:
         """FIPS-compliant hashing."""
@@ -182,7 +189,9 @@ class FIPSEncryptor:
         }
         h = alg_map[algorithm.lower()]()
         h.update(data)
-        return h.digest()
+        digest = h.digest()
+        self._log_operation(f"hash:{algorithm.lower()}", len(data))
+        return digest
 
     def _log_operation(self, operation: str, data_size: int) -> None:
         """Log operation for audit trail."""

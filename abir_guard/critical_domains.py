@@ -391,8 +391,12 @@ class CipherAgilityEngine:
             raise ValueError("AEAD key must be 32 bytes")
         if envelope.algorithm != self.algorithm:
             raise ValueError(f"Algorithm mismatch: expected {self.algorithm}")
-        nonce = base64.b64decode(envelope.nonce)
-        ct = base64.b64decode(envelope.ciphertext)
+        nonce = base64.b64decode(envelope.nonce, validate=True)
+        if len(nonce) != 12:
+            raise ValueError("AEAD nonce must be exactly 12 bytes")
+        ct = base64.b64decode(envelope.ciphertext, validate=True)
+        if len(ct) < 16:
+            raise ValueError("AEAD ciphertext missing 16-byte authentication tag")
         if self.algorithm == "AES-256-GCM":
             return bytes(AESGCM(key).decrypt(nonce, ct, aad or None))
         if self.algorithm == "AES-256-GCM-SIV":

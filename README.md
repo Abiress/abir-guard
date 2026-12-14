@@ -616,14 +616,14 @@ docker run -d --name abir-guard -p 9090:9090 \
 
 | Indicator | Current Verified State |
 |---|---|
-| **Latest Version** | `v4.3.2` (synchronized across Python, Rust, Go, JavaScript/TS, `Cargo.toml`, `pyproject.toml`, `CITATION.cff`) |
+| **Latest Release / Validation Baseline** | `v4.3.2` shipped · `v4.4` Internal Security Validation hardening in `docs/v4.4/` (`v4.4.0` tag gated on external Type C sign-off) |
 | **Live CI Status (`master`)** | [![CI/CD (master)](https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml/badge.svg?branch=master)](https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml) ([Workflow Runs](https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml)) |
 | **Prior Verified Release (`v4.3.1`)** | [Tag Run 49193795158](https://github.com/Abiress/abir-guard/actions/runs/49193795158) · [Release Assets](https://github.com/Abiress/abir-guard/releases/tag/v4.3.1) |
 | **Supported Languages** | Python `3.10+`, Rust `1.85+`, Go `1.25+` (`crypto/mlkem` + `circl` ML-DSA-44/65/87 + `NewPQCVault`), JavaScript / TypeScript (`NoblePQCProvider`, `abir_guard.d.ts`, Node.js `20.19+`) |
 | **Cryptographic Profiles** | `ABIR-GUARD-STANDARD`, `ABIR-GUARD-HYBRID`, `ABIR-GUARD-POST-QUANTUM`, `ABIR-GUARD-HIGH-ASSURANCE`, `ABIR-GUARD-CNSA-2.0-INTEROP` + `PluggableKemProvider` (`profiles.py`, `profiles.rs`) |
 | **NIST Standardized PQC Active** | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `SHA-2`, `SHA-3`, `SHAKE` (`hashing.py`, `hashing.rs`, `pqc_signatures.py`, `pqc_signatures.rs`, `sdk/go/pqc.go`, `sdk/go/mldsa.go`, `sdk/js/abir_guard.js`) |
-| **Reproducible Self-Tests (`2026-12-14T02:05:17Z`)** | Run `./scripts/verify_reproducible_audit.sh` — Rust: `203 passed` · Python: `238 passed, 1 skipped` (`239` total; CI `no-pqc` verifies `239 passed`, includes `test_redteam_v432.py`) · Go: `22 unit + 323,999 fuzz runs` (`-race`) · JS: `NoblePQCProvider` (`ML-KEM`/`ML-DSA`/`SLH-DSA`) + binary `GF(251)` Shamir + 4-SDK KATs · `cargo audit` / `pip-audit` / `npm audit`: `0` CVEs · `bandit -ll`: `0` Med/High |
-| **Evidence & Reports** | [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) · [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md) · [SECURITY_REMEDIATION_LOG.md](SECURITY_REMEDIATION_LOG.md) · [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) · [SECURITY_TEST_LOGS/](SECURITY_TEST_LOGS/) · [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md) |
+| **Reproducible Self-Tests (`2026-12-14`)** | Run `./scripts/verify_reproducible_audit.sh` — Rust: `211 passed` (`207 lib + 2 bin + 2 doc`) · Python: `251 passed, 1 skipped` (`252` total; CI `no-pqc` verifies `test_fips_blocks_x25519_fallback`) · Go: `24 unit (-race) + 529,495 fuzz runs` · JS: `NoblePQCProvider` (`ML-KEM`/`ML-DSA`/`SLH-DSA`) + binary `GF(251)` Shamir + 4-SDK KATs · `cargo audit` / `pip-audit` / `npm audit`: `0` CVEs · `bandit -ll`: `0` Med/High |
+| **Evidence & v4.4 Assurance Package** | [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) · [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md) · [SECURITY_REMEDIATION_LOG.md](SECURITY_REMEDIATION_LOG.md) · [docs/v4.4/INDEPENDENT_SECURITY_ASSESSMENT_REPORT.md](docs/v4.4/INDEPENDENT_SECURITY_ASSESSMENT_REPORT.md) · [docs/v4.4/VULNERABILITY_REGISTER.md](docs/v4.4/VULNERABILITY_REGISTER.md) · [docs/v4.4/EVIDENCE_MANIFEST.json](docs/v4.4/EVIDENCE_MANIFEST.json) · [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) · [SECURITY_TEST_LOGS/](SECURITY_TEST_LOGS/) · [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md) |
 | **Independent External Audit** | **Not yet conducted** — no independent third-party penetration test or formal external cryptographic audit has taken place; [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) prepares the external assessor package |
 | **Certification & Endorsement Status** | **Uncertified** — implementing FIPS-standardized algorithms (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `AES-GCM`, `SHA-384/512`) does not constitute NIST CMVP validation or NSA CNSA 2.0 approval |
 | **Organization & Stewardship** | [Artificial Quantum Dyson Intelligence Private Limited (AQDI)](https://aqdi.world), India · Created by Abir Maheshwari |
@@ -768,7 +768,7 @@ See [ROADMAP.md](ROADMAP.md) for shipped `v4.3.0`–`v4.3.1` deliverables (Hybri
 - [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md) — cross-language maturity classification
 - [CRYPTOGRAPHIC_PROFILES.md](CRYPTOGRAPHIC_PROFILES.md) — normative algorithm suites and non-endorsement notice
 - [INTEROPERABILITY.md](INTEROPERABILITY.md) — shared KAT & cross-SDK vector verification
-- [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) · [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md) · [SECURITY_REMEDIATION_LOG.md](SECURITY_REMEDIATION_LOG.md) — internal assessment evidence
+- [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) · [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md) · [SECURITY_REMEDIATION_LOG.md](SECURITY_REMEDIATION_LOG.md) · [docs/v4.4/](docs/v4.4/INDEPENDENT_SECURITY_ASSESSMENT_REPORT.md) — internal assessment & v4.4 validation evidence package (12 deliverables)
 - [PUBLISHING.md](PUBLISHING.md) — PyPI and crates.io release process
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — contributor expectations
 - [CITATION.cff](CITATION.cff) — software citation metadata

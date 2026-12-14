@@ -4,6 +4,24 @@ All notable changes to Abir-Guard are documented in this file. The format is bas
 
 ---
 
+## [Unreleased] - v4.4 Security Validation Hardening
+
+### Added
+- **12-Deliverable v4.4 Assurance Package (`docs/v4.4/`, `THREAT_MODEL.md`, `SECURITY_TEST_LOGS/`):** Published internal Type A/B security assessment reports (`INDEPENDENT_SECURITY_ASSESSMENT_REPORT.md`, `CRYPTOGRAPHIC_IMPLEMENTATION_REVIEW.md`, `PENETRATION_TESTING_REPORT.md`, `VULNERABILITY_REGISTER.md`, `KAT_RESULTS.md`, `CROSS_SDK_INTEROP_REPORT.md`, `FUZZING_AND_SANITIZER_REPORT.md`, `RELEASE_READINESS_ASSESSMENT.md`), CycloneDX Python SBOM + CBOM, and SHA-256 / `ML-DSA-87` signed evidence manifest (`EVIDENCE_MANIFEST.json`, `EVIDENCE_MANIFEST.sig`) explicitly marking Type C external assessment and Type D CMVP/NSA certification as unperformed.
+- **Security Regression Suites (`tests/test_vuln_fixes.py`, `tests/test_v44_validation.py`):** Added regression & NIST KAT/downgrade/enclave/MCP tests bringing local Python coverage to 252 tests (251 passing locally + `test_fips_blocks_x25519_fallback` enforced in CI `no-pqc` leg).
+
+### Security Fixes
+- **`AG-V44-001` (`abir_guard/yubikey_integration.py`):** Replaced no-op Ed25519 PIV verification with real `Ed25519PublicKey.verify`, fail-closed unknown algorithm rejection, removed `"123456"` default PIN, and raised `NotImplementedError` on unimplemented hardware touch waits.
+- **`AG-V44-002` (`abir_guard/model_weight_encryption.py`):** Removed insecure XOR `"mock"` KMS default; requires explicit KMS provider or `allow_insecure_mock=True`.
+- **`AG-V44-003` (`abir_guard/revocation.py`, `src/revocation.rs`):** Signed empty CRLs at construction and required `>= 16`-byte HMAC key material.
+- **`AG-V44-004` (`src/critical_domains.rs`):** Rejected TESLA `slot == 0` anchor forgeries and `slot > 1_000_000` loops.
+- **`AG-V44-005` (`abir_guard/attestation.py`, `abir_guard/__init__.py`):** Rejected `NaN` timestamps, unregistered binaries, empty/replayed challenges, and wired per-vault 32-byte HMAC keys.
+- **`AG-V44-006` (`abir_guard/space_satcom.py`, `src/space_satcom.rs`):** Enforced exact unsigned integer ranges in SDLS headers/unsealing and `u32::try_from` bounds on Rust Merkle-OTS leaf indices.
+- **`AG-V44-007` (`sdk/js/abir_guard.js`):** Blocked partial-provider silent classical downgrade when `requirePq: true`.
+- **`AG-V44-008A`–`G` (Core, Gateway, Storage & CI):** Added FIPS 203 Section 7.2 `< 3329` EK modulus checks, wired real `ml_pk` into `HybridKem.derive_transcript_key()`, added `Vault.migrate_ciphertext` non-downgrade validation, fixed non-ASCII Bearer crashes & pre-auth IP rate limiting, added `0o600` atomic `O_NOFOLLOW` storage (removing `/etc/machine-id` KDF fallback), tightened Shamir bounds across SDKs, enabled `[pqcrypto]` + `ABIR_GUARD_REQUIRE_PQ=1` in `Dockerfile`, pinned upper dependency bounds in `pyproject.toml`, and hardened Unicode confusable, schema-depth, redirect, and concurrency protections.
+
+---
+
 ## [4.3.2] - 2026-12-14
 
 ### Security Fixes & Hardening (Internal Red-Team Assessment)

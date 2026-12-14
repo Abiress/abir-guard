@@ -264,7 +264,7 @@ def test_hsm_file_uses_aesgcm_and_blocks_traversal(tmp_path: Path, monkeypatch) 
 
 
 def test_model_weight_metadata_aad_and_kms_key_id_checked() -> None:
-    enc = ModelWeightEncryptor(provider="mock", key_id="k1")
+    enc = ModelWeightEncryptor(provider="mock", key_id="k1", allow_insecure_mock=True)
     bundle = enc.encrypt_bytes(b"weights", metadata={"model": "m1"})
     bundle.metadata["model"] = "tampered"
     with pytest.raises(Exception):

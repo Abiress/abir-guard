@@ -931,8 +931,21 @@ class Vault:
         target_vault: "Vault",
         key_id: str,
         ciphertext: Ciphertext,
+        *,
+        allow_downgrade: bool = False,
     ) -> Ciphertext:
         """Re-encrypt stored ciphertext from this vault into target_vault without downtime."""
+        if not allow_downgrade:
+            if self.profile is not None and target_vault.profile is not None:
+                from .profiles import validate_negotiation
+
+                validate_negotiation(self.profile.profile_id, target_vault.profile.profile_id)
+            elif self.encryptor.use_pq and not target_vault.encryptor.use_pq:
+                from .profiles import ProfileDowngradeError
+
+                raise ProfileDowngradeError(
+                    "Refusing ciphertext migration from PQ vault to classical-only vault"
+                )
         plaintext = self.retrieve(key_id, ciphertext)
         try:
             migrated = target_vault.store(key_id, plaintext)

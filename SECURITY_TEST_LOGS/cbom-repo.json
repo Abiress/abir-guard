@@ -1,0 +1,431 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:90d6c4e0-33a3-4340-a5e4-bbef72728106",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-14T06:18:38Z",
+    "component": {
+      "type": "application",
+      "name": "abir-guard"
+    }
+  },
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-des---3des",
+      "name": "DES / 3DES",
+      "properties": [
+        {
+          "name": "abir_guard:severity",
+          "value": "High"
+        },
+        {
+          "name": "abir_guard:occurrences",
+          "value": "3"
+        }
+      ],
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher"
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-ecdsa---ecdh-(classical)",
+      "name": "ECDSA / ECDH (Classical)",
+      "properties": [
+        {
+          "name": "abir_guard:severity",
+          "value": "Medium"
+        },
+        {
+          "name": "abir_guard:occurrences",
+          "value": "19"
+        }
+      ],
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "pke"
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-md5",
+      "name": "MD5",
+      "properties": [
+        {
+          "name": "abir_guard:severity",
+          "value": "High"
+        },
+        {
+          "name": "abir_guard:occurrences",
+          "value": "3"
+        }
+      ],
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-rc4",
+      "name": "RC4",
+      "properties": [
+        {
+          "name": "abir_guard:severity",
+          "value": "High"
+        },
+        {
+          "name": "abir_guard:occurrences",
+          "value": "3"
+        }
+      ],
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "stream-cipher"
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-rsa",
+      "name": "RSA",
+      "properties": [
+        {
+          "name": "abir_guard:severity",
+          "value": "Medium"
+        },
+        {
+          "name": "abir_guard:occurrences",
+          "value": "1"
+        }
+      ],
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "pke"
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-sha-1",
+      "name": "SHA-1",
+      "properties": [
+        {
+          "name": "abir_guard:severity",
+          "value": "High"
+        },
+        {
+          "name": "abir_guard:occurrences",
+          "value": "3"
+        }
+      ],
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      }
+    }
+  ],
+  "findings": [
+    {
+      "file": "__init__.py",
+      "line": 356,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "eph_sk = x25519.X25519PrivateKey.generate()",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "__init__.py",
+      "line": 394,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "sk = x25519.X25519PrivateKey.from_private_bytes(secret_key)",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "__init__.py",
+      "line": 432,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "x_sk = x25519.X25519PrivateKey.generate()",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "critical_domains.py",
+      "line": 71,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "self._dh_priv = x25519.X25519PrivateKey.generate()",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "critical_domains.py",
+      "line": 120,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "self._dh_priv = x25519.X25519PrivateKey.generate()",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "critical_domains.py",
+      "line": 201,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "sk = x25519.X25519PrivateKey.generate()",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "critical_domains.py",
+      "line": 214,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "eph_sk = x25519.X25519PrivateKey.generate()",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "critical_domains.py",
+      "line": 244,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "sk = x25519.X25519PrivateKey.from_private_bytes(home_secret_key)",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "crypto_scanner.py",
+      "line": 41,
+      "algorithm": "MD5",
+      "severity": "High",
+      "primitive": "hash",
+      "snippet": "\"MD5\",",
+      "recommendation": "Replace MD5 with SHA-256 or SHA-384 (FIPS 180-4) / SHA3-256 (FIPS 202)."
+    },
+    {
+      "file": "crypto_scanner.py",
+      "line": 43,
+      "algorithm": "MD5",
+      "severity": "High",
+      "primitive": "hash",
+      "snippet": "re.compile(r\"\\b(?:md5|hashlib\\.md5|MD5\\.new)\\b\", re.IGNORECASE),",
+      "recommendation": "Replace MD5 with SHA-256 or SHA-384 (FIPS 180-4) / SHA3-256 (FIPS 202)."
+    },
+    {
+      "file": "crypto_scanner.py",
+      "line": 45,
+      "algorithm": "MD5",
+      "severity": "High",
+      "primitive": "hash",
+      "snippet": "\"Replace MD5 with SHA-256 or SHA-384 (FIPS 180-4) / SHA3-256 (FIPS 202).\",",
+      "recommendation": "Replace MD5 with SHA-256 or SHA-384 (FIPS 180-4) / SHA3-256 (FIPS 202)."
+    },
+    {
+      "file": "crypto_scanner.py",
+      "line": 48,
+      "algorithm": "SHA-1",
+      "severity": "High",
+      "primitive": "hash",
+      "snippet": "\"SHA-1\",",
+      "recommendation": "Replace SHA-1 with SHA-256 / SHA-384 (CNSA 2.0) or SHA3-384."
+    },
+    {
+      "file": "crypto_scanner.py",
+      "line": 50,
+      "algorithm": "SHA-1",
+      "severity": "High",
+      "primitive": "hash",
+      "snippet": "re.compile(r\"\\b(?:sha1|sha-1|hashlib\\.sha1)\\b\", re.IGNORECASE),",
+      "recommendation": "Replace SHA-1 with SHA-256 / SHA-384 (CNSA 2.0) or SHA3-384."
+    },
+    {
+      "file": "crypto_scanner.py",
+      "line": 52,
+      "algorithm": "SHA-1",
+      "severity": "High",
+      "primitive": "hash",
+      "snippet": "\"Replace SHA-1 with SHA-256 / SHA-384 (CNSA 2.0) or SHA3-384.\",",
+      "recommendation": "Replace SHA-1 with SHA-256 / SHA-384 (CNSA 2.0) or SHA3-384."
+    },
+    {
+      "file": "crypto_scanner.py",
+      "line": 55,
+      "algorithm": "DES / 3DES",
+      "severity": "High",
+      "primitive": "block-cipher",
+      "snippet": "\"DES / 3DES\",",
+      "recommendation": "Replace DES/3DES with AES-256-GCM or ChaCha20-Poly1305."
+    },
+    {
+      "file": "crypto_scanner.py",
+      "line": 57,
+      "algorithm": "DES / 3DES",
+      "severity": "High",
+      "primitive": "block-cipher",
+      "snippet": "re.compile(r\"\\b(?:3des|tripledes|des-ede3|pycryptodome\\.cipher\\.des)\\b\", re.IGNORECASE),",
+      "recommendation": "Replace DES/3DES with AES-256-GCM or ChaCha20-Poly1305."
+    },
+    {
+      "file": "crypto_scanner.py",
+      "line": 59,
+      "algorithm": "DES / 3DES",
+      "severity": "High",
+      "primitive": "block-cipher",
+      "snippet": "\"Replace DES/3DES with AES-256-GCM or ChaCha20-Poly1305.\",",
+      "recommendation": "Replace DES/3DES with AES-256-GCM or ChaCha20-Poly1305."
+    },
+    {
+      "file": "crypto_scanner.py",
+      "line": 62,
+      "algorithm": "RC4",
+      "severity": "High",
+      "primitive": "stream-cipher",
+      "snippet": "\"RC4\",",
+      "recommendation": "Replace RC4 with AES-256-GCM or ChaCha20-Poly1305."
+    },
+    {
+      "file": "crypto_scanner.py",
+      "line": 64,
+      "algorithm": "RC4",
+      "severity": "High",
+      "primitive": "stream-cipher",
+      "snippet": "re.compile(r\"\\b(?:arc4|rc4)\\b\", re.IGNORECASE),",
+      "recommendation": "Replace RC4 with AES-256-GCM or ChaCha20-Poly1305."
+    },
+    {
+      "file": "crypto_scanner.py",
+      "line": 66,
+      "algorithm": "RC4",
+      "severity": "High",
+      "primitive": "stream-cipher",
+      "snippet": "\"Replace RC4 with AES-256-GCM or ChaCha20-Poly1305.\",",
+      "recommendation": "Replace RC4 with AES-256-GCM or ChaCha20-Poly1305."
+    },
+    {
+      "file": "crypto_scanner.py",
+      "line": 71,
+      "algorithm": "RSA",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "re.compile(r\"\\b(?:rsa\\.generate_private_key|RS256|PKCS1v15|rsa_pss)\\b\"),",
+      "recommendation": "Plan hybrid migration to ML-KEM-1024 (FIPS 203) / ML-DSA-87 (FIPS 204)."
+    },
+    {
+      "file": "crypto_scanner.py",
+      "line": 78,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "re.compile(r\"\\b(?:SECP256R1|SECP384R1|ec\\.generate_private_key|ES256|X25519PrivateKey)\\b\"),",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "ml_kem.py",
+      "line": 283,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "sk = x25519.X25519PrivateKey.generate()",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "ml_kem.py",
+      "line": 290,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "ephemeral_sk = x25519.X25519PrivateKey.generate()",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "ml_kem.py",
+      "line": 312,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "sk = x25519.X25519PrivateKey.from_private_bytes(secret_key_bytes)",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "ml_kem.py",
+      "line": 372,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "x25519.X25519PrivateKey.from_private_bytes(ml_sk).public_key().public_bytes_raw(),",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "ml_kem.py",
+      "line": 387,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "x_sk = x25519.X25519PrivateKey.generate()",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "ml_kem.py",
+      "line": 404,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "x_eph_sk = x25519.X25519PrivateKey.generate()",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "ml_kem.py",
+      "line": 450,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "x_sk = x25519.X25519PrivateKey.from_private_bytes(x_sk_bytes)",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "pq_tls.py",
+      "line": 79,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "eph_sk = x25519.X25519PrivateKey.generate()",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "pq_tls.py",
+      "line": 110,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "x25519.X25519PrivateKey.from_private_bytes(server_kem_secret_key)",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    },
+    {
+      "file": "pq_tls.py",
+      "line": 117,
+      "algorithm": "ECDSA / ECDH (Classical)",
+      "severity": "Medium",
+      "primitive": "pke",
+      "snippet": "srv_x_sk = x25519.X25519PrivateKey.from_private_bytes(server_x25519_secret_key)",
+      "recommendation": "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87."
+    }
+  ]
+}

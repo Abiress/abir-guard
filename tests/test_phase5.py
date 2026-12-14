@@ -25,7 +25,9 @@ def test_model_weight_encryption_roundtrip(tmp_path: Path):
     payload = b"mock-llm-weights-v1" * 50
     src.write_bytes(payload)
 
-    encryptor = ModelWeightEncryptor(provider="mock", key_id="phase5/model")
+    encryptor = ModelWeightEncryptor(
+        provider="mock", key_id="phase5/model", allow_insecure_mock=True
+    )
     bundle = encryptor.encrypt_file(str(src), str(encrypted), metadata={"model": "test-llm"})
 
     assert bundle.metadata["model"] == "test-llm"

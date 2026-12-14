@@ -1,6 +1,6 @@
 # Abir-Guard Threat Model
 
-**Version:** 4.2.0  
+**Version:** 4.4 Validation Programme (`v4.3.2` codebase + v4.4 hardening)  
 **Date:** 2026-12-14  
 **Organization:** Artificial Quantum Dyson Intelligence Private Limited (AQDI) — https://aqdi.world  
 **Author:** Abir Maheshwari (Founder & Managing Director, AQDI · india@aqdi.world)  
@@ -318,16 +318,16 @@ Agent Request → [Plaintext data] → Abir-Guard → [Encrypt locally] → [Cip
 
 ---
 
-## 10. Current Capabilities & Known Limitations (`v4.0.0`)
+## 10. Current Capabilities & Known Limitations (`v4.4 Validation Baseline`)
 
 | Area | Current State | Limitation / Mitigation |
 |------|---------------|-------------------------|
-| PQC Key Exchange & Signatures | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `Merkle-OTS` active in Rust & Python (`pqcrypto`); pure-Go `NewPQCVault()` (`crypto/mlkem`) + `ML-DSA-44/65/87` (`circl/sign/mldsa`); JS `NoblePQCProvider` (`@noble/post-quantum`) + `deriveTranscriptKey` + TypeScript (`abir_guard.d.ts`) | Go SDK supports `ML-DSA` (`44/65/87`) while `SLH-DSA` remains Python/Rust; JS classical fallback remains opt-in (`requirePq: false`) only |
-| File HSM (`abir_hsm.py`) & `Vault` Rotation | Encrypted via AES-256-GCM + HKDF-SHA256; `Vault` retains prior private key versions so historical ciphertexts stay decryptable until explicit `remove_keypair()` / `revoke_key()` | Compromised old versions remain valid until explicit revocation; revoke via CRL upon compromise |
-| Prompt Injection & MCP Boundaries | URL schemes validated (`hashicorp_vault.py`), unauthenticated public HTTP binds blocked (`mcp_http.py`), strict prompt patterns enforced (`prompt_injection_shield.py`) | Regex-based prompt detection is defense-in-depth, not a semantic firewall |
-| TEE / QKD / Blockchain Abstractions | SGX/TrustZone quotes, BB84 QKD channel, and smart-contract anchors run as software simulations | Labelled `SIMULATED` (`is_simulated=True` / `IS_SIMULATED=true`); `production_factory(allow_simulated=False)` fails closed without explicit test opt-in |
-| Space & Energy Domain Protocols (Experimental) | Application-layer models inspired by CCSDS SDLS, IEC 62351 / DNP3-SA, GF(256) FEC, DER zero-sum blinding, TESLA broadcast chains | **Experimental — not validated against formal CCSDS/IEC/DNP3 test specs.** Python `MerkleOtsSigner` and Rust `MerkleOtsKeypair` persist monotonic leaf state (`state_file`) atomically (`fsync` + `rename`, HMAC-SHA256) prior to signing, **but a VM snapshot rollback or disk backup restore reverts `state_file` and breaks OTS security unless state resides in hardware NV/TPM NV counters** |
-| External Validation | Internal automated, SAST (`bandit`), audit (`cargo audit`, `pip-audit`, `govulncheck`, `npm audit`), Go fuzz/race, and 4-SDK KAT tests pass; audit scope packaged in [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) | **No independent external penetration test, CMVP FIPS 140-3 certificate, or NSA CNSA 2.0 approval yet** |
+| PQC Key Exchange & Signatures | `ML-KEM-512/768/1024` (FIPS 203 with Section 7.2 `< 3329` modulus check), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `Merkle-OTS` active in Rust & Python (`pqcrypto`); `HybridKem` binds real `ml_pk` into `HKDF-SHA384`; pure-Go `NewPQCVault()` (`crypto/mlkem`) + `ML-DSA-44/65/87` (`circl/sign/mldsa`); JS `NoblePQCProvider` (`@noble/post-quantum`) fails closed under `requirePq: true` | Go SDK supports `ML-DSA` (`44/65/87`) while `SLH-DSA` remains Python/Rust; JS classical fallback remains opt-in (`requirePq: false`) only |
+| File HSM (`abir_hsm.py`), Vault Rotation & CRL | Encrypted via AES-256-GCM + HKDF-SHA256 (`0o600` atomic writes, `O_NOFOLLOW`, explicit salt required without `/etc/machine-id` fallback); `Vault.migrate_ciphertext` blocks downgrades; `RevocationList` signs empty CRLs and requires `>=16B` HMAC key | Compromised old versions remain readable until explicit revocation via CRL; `Merkle-Ots` relies on filesystem `state_file` unless placed on hardware monotonic counters |
+| Prompt Injection, MCP & Gateway Boundaries | URL schemes + 302 redirects blocked (`hashicorp_vault.py`); HTTP/ASGI enforce pre-auth per-IP & per-key rate limits, UTF-8 Bearer/signature checks, combined mTLS+Bearer auth, NFKC/confusable/`Mn`/`Mc`/depth-bounded tool screening (`mcp_security.py`), wildcard cross-server deny, single-use `jti` `SecretBroker` tokens, and stripped STDIO environments | Keyword prompt screen is defense-in-depth, not a semantic firewall |
+| TEE / QKD / Hardware Modules & Blockchain | SGX/TrustZone quotes, BB84 QKD channel, and smart-contract anchors run as software simulations; `ModelWeightEncryptor` requires explicit KMS provider; `HardwareEnclave` binds `key_id|platform` AAD; `YubiKeyManager` verifies Ed25519 signatures fail-closed without hardcoded PIN | Simulated subsystems require explicit test opt-in (`allow_insecure_mock=True` / `allow_simulated=True`) and vendor hardware drivers for production hardware attestation |
+| Space & Energy Domain Protocols (Experimental) | Application-layer models inspired by CCSDS SDLS (with exact 8/16/32/64-bit integer range checks and `u32` leaf-index bounds), IEC 62351 / DNP3-SA, GF(256) FEC, HMAC-bound `DerPrivateAggregator`, and non-zero-slot `TESLA` chains | **Experimental — not validated against formal CCSDS/IEC/DNP3 test specs.** Local filesystem `state_file` cannot detect VM snapshot rollbacks |
+| External Validation | Types A & B internal automated + adversarial testing, SAST (`bandit`), audits (`cargo audit`, `pip-audit`, `npm audit`), Go race/fuzz, CycloneDX SBOM + CBOM, and ML-DSA-87 `EVIDENCE_MANIFEST.json` complete under [docs/v4.4/](docs/v4.4/INDEPENDENT_SECURITY_ASSESSMENT_REPORT.md); audit scope in [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) | **Type C independent external penetration test and Type D CMVP FIPS 140-3 / NSA CNSA 2.0 certifications have NOT been performed yet** |
 
 ---
 
@@ -338,6 +338,7 @@ Agent Request → [Plaintext data] → Abir-Guard → [Encrypt locally] → [Cip
 | 2026-05-03 | Initial threat model (v1.0.0) | Abir Maheshwari |
 | 2026-05-04 | v2.0.0–v3.0.0: ML-DSA-65, Shamir, Argon2id, CRL, rotation, FIPS mode, Go SDK | Abir Maheshwari |
 | 2026-12-13 | v3.4.0–v3.6.0: Cryptographic profiles, FIPS 203/204/205, AES-256-GCM-SIV, Space/Energy/Telecom/V2X suites, fail-closed simulation guards, persisted Merkle-OTS state, AQDI security hardening | Abir Maheshwari (AQDI) |
+| 2026-12-14 | v4.4 Security Validation Programme: FIPS 203 Sec 7.2 ek validation, YubiKey Ed25519 + ModelWeight + CRL + TESLA + Attestation + SDLS + JS `PQCAdapter` fixes, pre-auth MCP gateway hardening, SBOM/CBOM & ML-DSA-87 evidence manifest | Abir Maheshwari (AQDI) |
 
 ---
 

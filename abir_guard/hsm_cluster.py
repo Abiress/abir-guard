@@ -63,11 +63,13 @@ class HsmCluster:
             raise HsmClusterError("no healthy HSM providers available")
 
         selected: ClusterProvider | None = None
+        healthy_ids = {p.provider_id for p in healthy}
+        max_steps = sum(max(1, p.weight) for p in self._providers) + 1
         with self._lock:
-            for _ in range(len(self._providers) * 2):
+            for _ in range(max_steps):
                 idx = next(self._cycle)
                 candidate = self._providers[idx]
-                if candidate in healthy:
+                if candidate.provider_id in healthy_ids:
                     selected = candidate
                     break
 

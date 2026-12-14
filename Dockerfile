@@ -10,14 +10,15 @@ LABEL org.opencontainers.image.licenses="MIT"
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    ABIR_GUARD_REQUIRE_PQ=1
 
 WORKDIR /app
 
 COPY pyproject.toml README.md ./
 COPY abir_guard/ ./abir_guard/
 
-RUN pip install --no-cache-dir . && \
+RUN pip install --no-cache-dir ".[pqcrypto]" && \
     useradd -m -u 1000 appuser && \
     mkdir -p /data && \
     chown appuser:appuser /data
@@ -29,6 +30,6 @@ EXPOSE 9090
 VOLUME ["/data"]
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:9090/health')" || exit 1
+    CMD python -c "import os, ssl, urllib.request; scheme = 'https' if os.environ.get('ABIR_GUARD_SSL_CERT') else 'http'; ctx = ssl._create_unverified_context() if scheme == 'https' else None; urllib.request.urlopen(f'{scheme}://localhost:9090/health', context=ctx)" || exit 1
 
-ENTRYPOINT ["python", "-c", "import os; from abir_guard.mcp_http import McpHttpServer; api_key = os.environ.get('ABIR_GUARD_API_KEY'); allow_unauth = os.environ.get('ABIR_GUARD_ALLOW_UNAUTHENTICATED', '').lower() in ('1', 'true'); McpHttpServer(port=9090, public=True, api_key=api_key, allow_insecure_public=allow_unauth).start(blocking=True)"]
+ENTRYPOINT ["python", "-c", "import os; from abir_guard.mcp_http import McpHttpServer; api_key = os.environ.get('ABIR_GUARD_API_KEY'); allow_unauth = os.environ.get('ABIR_GUARD_ALLOW_UNAUTHENTICATED', '').lower() in ('1', 'true'); ssl_cert = os.environ.get('ABIR_GUARD_SSL_CERT'); ssl_key = os.environ.get('ABIR_GUARD_SSL_KEY'); ssl_ca = os.environ.get('ABIR_GUARD_SSL_CA_CERT'); McpHttpServer(port=9090, public=True, api_key=api_key, allow_insecure_public=allow_unauth, ssl_cert=ssl_cert, ssl_key=ssl_key, ssl_ca_cert=ssl_ca).start(blocking=True)"]

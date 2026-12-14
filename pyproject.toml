@@ -40,8 +40,8 @@ keywords = [
     "ml-kem", "ml-dsa", "slh-dsa", "nist", "fips-203", "fips-204", "fips-205",
 ]
 dependencies = [
-    "cryptography>=50.0.0",
-    "argon2-cffi>=23.0",
+    "cryptography>=50.0.0,<52",
+    "argon2-cffi>=23.0,<26",
 ]
 
 [project.optional-dependencies]
@@ -71,7 +71,7 @@ hardware = [
     "cryptography>=42.0",
 ]
 pqcrypto = [
-    "pqcrypto>=0.4.0",
+    "pqcrypto>=0.4.0,<1.0",
 ]
 all = [
     "abir-guard[dev,langchain,crewai,hardware,pqcrypto]",

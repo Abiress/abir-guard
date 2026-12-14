@@ -78,16 +78,16 @@ def digest(algorithm: str, data: bytes, xof_length: int = 32) -> bytes:
     if name == "SHA3-512":
         return hashlib.sha3_512(data).digest()
     if name == "SHAKE-128":
-        if xof_length < 16:
-            raise ValueError("xof_length must be >= 16 bytes")
+        if xof_length < 16 or xof_length > 65536:
+            raise ValueError("xof_length must be between 16 and 65536 bytes")
         return hashlib.shake_128(data).digest(xof_length)
     if name == "SHAKE-256":
-        if xof_length < 16:
-            raise ValueError("xof_length must be >= 16 bytes")
+        if xof_length < 16 or xof_length > 65536:
+            raise ValueError("xof_length must be between 16 and 65536 bytes")
         return hashlib.shake_256(data).digest(xof_length)
     if name == "BLAKE3":
-        if xof_length < 16:
-            raise ValueError("xof_length must be >= 16 bytes")
+        if xof_length < 16 or xof_length > 65536:
+            raise ValueError("xof_length must be between 16 and 65536 bytes")
         try:
             import blake3
         except ImportError as exc:
@@ -146,6 +146,8 @@ def hkdf_derive(
     hash_algorithm: str = "SHA-384",
 ) -> bytes:
     """Derive key material via RFC 5869 HKDF using SHA-256/384/512."""
+    if len(ikm) < 16:
+        raise ValueError("HKDF input keying material must be at least 16 bytes")
     if length < 16 or length > 1024:
         raise ValueError("Derived key length must be between 16 and 1024 bytes")
     alg = _cryptography_hash(hash_algorithm)

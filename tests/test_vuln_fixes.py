@@ -287,7 +287,7 @@ def test_prompt_screen_non_ascii_tool_depth_and_vault_controls(tmp_path: Path, m
     shield = PromptInjectionShield()
     assert shield.verify_prompt_signature("hi", "not-ascii-\xe9", b"k" * 32) is False
 
-    # Deep nested schema raises ValueError cleanly instead of RecursionError
+    # Deep nested schema returns rejected ToolScreenFinding cleanly without RecursionError
     nested: dict[str, object] = {}
     cur = nested
     for _ in range(50):
@@ -295,8 +295,9 @@ def test_prompt_screen_non_ascii_tool_depth_and_vault_controls(tmp_path: Path, m
         cur["a"] = nxt
         cur = nxt
     cur["leaf"] = "ok"
-    with pytest.raises(ValueError, match="depth"):
-        screen_tool_metadata("tool", "desc", nested)
+    deep_finding = screen_tool_metadata("tool", "desc", nested)
+    assert deep_finding.allowed is False
+    assert any("depth" in r for r in deep_finding.reasons)
 
     # McpServer refuses runtime FIPS downgrade via RPC
     mcp = McpServer(Vault())

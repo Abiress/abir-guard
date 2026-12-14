@@ -279,11 +279,13 @@ class HardwareEnclave:
 
         key = self._keys[key_id]
         nonce = secrets.token_bytes(12)
+        aad = f"{key_id}|{self._platform.platform.value}".encode("utf-8")
 
         from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
         cipher = Cipher(algorithms.AES(key), modes.GCM(nonce))
         encryptor = cipher.encryptor()
+        encryptor.authenticate_additional_data(aad)
         ct = encryptor.update(data) + encryptor.finalize()
 
         return SealedEnvelope(
@@ -306,16 +308,24 @@ class HardwareEnclave:
         """
         if key_id not in self._keys:
             raise KeyError(f"Key '{key_id}' not found")
+        if sealed.key_id != key_id:
+            raise ValueError("SealedEnvelope key_id mismatch")
+        if sealed.platform != self._platform.platform.value:
+            raise ValueError("SealedEnvelope platform mismatch")
+        if len(sealed.ciphertext) < 28:
+            raise ValueError("SealedEnvelope ciphertext truncated (< 28 bytes)")
 
         key = self._keys[key_id]
         nonce = sealed.ciphertext[:12]
         ct = sealed.ciphertext[12:-16]
         tag = sealed.ciphertext[-16:]
+        aad = f"{key_id}|{self._platform.platform.value}".encode("utf-8")
 
         from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
         cipher = Cipher(algorithms.AES(key), modes.GCM(nonce, tag))
         decryptor = cipher.decryptor()
+        decryptor.authenticate_additional_data(aad)
         return cast(bytes, decryptor.update(ct) + decryptor.finalize())
 
     def attest(self, challenge: bytes) -> Dict[str, Any]:

@@ -7,7 +7,7 @@ class TestFederatedVault:
     def test_crdt_sync_and_delete(self):
         from abir_guard.federated_vault import FederatedVaultNode
 
-        cluster_key = b"cluster-key"
+        cluster_key = b"cluster-key-32-bytes-minimum-len"
         a = FederatedVaultNode("a", cluster_key)
         b = FederatedVaultNode("b", cluster_key)
 
@@ -24,11 +24,12 @@ class TestFederatedVault:
     def test_delta_mac_validation(self):
         from abir_guard.federated_vault import FederatedVaultNode, FederationError
 
-        a = FederatedVaultNode("a", b"key")
-        b = FederatedVaultNode("b", b"key")
-        a.put("k", "v")
+        cluster_key = b"k" * 32
+        a = FederatedVaultNode("a", cluster_key)
+        b = FederatedVaultNode("b", cluster_key)
+        a.put("k", "Y2lwaGVydGV4dA==")
         delta = a.export_delta("k")
-        delta["value_b64"] = "tampered"
+        delta["value_b64"] = "dGFtcGVyZWQ="
         try:
             b.apply_delta(delta)
             assert False
@@ -102,10 +103,10 @@ class TestDidIdentity:
         doc = mgr.create_document(did, method)
         assert doc.id == did
 
-        secret = b"issuer-secret"
+        secret = b"issuer-secret-at-least-16-bytes!"
         vc = mgr.issue_credential(did, "did:example:holder", {"role": "agent"}, secret)
         assert mgr.verify_credential(vc, secret) is True
-        assert mgr.verify_credential(vc, b"wrong") is False
+        assert mgr.verify_credential(vc, b"wrong-key-at-least-16-bytes!") is False
 
 
 class _Provider:

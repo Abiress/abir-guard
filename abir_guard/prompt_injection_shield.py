@@ -52,7 +52,10 @@ class KeywordPromptScreen:
         self.block_threshold = block_threshold
 
     def analyze(self, prompt: str) -> PromptShieldDecision:
-        matched = [p.pattern for p in self._patterns if p.search(prompt)]
+        from .mcp_security import _normalize_for_screen
+
+        normalized = _normalize_for_screen(prompt)
+        matched = [p.pattern for p in self._patterns if p.search(prompt) or p.search(normalized)]
         risk = min(1.0, len(matched) * 0.4)
         allowed = risk < self.block_threshold
         reason = "allowed" if allowed else "blocked: keyword screen matched"
@@ -61,13 +64,13 @@ class KeywordPromptScreen:
         )
 
     def sign_prompt(self, prompt: str, signing_key: bytes) -> str:
-        if not signing_key:
-            raise ValueError("signing_key cannot be empty")
+        if len(signing_key) < 16:
+            raise ValueError("signing_key must be at least 16 bytes")
         digest = hmac.new(signing_key, prompt.encode("utf-8"), hashlib.sha256).digest()
         return base64.b64encode(digest).decode("utf-8")
 
     def verify_prompt_signature(self, prompt: str, signature_b64: str, signing_key: bytes) -> bool:
-        if not signing_key or not isinstance(signature_b64, str):
+        if len(signing_key) < 16 or not isinstance(signature_b64, str):
             return False
         expected = self.sign_prompt(prompt, signing_key)
         try:
@@ -89,8 +92,10 @@ class KeywordPromptScreen:
     def restore_quarantined_prompt(self, encrypted: EncryptedPrompt, quarantine_key: bytes) -> str:
         if len(quarantine_key) != 32:
             raise ValueError("quarantine_key must be exactly 32 bytes")
-        nonce = base64.b64decode(encrypted.nonce_b64)
-        ciphertext = base64.b64decode(encrypted.ciphertext_b64)
+        nonce = base64.b64decode(encrypted.nonce_b64, validate=True)
+        if len(nonce) != 12:
+            raise ValueError("quarantine nonce must be exactly 12 bytes")
+        ciphertext = base64.b64decode(encrypted.ciphertext_b64, validate=True)
         cipher = AESGCM(quarantine_key)
         plaintext = cipher.decrypt(nonce, ciphertext, None)
         return cast(str, plaintext.decode("utf-8"))
