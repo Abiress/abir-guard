@@ -41,9 +41,10 @@ jobs:
 
       - name: Run Python Suite (with-pqc & no-pqc fail-closed check)
         run: |
+          set -o pipefail
           mkdir -p SECURITY_TEST_LOGS
-          pytest tests/ -v | tee SECURITY_TEST_LOGS/pytest_full.log
-          pip-audit --skip-editable | tee SECURITY_TEST_LOGS/pip_audit.log
+          pytest tests/ -v 2>&1 | tee SECURITY_TEST_LOGS/pytest_full.log
+          pip-audit --skip-editable 2>&1 | tee SECURITY_TEST_LOGS/pip_audit.log
           pip-audit --skip-editable --format cyclonedx-json --output SECURITY_TEST_LOGS/sbom-python.json || true
           python -c "import json; from abir_guard.crypto_scanner import generate_cbom, scan_path; open('SECURITY_TEST_LOGS/cbom-repo.json','w').write(json.dumps(generate_cbom(scan_path('abir_guard'), target_name='abir-guard'), indent=2))"
           pip uninstall -y pqcrypto
@@ -52,24 +53,28 @@ jobs:
 
       - name: Run Rust Release Suite & Audit
         run: |
-          cargo test --locked --release | tee SECURITY_TEST_LOGS/cargo_test_release.log
-          cargo audit | tee SECURITY_TEST_LOGS/cargo_audit.log
+          set -o pipefail
+          cargo test --locked --release 2>&1 | tee SECURITY_TEST_LOGS/cargo_test_release.log
+          cargo audit 2>&1 | tee SECURITY_TEST_LOGS/cargo_audit.log
 
       - name: Run Go Uncached Race Tests & 5-Minute Fuzz Smoke
         working-directory: sdk/go
         run: |
-          go test -count=1 -v -race ./... | tee ../../SECURITY_TEST_LOGS/go_race_fuzz.log
-          go test -fuzz=FuzzDecryptDoesNotPanic -fuzztime=300s ./... | tee -a ../../SECURITY_TEST_LOGS/go_race_fuzz.log
+          set -o pipefail
+          go test -count=1 -v -race ./... 2>&1 | tee ../../SECURITY_TEST_LOGS/go_race_fuzz.log
+          go test -fuzz=FuzzDecryptDoesNotPanic -fuzztime=300s ./... 2>&1 | tee -a ../../SECURITY_TEST_LOGS/go_race_fuzz.log
 
       - name: Run JS Suite & Audit
         working-directory: sdk/js
         run: |
-          npm audit --audit-level=high | tee ../../SECURITY_TEST_LOGS/js_sdk_test.log
-          node abir_guard_test.js | tee -a ../../SECURITY_TEST_LOGS/js_sdk_test.log
+          set -o pipefail
+          npm audit --audit-level=high 2>&1 | tee ../../SECURITY_TEST_LOGS/js_sdk_test.log
+          node abir_guard_test.js 2>&1 | tee -a ../../SECURITY_TEST_LOGS/js_sdk_test.log
 
       - name: Run Locked NIST ACVP Suite (ML-KEM, ML-DSA, SLH-DSA)
         run: |
-          python scripts/test_mlkem_acvp.py --download-dsa --dsa-dir /tmp/acvp --json-out /tmp/acvp_summary.json | tee SECURITY_TEST_LOGS/acvp_mlkem_kat.log
+          set -o pipefail
+          python scripts/test_mlkem_acvp.py --download-dsa --dsa-dir /tmp/acvp --json-out /tmp/acvp_summary.json 2>&1 | tee SECURITY_TEST_LOGS/acvp_mlkem_kat.log
 
       - name: Dependency Drift Check (pqcrypto / @noble/post-quantum / circl)
         run: |
