@@ -46,7 +46,8 @@ jobs:
 
     - name: Run tests & executable examples
       run: |
-        pytest tests/ -v --cov=abir_guard --cov-report=xml --cov-report=term
+        set -o pipefail
+        pytest tests/ -v --cov=abir_guard --cov-report=xml --cov-report=term | tee /tmp/pytest_out.txt
         if [ "${{ matrix.pqc-mode }}" = "no-pqc" ]; then
           OUT=$(pytest tests/test_pentest.py -k test_fips_blocks_x25519_fallback -v 2>&1)
           echo "$OUT"
@@ -63,7 +64,7 @@ jobs:
 
     - name: Assert test count
       run: |
-        COUNT=$(pytest tests/ -q 2>&1 | grep -oP '\b\d+(?= passed)' | tail -1)
+        COUNT=$(grep -oP '\b\d+(?= passed)' /tmp/pytest_out.txt | tail -1)
         if [ "${{ matrix.pqc-mode }}" = "with-pqc" ]; then
           EXPECTED=227
         else
@@ -94,7 +95,7 @@ jobs:
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2
 
     - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@e3de266d87de7ef0d2a8fd0427848d6e58f1  # stable
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # stable
       with:
         components: clippy, rustfmt
 
@@ -248,7 +249,7 @@ jobs:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
     - name: Install Rust
-      uses: dtolnay/rust-toolchain@e3de266d87de7ef0d2a8fd0427848d6e58f1  # stable
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # stable
 
     - name: Cache Rust dependencies
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2

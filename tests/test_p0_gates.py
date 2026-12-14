@@ -7,6 +7,7 @@ import hashlib
 import http.client
 import json
 import socket
+import time
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
@@ -57,7 +58,9 @@ def test_mcp_http_case_insensitive_bearer_and_connection_cap() -> None:
         # Hold 2 concurrent sockets open; 3rd request closes immediately until released
         for _ in range(2):
             s = socket.create_connection(("127.0.0.1", port), timeout=2)
+            s.sendall(b"GET ")
             held.append(s)
+        time.sleep(0.05)
         extra = socket.create_connection(("127.0.0.1", port), timeout=2)
         extra.settimeout(1.5)
         extra.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
