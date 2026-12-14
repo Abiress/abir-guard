@@ -22,6 +22,9 @@
 | **Attestation `NaN` timestamp & challenge replay** | `AttestationVerifier` | **Blocked** (finite numeric check + single-use challenge `.pop()` + HMAC) | `test_vuln_fixes.py` |
 | **Ed25519 signature bypass (`always return True`)** | `YubiKeyManager.verify` | **Blocked** (`Ed25519PublicKey.verify` wired + fail-closed `else: return False`) | `test_vuln_fixes.py` |
 | **Symlink overwrite / world-readable `0o644` decrypted secrets** | `cli_files.py`, `abir_hsm.py`, `crypto_store.py` | **Blocked** (`is_symlink()` check + atomic `0o600` `O_NOFOLLOW` writes) | `test_vuln_fixes.py` |
+| **OWASP API1 BOLA (cross-tenant `/v1/vault/<id>` access)** | `mcp_http.py`, `mcp_asgi.py`, `McpServer` | **Blocked** (`tenant_keys`/OAuth claim scoping returns HTTP `403 Forbidden`; missing keys return `404`) | `test_prelaunch_api.py`, `owasp_api_curl.log` |
+| **OWASP API2 `alg:none` & expired JWT acceptance** | `OAuth21TokenValidator` (`mcp_http.py`) | **Blocked** (strict `alg == "HS256"` check & finite `exp` window return HTTP `401`) | `test_prelaunch_api.py`, `owasp_api_curl.log` |
+| **OWASP API4/8/9 `/v1/health` flood, missing HSTS/CSP & JSON traceback leak** | `mcp_http.py`, `mcp_asgi.py` | **Blocked** (200 rapid `curl` calls -> `91×200 / 109×429`; `HEAD` over TLS sends HSTS/CSP/`nosniff`; malformed JSON returns sanitized HTTP `400`) | `test_prelaunch_api.py`, `owasp_api_curl.log`, `load_test_50vu.log` |
 
 ## 2. Explicit Scope Boundaries
 - No third-party endpoints or hosted cloud accounts were probed.

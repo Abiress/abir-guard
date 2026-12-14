@@ -46,7 +46,9 @@ Per Section 5 and Section 7 of the **Abir Guard v4.4 Independent Security Valida
 
 ## 4. Test Execution Totals (Type A + Type B Verified Locally)
 
-- **Python (`pytest tests/ -v`):** **251 passed, 1 skipped** (`test_fips_blocks_x25519_fallback` skips locally with `pqcrypto` installed and executes `PASSED` in CI `no-pqc` leg)
+- **Python (`pytest tests/ -v`):** **253 passed, 1 skipped** (`254` collected; `test_fips_blocks_x25519_fallback` skips locally with `pqcrypto` installed and executes `PASSED` in CI `no-pqc` leg; includes `test_prelaunch_api.py` OWASP API Top 10 & 1-bit ML-KEM tamper suite)
+- **NIST ACVP ML-KEM KATs (`scripts/test_mlkem_acvp.py`):** **30/30** Python decapsulation, **30/30** Python `encapsulationKeyCheck`, **75/75** JS `keyGen`, **75/75** JS `encapsulation`, **30/30** JS `decapsulation` (`SECURITY_TEST_LOGS/acvp_mlkem_kat.log`)
+- **Live HTTPS Staging OWASP `curl` & 50-VU Concurrency:** Verified cross-tenant BOLA `403`, `alg:none`/expired JWT `401`, `429` burst rate-limiting, HSTS/CSP headers, sanitized `400`, and `50 VUs` (`p95 = 77.36 ms`, `765.5 rps`, `0.0%` errors) in [docs/API_PRELAUNCH_TEST_SUMMARY.md](../API_PRELAUNCH_TEST_SUMMARY.md)
 - **Python Static & Audits (`ruff`, `mypy`, `bandit -ll`, `pip-audit`):** Exit `0` (**0** errors, **0** High/Medium Bandit issues, **0** CVEs)
 - **Rust (`cargo test --release` lib+bin+doc + `clippy` + `cargo audit`):** **211 passed, 0 failed** (`207 lib + 2 bin + 2 doc`), **0** warnings, **0** RustSec advisories across 136 crates
 - **Go (`go test -count=1 -v -race ./...` + fuzz):** **24 passed** race-free + **529,495 fuzz execs / 0 panics**

@@ -37,3 +37,15 @@
 | `SHA3-512` | Digest 1 KB | 3.44 | 290,917.0 |
 
 *Note: Theoretical security levels (e.g., NIST Categories 1/3/5) are distinct from runtime latency. Measured figures reflect single-process C/Rust backend bindings invoked from Python 3.14.*
+
+---
+
+## HTTPS API Concurrency Benchmark (Local TLS 1.2+ Staging)
+
+Measured on loopback `127.0.0.1` against `McpHttpServer` (`POST /v1/vault/protect`, Hybrid `ML-KEM-1024` + `AES-256-GCM`, fresh TLS 1.2+ handshake per connection) via Python `ThreadPoolExecutor` (`k6` binary not installed locally; portable `k6` script in [benchmarks/load_test_k6.js](benchmarks/load_test_k6.js); raw output in [SECURITY_TEST_LOGS/load_test_50vu.log](SECURITY_TEST_LOGS/load_test_50vu.log)):
+
+| Stage | Concurrency (VUs) | Duration | Total Requests | Throughput (RPS) | p50 (ms) | p95 (ms) | p99 (ms) | Error Rate | Statuses |
+|---|---|---|---|---|---|---|---|---|---|
+| Warmup (`rate_limit=100k`) | 10 VUs | 4.0s | 3,656 | 914.0 | 10.72 | 14.81 | 17.15 | 0.0% | `3,656 × 200` |
+| Sustained (`rate_limit=100k`) | 50 VUs | 8.0s | 6,124 | 765.5 | 65.02 | 77.36 | 85.86 | 0.0% | `6,124 × 200` |
+| Default Quota (`rate_limit=100 rpm`) | 50 VUs | 2.0s | 2,806 | 1,403.0 | 34.73 | 46.02 | 51.58 | 0.0% | `100 × 200`, `2,706 × 429` |
