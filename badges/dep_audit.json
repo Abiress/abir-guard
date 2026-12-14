@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "label": "dependency audit",
-  "message": "1 advisories",
-  "color": "red"
+  "message": "0 advisories",
+  "color": "brightgreen"
 }
