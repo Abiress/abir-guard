@@ -1,3 +1,4 @@
+# Credentials are NEVER stored in this file — only GitHub Actions OIDC or encrypted ${{ secrets.* }} placeholders.
 name: Publish to PyPI and crates.io
 
 on:
@@ -82,10 +83,14 @@ jobs:
         run: cargo verify-package
 
       - name: Publish to crates.io
-        if: ${{ secrets.CRATES_IO_TOKEN != '' }}
-        run: cargo publish --locked --token "${CRATES_TOKEN}"
         env:
           CRATES_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
+        run: |
+          if [ -z "${CRATES_TOKEN:-}" ]; then
+            echo "CRATES_IO_TOKEN secret not configured in crates-io environment; skipping."
+            exit 0
+          fi
+          cargo publish --locked --token "${CRATES_TOKEN}"
 
   publish-npm:
     if: ${{ github.event.inputs.publish_npm == 'true' }}
@@ -108,13 +113,16 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       - name: Install, test, and publish with provenance
-        if: ${{ secrets.NODE_AUTH_TOKEN != '' }}
         working-directory: sdk/js
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NODE_AUTH_TOKEN }}
         run: |
           npm ci
           npm test
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "NODE_AUTH_TOKEN secret not configured in npm environment; skipping publish."
+            exit 0
+          fi
           npm publish --access public --provenance
 
   verify-publication:
