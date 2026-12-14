@@ -961,7 +961,7 @@ class Vault:
 
 
 class McpServer:
-    """MCP Protocol Server"""
+    """MCP Protocol Server with optional multi-tenant BOLA isolation."""
 
     def __init__(
         self,
@@ -970,14 +970,77 @@ class McpServer:
         profile: Optional[str] = None,
     ):
         self.vault = Vault(fips_mode=fips_mode, use_pq=use_pq, profile=profile)
+        self._owners_lock = threading.RLock()
+        self._key_owners: Dict[str, str] = {}
 
-    def handle(self, request: dict) -> dict:
+    def _authorize_key_owner(
+        self, key_id: str, tenant_id: Optional[str], *, create: bool = False
+    ) -> None:
+        if tenant_id is None:
+            return
+        with self._owners_lock:
+            owner = self._key_owners.get(key_id)
+            if owner is not None:
+                if owner != tenant_id:
+                    raise PermissionError(
+                        f"Access denied: key_id '{key_id}' belongs to another tenant"
+                    )
+                return
+            if create:
+                if key_id in self.vault.list_keypairs():
+                    raise PermissionError(
+                        f"Access denied: key_id '{key_id}' belongs to another tenant"
+                    )
+                self._key_owners[key_id] = tenant_id
+                return
+            if key_id in self.vault.list_keypairs():
+                raise PermissionError(f"Access denied: key_id '{key_id}' belongs to another tenant")
+            raise KeyError(f"Key '{key_id}' not found")
+
+    def rest_vault_list(self, tenant_id: Optional[str] = None) -> Dict[str, Any]:
+        """Return active key IDs scoped to caller tenant_id (when multi-tenant auth active)."""
+        all_keys = self.vault.list_keypairs()
+        if tenant_id is None:
+            return {"keys": all_keys}
+        with self._owners_lock:
+            scoped = [k for k in all_keys if self._key_owners.get(k) == tenant_id]
+        return {"keys": scoped, "tenant_id": tenant_id}
+
+    def rest_vault_store(
+        self, key_id: str, data: bytes, tenant_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Store data under key_id with tenant ownership enforcement."""
+        clean_id = validate_key_id(key_id)
+        validate_data_size(data)
+        self._authorize_key_owner(clean_id, tenant_id, create=True)
+        ct = self.vault.store(clean_id, data)
+        return {"key_id": clean_id, "ciphertext": asdict(ct)}
+
+    def rest_vault_get(self, key_id: str, tenant_id: Optional[str] = None) -> Dict[str, Any]:
+        """Return tenant-authorized key metadata (never raw key material)."""
+        clean_id = validate_key_id(key_id)
+        if tenant_id is not None:
+            self._authorize_key_owner(clean_id, tenant_id, create=False)
+        elif clean_id not in self.vault.list_keypairs():
+            raise KeyError(f"Key '{clean_id}' not found")
+        with self._owners_lock:
+            owner = self._key_owners.get(clean_id, "default")
+        with self.vault._lock:
+            versions = len(self.vault._key_versions.get(clean_id, {}))
+        return {
+            "key_id": clean_id,
+            "owner": owner,
+            "status": "active",
+            "key_versions": versions,
+        }
+
+    def handle(self, request: dict, tenant_id: Optional[str] = None) -> dict:
         """Handle MCP request"""
         method = request.get("method", "")
         params = request.get("params", {})
 
         try:
-            result = self._dispatch(method, params)
+            result = self._dispatch(method, params, tenant_id=tenant_id)
             self.vault.audit.log("mcp", method, True)
             return {"jsonrpc": "2.0", "id": request.get("id"), "result": result}
         except Exception as e:
@@ -988,10 +1051,11 @@ class McpServer:
                 "error": {"code": -32603, "message": str(e)},
             }
 
-    def _dispatch(self, method: str, params: dict) -> Any:
+    def _dispatch(self, method: str, params: dict, *, tenant_id: Optional[str] = None) -> Any:
         """Dispatch to handler"""
         if method == "generate_key":
             key_id = validate_key_id(params["key_id"])
+            self._authorize_key_owner(key_id, tenant_id, create=True)
             self.vault.generate_keypair(key_id)
             return {"key_id": key_id, "generated": True}
 
@@ -999,21 +1063,32 @@ class McpServer:
             key_id = validate_key_id(params["key_id"])
             data = params["data"].encode()
             validate_data_size(data)
+            self._authorize_key_owner(key_id, tenant_id, create=True)
             ct = self.vault.store(key_id, data)
             return asdict(ct)
 
         elif method == "decrypt":
             key_id = validate_key_id(params["key_id"])
+            self._authorize_key_owner(key_id, tenant_id, create=False)
             ct = Ciphertext(**params["ciphertext"])
             data = self.vault.retrieve(key_id, ct)
             return {"plaintext": data.decode()}
 
         elif method == "list_keys":
-            return {"keys": self.vault.list_keypairs()}
+            if tenant_id is None:
+                return {"keys": self.vault.list_keypairs()}
+            with self._owners_lock:
+                scoped = [
+                    k for k in self.vault.list_keypairs() if self._key_owners.get(k) == tenant_id
+                ]
+            return {"keys": scoped}
 
         elif method == "delete_key":
             key_id = validate_key_id(params["key_id"])
+            self._authorize_key_owner(key_id, tenant_id, create=False)
             self.vault.remove_keypair(key_id)
+            with self._owners_lock:
+                self._key_owners.pop(key_id, None)
             return {"deleted": True, "key_id": key_id}
 
         elif method == "clear_cache":
@@ -1042,6 +1117,7 @@ class McpServer:
 
         elif method == "rotate_key":
             key_id = validate_key_id(params["key_id"])
+            self._authorize_key_owner(key_id, tenant_id, create=False)
             self.vault._rotate_key(key_id)
             return {"key_id": key_id, "rotated": True}
 

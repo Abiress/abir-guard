@@ -24,7 +24,7 @@ For threat boundaries, see [THREAT_MODEL.md](THREAT_MODEL.md). The full 12-deliv
 
 | Tool / Suite | Scope | Result | Sanitized Log |
 |---|---|---|---|
-| `pytest tests/ -v` | 252 Python tests (core, pentest, P0 gates, P1 MCP security/broker/SIEM/OAuth/mTLS, P2 CBOM/SSO/migration/file CLI, red-team `v4.3.2` & `v4.4` KAT/security validation, Hypothesis) | **251 passed, 1 skipped** (`test_fips_blocks_x25519_fallback` runs & passes in `no-pqc` CI leg) | [pytest_full.log](SECURITY_TEST_LOGS/pytest_full.log) |
+| `pytest tests/ -v` | 254 Python tests (core, pentest, P0 gates, P1 MCP security/broker/SIEM/OAuth/mTLS, P2 CBOM/SSO/migration/file CLI, red-team `v4.3.2` & `v4.4` KAT/security/prelaunch API, Hypothesis) | **253 passed, 1 skipped** (`test_fips_blocks_x25519_fallback` runs & passes in `no-pqc` CI leg) | [pytest_full.log](SECURITY_TEST_LOGS/pytest_full.log) |
 | `cargo test --release` | 211 Rust release tests (`207` lib + `2` bin + `2` doc): KAT, ML-DSA-87 cross-SDK, binary `shamir` (2,000 random 32B keys), TESLA slot-0 & persisted Merkle-OTS | **211 passed, 0 failed** | [cargo_test_release.log](SECURITY_TEST_LOGS/cargo_test_release.log) |
 | `cargo clippy -- -D warnings` | Rust static lint gate | **0 warnings / exit 0** | [cargo_clippy.log](SECURITY_TEST_LOGS/cargo_clippy.log) |
 | `cargo audit --no-fetch` | 136 Rust dependencies in `Cargo.lock` | **0 vulnerabilities / exit 0** | [cargo_audit.log](SECURITY_TEST_LOGS/cargo_audit.log) |

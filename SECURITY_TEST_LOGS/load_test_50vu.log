@@ -1,0 +1,49 @@
+{
+  "utc": "2026-12-14T06:46:02Z",
+  "runner": "Python ThreadPoolExecutor + http.client.HTTPSConnection (new TLS session per request; k6 binary not installed locally)",
+  "k6_script_provided": "benchmarks/load_test_k6.js",
+  "endpoint": "POST /v1/vault/protect (TLS 1.2+, Hybrid ML-KEM-1024 + AES-256-GCM)",
+  "stage_10_vus_uncapped": {
+    "vus": 10,
+    "duration_s": 4.0,
+    "total_reqs": 3656,
+    "rps": 914.0,
+    "p50_ms": 10.72,
+    "p95_ms": 14.81,
+    "p99_ms": 17.15,
+    "max_ms": 22.16,
+    "err_rate_pct": 0.0,
+    "statuses": {
+      "200": 3656
+    }
+  },
+  "stage_50_vus_uncapped": {
+    "vus": 50,
+    "duration_s": 8.0,
+    "total_reqs": 6124,
+    "rps": 765.5,
+    "p50_ms": 65.02,
+    "p95_ms": 77.36,
+    "p99_ms": 85.86,
+    "max_ms": 95.1,
+    "err_rate_pct": 0.0,
+    "statuses": {
+      "200": 6124
+    }
+  },
+  "stage_50_vus_default_100rpm_ratelimit": {
+    "vus": 50,
+    "duration_s": 2.0,
+    "total_reqs": 2806,
+    "rps": 1403.0,
+    "p50_ms": 34.73,
+    "p95_ms": 46.02,
+    "p99_ms": 51.58,
+    "max_ms": 61.7,
+    "err_rate_pct": 0.0,
+    "statuses": {
+      "200": 100,
+      "429": 2706
+    }
+  }
+}

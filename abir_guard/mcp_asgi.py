@@ -41,12 +41,15 @@ _SECURITY_HEADERS: Tuple[Tuple[str, str], ...] = (
     ("X-Content-Type-Options", "nosniff"),
     ("X-Frame-Options", "DENY"),
     ("Cache-Control", "no-store"),
+    ("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"),
 )
 
 _STATUS_TEXT = {
     200: "200 OK",
     400: "400 Bad Request",
     401: "401 Unauthorized",
+    403: "403 Forbidden",
+    404: "404 Not Found",
     405: "405 Method Not Allowed",
     413: "413 Payload Too Large",
     429: "429 Too Many Requests",
@@ -61,6 +64,7 @@ class _McpGatewayCore:
         *,
         api_key: Optional[str] = None,
         oauth2_validator: Optional[OAuth21TokenValidator] = None,
+        tenant_keys: Optional[Dict[str, str]] = None,
         allow_unauthenticated: bool = False,
         rate_limit: int = DEFAULT_RATE_LIMIT,
         per_key_rate_limit: Optional[int] = None,
@@ -70,14 +74,15 @@ class _McpGatewayCore:
         request_timeout: float = DEFAULT_SOCKET_TIMEOUT,
         require_auth_for_metrics: bool = False,
     ) -> None:
-        has_auth = bool(api_key) or (oauth2_validator is not None)
+        self.tenant_keys: Dict[str, str] = dict(tenant_keys or {})
+        has_auth = bool(api_key) or bool(self.tenant_keys) or (oauth2_validator is not None)
         if not has_auth and not allow_unauthenticated:
             raise ValueError(
                 "Mandatory authentication enabled by default: provide api_key or "
                 "oauth2_validator, or pass allow_unauthenticated=True for local dev only."
             )
         self.mcp = mcp_server or McpServer()
-        self.auth = AuthValidator(api_key)
+        self.auth = AuthValidator(api_key, extra_keys=self.tenant_keys.keys())
         self.oauth2_validator = oauth2_validator
         self.rate_limiter = RateLimiter(rate_limit)
         self.per_key_limiter = RateLimiter(
@@ -122,22 +127,25 @@ class _McpGatewayCore:
         api_key = headers.get("x-api-key")
         return api_key.strip() if api_key else None
 
-    def _authenticate(self, headers: Dict[str, str]) -> Tuple[bool, str]:
+    def _authenticate(self, headers: Dict[str, str]) -> Tuple[bool, str, Optional[str]]:
         token = self._extract_token(headers)
         if self.oauth2_validator is not None:
             claims = self.oauth2_validator.validate(token)
             if claims is not None:
                 sub = str(claims.get("sub") or claims.get("client_id") or "oauth2")
-                return True, f"oauth:{hashlib.sha256(sub.encode()).hexdigest()[:16]}"
+                raw_tenant = claims.get("tenant_id") or claims.get("sub") or claims.get("client_id")
+                tenant_id = str(raw_tenant) if raw_tenant else None
+                return True, f"oauth:{hashlib.sha256(sub.encode()).hexdigest()[:16]}", tenant_id
 
         if self.auth._valid_keys:
             if token and self.auth.validate(token):
-                return True, f"key:{hashlib.sha256(token.encode()).hexdigest()[:16]}"
-            return False, "invalid_api_key"
+                tenant_id = self.tenant_keys.get(token) if self.tenant_keys else None
+                return True, f"key:{hashlib.sha256(token.encode()).hexdigest()[:16]}", tenant_id
+            return False, "invalid_api_key", None
 
         if self.oauth2_validator is not None:
-            return False, "invalid_oauth_token"
-        return True, "anon"
+            return False, "invalid_oauth_token", None
+        return True, "anon", None
 
     def _has_credentials_configured(self) -> bool:
         return bool(self.auth._valid_keys) or (self.oauth2_validator is not None)
@@ -188,7 +196,7 @@ class _McpGatewayCore:
 
     def authorize_and_rate_limit(
         self, headers: Dict[str, str], peer_ip: str
-    ) -> Tuple[Optional[Tuple[int, List[Tuple[str, str]], bytes]], str, int]:
+    ) -> Tuple[Optional[Tuple[int, List[Tuple[str, str]], bytes]], str, int, Optional[str]]:
         """Rate-limit IP before auth, then authorize and rate-limit per key."""
         client_ip = self.resolve_client_ip(peer_ip, headers)
         self._inc_metric("requests_total")
@@ -205,13 +213,14 @@ class _McpGatewayCore:
                 ),
                 client_ip,
                 0,
+                None,
             )
 
-        authed, key_bucket = self._authenticate(headers)
+        authed, key_bucket, tenant_id = self._authenticate(headers)
         if not authed:
             self._inc_metric("auth_failures_total")
             self._record_audit("auth_failed", client_ip, False)
-            return self._json_response(401, {"error": "Unauthorized"}), client_ip, 0
+            return self._json_response(401, {"error": "Unauthorized"}), client_ip, 0, None
 
         key_allowed, key_rem = self.per_key_limiter.is_allowed(key_bucket)
         if not key_allowed:
@@ -225,29 +234,43 @@ class _McpGatewayCore:
                 ),
                 client_ip,
                 0,
+                tenant_id,
             )
-        return None, client_ip, min(remaining, key_rem)
+        return None, client_ip, min(remaining, key_rem), tenant_id
 
     def handle_get(
         self, path: str, headers: Dict[str, str], peer_ip: str
     ) -> Tuple[int, List[Tuple[str, str]], bytes]:
         clean_path = path.split("?", 1)[0]
         client_ip = self.resolve_client_ip(peer_ip, headers)
-        if clean_path == "/health":
+        if clean_path in ("/health", "/v1/health", "/ready"):
+            allowed, remaining = self.rate_limiter.is_allowed(client_ip)
+            if not allowed:
+                self._inc_metric("rate_limited_total")
+                self._record_audit("rate_limited", client_ip, False, f"get:{clean_path}")
+                return self._json_response(
+                    429,
+                    {"error": "Rate limit exceeded"},
+                    extra_headers=[("Retry-After", str(RATE_WINDOW))],
+                )
+            extra = [("X-RateLimit-Remaining", str(remaining))]
+            if clean_path in ("/health", "/v1/health"):
+                return self._json_response(
+                    200,
+                    {
+                        "status": "ok",
+                        "version": VERSION,
+                        "name": "Abir-Guard MCP",
+                        "uptime_seconds": round(time.time() - self.start_time, 2),
+                    },
+                    extra_headers=extra,
+                )
             return self._json_response(
-                200,
-                {
-                    "status": "ok",
-                    "version": VERSION,
-                    "name": "Abir-Guard MCP",
-                    "uptime_seconds": round(time.time() - self.start_time, 2),
-                },
+                200, {"ready": True, "version": VERSION}, extra_headers=extra
             )
-        if clean_path == "/ready":
-            return self._json_response(200, {"ready": True, "version": VERSION})
         if clean_path == "/metrics":
             if self.require_auth_for_metrics:
-                authed, _ = self._authenticate(headers)
+                authed, _, _ = self._authenticate(headers)
                 if not (self._has_credentials_configured() and authed):
                     self._inc_metric("auth_failures_total")
                     self._record_audit("metrics_auth_failed", client_ip, False)
@@ -283,7 +306,7 @@ class _McpGatewayCore:
                     {"error": "Rate limit exceeded"},
                     extra_headers=[("Retry-After", str(RATE_WINDOW))],
                 )
-            authed, _ = self._authenticate(headers)
+            authed, _, _ = self._authenticate(headers)
             if self._has_credentials_configured() and authed:
                 with self._lock:
                     entries = list(self.audit_log)[-100:]
@@ -291,11 +314,45 @@ class _McpGatewayCore:
             self._inc_metric("auth_failures_total")
             self._record_audit("audit_auth_failed", client_ip, False)
             return self._json_response(401, {"error": "Unauthorized"})
+        if clean_path == "/v1/vault" or clean_path.startswith("/v1/vault/"):
+            allowed, _ = self.rate_limiter.is_allowed(client_ip)
+            if not allowed:
+                self._inc_metric("rate_limited_total")
+                return self._json_response(
+                    429,
+                    {"error": "Rate limit exceeded"},
+                    extra_headers=[("Retry-After", str(RATE_WINDOW))],
+                )
+            authed, _, tenant_id = self._authenticate(headers)
+            if not (self._has_credentials_configured() and authed):
+                self._inc_metric("auth_failures_total")
+                return self._json_response(401, {"error": "Unauthorized"})
+            if clean_path == "/v1/vault":
+                return self._json_response(200, self.mcp.rest_vault_list(tenant_id=tenant_id))
+            key_id = clean_path[len("/v1/vault/") :]
+            try:
+                return self._json_response(
+                    200, self.mcp.rest_vault_get(key_id, tenant_id=tenant_id)
+                )
+            except PermissionError:
+                return self._json_response(403, {"error": "Forbidden"})
+            except KeyError:
+                return self._json_response(404, {"error": "Not Found"})
+            except ValueError:
+                return self._json_response(400, {"error": "Invalid key identifier"})
         return self._rpc_error(-32601, "Method not found")
 
     def dispatch_post_body(
-        self, body: bytes, client_ip: str, remaining: int
+        self,
+        body: bytes,
+        client_ip: str,
+        remaining: int,
+        *,
+        path: str = "/",
+        tenant_id: Optional[str] = None,
     ) -> Tuple[int, List[Tuple[str, str]], bytes]:
+        clean_path = path.split("?", 1)[0]
+        is_rest = clean_path.startswith("/v1/")
         if len(body) > self.max_body:
             self._record_audit("body_too_large", client_ip, False, f"size={len(body)}")
             return self._json_response(
@@ -306,13 +363,55 @@ class _McpGatewayCore:
             request = json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             self._record_audit("parse_error", client_ip, False, str(exc))
-            return self._rpc_error(-32700, f"Parse error: {exc}")
+            if is_rest:
+                return self._json_response(
+                    400, {"error": {"code": 400, "message": "Malformed request body"}}
+                )
+            return self._rpc_error(-32700, "Parse error: malformed JSON or invalid UTF-8")
 
         if not isinstance(request, dict):
             self._record_audit("invalid_request_type", client_ip, False, type(request).__name__)
+            if is_rest:
+                return self._json_response(
+                    400, {"error": {"code": 400, "message": "Malformed request body"}}
+                )
             return self._rpc_error(-32600, "Invalid Request: expected JSON object")
 
-        response = self.mcp.handle(request)
+        if is_rest:
+            raw_data = request.get("data")
+            if not isinstance(raw_data, str):
+                return self._json_response(
+                    400, {"error": {"code": 400, "message": "Field 'data' string required"}}
+                )
+            if clean_path == "/v1/vault/protect":
+                key_id = str(
+                    request.get("key_id") or (f"{tenant_id}-default" if tenant_id else "default")
+                )
+            elif clean_path == "/v1/vault":
+                key_id = str(
+                    request.get("key_id") or (f"{tenant_id}-default" if tenant_id else "default")
+                )
+            elif clean_path.startswith("/v1/vault/"):
+                key_id = clean_path[len("/v1/vault/") :]
+            else:
+                return self._json_response(404, {"error": {"code": 404, "message": "Not found"}})
+            try:
+                res = self.mcp.rest_vault_store(
+                    key_id, raw_data.encode("utf-8"), tenant_id=tenant_id
+                )
+            except PermissionError:
+                self._record_audit("bola_denied", client_ip, False, key_id)
+                return self._json_response(403, {"error": {"code": 403, "message": "Forbidden"}})
+            except ValueError:
+                return self._json_response(
+                    400, {"error": {"code": 400, "message": "Invalid vault request"}}
+                )
+            self._record_audit("rest_vault_store", client_ip, True, key_id)
+            return self._json_response(
+                200, res, extra_headers=[("X-RateLimit-Remaining", str(remaining))]
+            )
+
+        response = self.mcp.handle(request, tenant_id=tenant_id)
         self._record_audit(
             "mcp_request",
             client_ip,
@@ -342,6 +441,7 @@ def create_wsgi_app(
     *,
     api_key: Optional[str] = None,
     oauth2_validator: Optional[OAuth21TokenValidator] = None,
+    tenant_keys: Optional[Dict[str, str]] = None,
     allow_unauthenticated: bool = False,
     rate_limit: int = DEFAULT_RATE_LIMIT,
     per_key_rate_limit: Optional[int] = None,
@@ -355,6 +455,7 @@ def create_wsgi_app(
     core = _McpGatewayCore(
         api_key=api_key,
         oauth2_validator=oauth2_validator,
+        tenant_keys=tenant_keys,
         allow_unauthenticated=allow_unauthenticated,
         rate_limit=rate_limit,
         per_key_rate_limit=per_key_rate_limit,
@@ -365,29 +466,48 @@ def create_wsgi_app(
         require_auth_for_metrics=require_auth_for_metrics,
     )
 
+    def _with_hsts(
+        resp_headers: List[Tuple[str, str]],
+        is_https: bool,
+    ) -> List[Tuple[str, str]]:
+        if is_https:
+            return [
+                *resp_headers,
+                ("Strict-Transport-Security", "max-age=31536000; includeSubDomains"),
+            ]
+        return resp_headers
+
     def wsgi_app(environ: Dict[str, Any], start_response: Callable[..., Any]) -> Iterable[bytes]:
         method = str(environ.get("REQUEST_METHOD", "GET")).upper()
         path = str(environ.get("PATH_INFO", "/"))
         peer_ip = str(environ.get("REMOTE_ADDR", "unknown"))
         headers = _normalize_wsgi_headers(environ)
+        is_https = str(environ.get("wsgi.url_scheme", "")).lower() == "https" or (
+            peer_ip in core.trusted_proxy_ips
+            and headers.get("x-forwarded-proto", "").lower().strip() == "https"
+        )
 
-        if method == "GET":
+        if method in ("GET", "HEAD"):
             status, resp_headers, resp_body = core.handle_get(path, headers, peer_ip)
-            start_response(_STATUS_TEXT.get(status, f"{status} Error"), resp_headers)
-            return [resp_body]
+            start_response(
+                _STATUS_TEXT.get(status, f"{status} Error"), _with_hsts(resp_headers, is_https)
+            )
+            return [] if method == "HEAD" else [resp_body]
 
         if method != "POST":
             status, resp_headers, resp_body = core._json_response(
                 405, {"error": "Method Not Allowed"}
             )
-            start_response(_STATUS_TEXT[status], resp_headers)
+            start_response(_STATUS_TEXT[status], _with_hsts(resp_headers, is_https))
             return [resp_body]
 
         # Enforce auth and rate limits BEFORE reading body bytes
-        denied, client_ip, remaining = core.authorize_and_rate_limit(headers, peer_ip)
+        denied, client_ip, remaining, tenant_id = core.authorize_and_rate_limit(headers, peer_ip)
         if denied is not None:
             status, resp_headers, resp_body = denied
-            start_response(_STATUS_TEXT.get(status, f"{status} Error"), resp_headers)
+            start_response(
+                _STATUS_TEXT.get(status, f"{status} Error"), _with_hsts(resp_headers, is_https)
+            )
             return [resp_body]
 
         if headers.get("transfer-encoding", "").lower().strip() == "chunked":
@@ -426,8 +546,12 @@ def create_wsgi_app(
             if wsgi_input is not None and content_length > 0
             else b""
         )
-        status, resp_headers, resp_body = core.dispatch_post_body(body, client_ip, remaining)
-        start_response(_STATUS_TEXT.get(status, f"{status} Error"), resp_headers)
+        status, resp_headers, resp_body = core.dispatch_post_body(
+            body, client_ip, remaining, path=path, tenant_id=tenant_id
+        )
+        start_response(
+            _STATUS_TEXT.get(status, f"{status} Error"), _with_hsts(resp_headers, is_https)
+        )
         return [resp_body]
 
     return wsgi_app
@@ -437,6 +561,7 @@ def create_asgi_app(
     *,
     api_key: Optional[str] = None,
     oauth2_validator: Optional[OAuth21TokenValidator] = None,
+    tenant_keys: Optional[Dict[str, str]] = None,
     allow_unauthenticated: bool = False,
     rate_limit: int = DEFAULT_RATE_LIMIT,
     per_key_rate_limit: Optional[int] = None,
@@ -457,6 +582,7 @@ def create_asgi_app(
     core = _McpGatewayCore(
         api_key=api_key,
         oauth2_validator=oauth2_validator,
+        tenant_keys=tenant_keys,
         allow_unauthenticated=allow_unauthenticated,
         rate_limit=rate_limit,
         per_key_rate_limit=per_key_rate_limit,
@@ -481,10 +607,19 @@ def create_asgi_app(
         headers = {
             k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers", ())
         }
+        is_https = str(scope.get("scheme", "")).lower() == "https" or (
+            peer_ip in core.trusted_proxy_ips
+            and headers.get("x-forwarded-proto", "").lower().strip() == "https"
+        )
 
-        if method == "GET":
+        if method in ("GET", "HEAD"):
             status, resp_headers, resp_body = core.handle_get(path, headers, peer_ip)
-            await _send_asgi(send, status, resp_headers, resp_body)
+            if is_https:
+                resp_headers = [
+                    *resp_headers,
+                    ("Strict-Transport-Security", "max-age=31536000; includeSubDomains"),
+                ]
+            await _send_asgi(send, status, resp_headers, b"" if method == "HEAD" else resp_body)
             return
 
         if method != "POST":
@@ -495,7 +630,7 @@ def create_asgi_app(
             return
 
         # Enforce auth and rate limits BEFORE draining/buffering ASGI body events
-        denied, client_ip, remaining = core.authorize_and_rate_limit(headers, peer_ip)
+        denied, client_ip, remaining, tenant_id = core.authorize_and_rate_limit(headers, peer_ip)
         if denied is not None:
             status, resp_headers, resp_body = denied
             await _send_asgi(send, status, resp_headers, resp_body)
@@ -527,8 +662,13 @@ def create_asgi_app(
             more_body = bool(event.get("more_body", False))
 
         status, resp_headers, resp_body = core.dispatch_post_body(
-            b"".join(chunks), client_ip, remaining
+            b"".join(chunks), client_ip, remaining, path=path, tenant_id=tenant_id
         )
+        if is_https:
+            resp_headers = [
+                *resp_headers,
+                ("Strict-Transport-Security", "max-age=31536000; includeSubDomains"),
+            ]
         await _send_asgi(send, status, resp_headers, resp_body)
 
     return asgi_app

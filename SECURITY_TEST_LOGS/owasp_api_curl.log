@@ -1,0 +1,24 @@
+UTC: 2026-12-14T06:45:31Z
+Target: https://127.0.0.1:37783 (TLS 1.2+, local staging)
+
+[1] BOLA (Cross-Tenant Access):
+  POST /v1/vault/123 (Token A) -> HTTP_CODE:200
+  GET  /v1/vault/123 (Token A) -> 200
+  GET  /v1/vault/123 (Token B) -> 403
+  GET  /v1/vault/nonexistent-999 (Token B) -> 404
+[2] Broken Auth (JWT):
+  GET /v1/vault (valid HS256 JWT) -> 200
+  GET /v1/vault (alg:none JWT)    -> 401
+  GET /v1/vault (expired JWT)     -> 401
+[4] Security Headers (HEAD /v1/health):
+  HTTP/1.0 200 OK
+  Server: BaseHTTP/0.6 Python/3.14.4
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Content-Security-Policy: default-src 'none'; frame-ancestors 'none'
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+[5] Error Message Leakage (POST /v1/vault malformed JSON):
+  {"error": {"code": 400, "message": "Malformed request body"}}
+  HTTP_CODE:400
+[3] Rate Limiting (200 rapid curl calls to GET /v1/health, rate_limit=100):
+  Status distribution: {'200': 91, '429': 109}

@@ -1,0 +1,7 @@
+Python abir_guard Decap KATs: 30 passed, 0 failed
+Python abir_guard EKCheck KATs: 30 passed, 0 failed
+JS @noble/post-quantum KeyGen KATs: 75 passed, 0 failed
+JS @noble/post-quantum Encap KATs: 75 passed, 0 failed
+JS @noble/post-quantum Decap KATs: 30 passed, 0 failed
+Hybrid ML-KEM-1024 -> HKDF-SHA384 -> AES-256-GCM + 1-bit tamper rejection: PASSED
+ALL ACVP KATs & HYBRID TAMPER CHECKS PASSED.

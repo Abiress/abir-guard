@@ -1,10 +1,10 @@
 {
-  "programme": "ABIR GUARD v4.4 Security Validation Evidence Manifest",
+  "programme": "ABIR GUARD v4.4 Security Validation & API Pre-Launch Evidence Manifest",
   "organization": "Artificial Quantum Dyson Intelligence Private Limited (AQDI)",
   "assessment_type": "Type A (Automated) + Type B (Internal Adversarial); Type C external assessment NOT YET PERFORMED; Type D certifications NOT PERFORMED",
-  "git_commit_baseline": "098379eab19e2da30cf3af1be3e0cd79591e32ca",
+  "git_commit_baseline": "44ce86bdd143d7d4e7f5077b9ed9326c2485aee3",
   "working_tree_dirty_before_commit": true,
-  "utc_timestamp": "2026-12-14T06:23:36Z",
+  "utc_timestamp": "2026-12-14T06:47:42Z",
   "toolchain": {
     "python": "3.14.4",
     "cryptography": "51.0.1",
@@ -17,15 +17,19 @@
     "npm": "11.19.1"
   },
   "signature_algorithm": "ML-DSA-87 (NIST FIPS 204)",
-  "public_key_b64": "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",
+  "public_key_b64": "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",
   "artifacts": {
     "SECURITY_AUDIT_REPORT.md": {
-      "sha256": "28b25292c9e8b4d8e03a26c4145b42b74e1692df3174e472f8cff55fa4e2d168",
-      "bytes": 9363
+      "sha256": "0518829fb1a0b82d3b20f9151bad1c75ba0895e0a065c96daa5e54358fc44c15",
+      "bytes": 9366
     },
     "SECURITY_REMEDIATION_LOG.md": {
       "sha256": "e66c3c586127838cb409c49be634346ef27309f99ee296c4f3f4a484589b6547",
       "bytes": 5065
+    },
+    "SECURITY_TEST_LOGS/acvp_mlkem_kat.log": {
+      "sha256": "1a138c4d8a0b23478230b98a63d01fb032b0b7de926972837fdec2d05f1719a0",
+      "bytes": 395
     },
     "SECURITY_TEST_LOGS/bandit.log": {
       "sha256": "6838cf6173b8a759a45f2fea7aff892cc81582ef87b389efd243c0573b3ffa0a",
@@ -55,29 +59,41 @@
       "sha256": "10ab20371d74c34ef3f6e06ab6968023fb51e399131f913c92616882d339f211",
       "bytes": 95
     },
+    "SECURITY_TEST_LOGS/load_test_50vu.log": {
+      "sha256": "5cc2c6e0c69c80970e10e0e0850cfc3ddd0c11a5d9dba276ecbfd28edcb892b6",
+      "bytes": 1137
+    },
     "SECURITY_TEST_LOGS/mypy_ruff.log": {
       "sha256": "5368653f5ffb6cc79ef3edfeb4f0431dacb558af4b20f6d2881e8b9ff7db570c",
       "bytes": 90
+    },
+    "SECURITY_TEST_LOGS/owasp_api_curl.log": {
+      "sha256": "d26338d581b4ee76873277eac30d3803149fcd72af8b77166b642bc166337913",
+      "bytes": 987
     },
     "SECURITY_TEST_LOGS/pip_audit.log": {
       "sha256": "68b7a05db60912a1d155fad9f608ab4ad03b52ca161816d912ce6e35f5b2d69b",
       "bytes": 140
     },
     "SECURITY_TEST_LOGS/pytest_full.log": {
-      "sha256": "1be3e6eb2aef6a0dc374afb6347a2cfeb1d0281bc1d653313a25aa612d66bd2a",
-      "bytes": 24607
+      "sha256": "0076de8388af0e45e1858217543faf70d5042e5048b8e3fa156def297ca9aa9c",
+      "bytes": 24803
     },
     "SECURITY_TEST_LOGS/sbom-python.json": {
       "sha256": "c3582e9de7acceceb990930be2404ab8e6c613d36f660b86cdef4ba9a08d2a4e",
       "bytes": 12677
     },
     "SECURITY_TEST_RESULTS.md": {
-      "sha256": "22d694ce3bc6396f39a2153c47d4981616c9b72fd949b3701847578db214760d",
-      "bytes": 2817
+      "sha256": "f0ea06c890f73b356444ce0c15eade9b21e6522bf0f97c0952cbd0ba986e8677",
+      "bytes": 3294
     },
     "THREAT_MODEL.md": {
       "sha256": "4d8564ed344b23a6a7582fb6d0915ac67c4c5d8c8e87d9646801f7e61caeb2fd",
       "bytes": 22505
+    },
+    "docs/API_PRELAUNCH_TEST_SUMMARY.md": {
+      "sha256": "ee9cff6a2d7621f2a7e3ff1917595ff26b9250b7879f40680de1dfa2a0387f05",
+      "bytes": 4424
     },
     "docs/v4.4/CROSS_SDK_INTEROP_REPORT.md": {
       "sha256": "52002e84f180c87e35a5e75fe438526b32f63696a987dd4896b425f94f7a5f2b",

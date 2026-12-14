@@ -139,9 +139,11 @@ class RateLimiter:
 class AuthValidator:
     """HMAC-based API key authentication"""
 
-    def __init__(self, api_key: Optional[str] = None) -> None:
+    def __init__(
+        self, api_key: Optional[str] = None, extra_keys: Optional[Iterable[str]] = None
+    ) -> None:
         self.api_key = api_key
-        self._valid_keys: Set[str] = set()
+        self._valid_keys: Set[str] = set(extra_keys or ())
         if api_key:
             self._valid_keys.add(api_key)
         if not self._valid_keys:
@@ -286,6 +288,7 @@ class McpHttpHandler(BaseHTTPRequestHandler):
     per_key_rate_limiter: Optional[RateLimiter] = None
     auth: Optional[AuthValidator] = None
     oauth2_validator: Optional[OAuth21TokenValidator] = None
+    tenant_keys: Dict[str, str] = {}
     require_mtls: bool = False
     max_body_size: int = MAX_BODY_SIZE
     server_start_time: float = time.time()
@@ -303,20 +306,41 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         with self.state_lock:
             self.metrics[key] = self.metrics.get(key, 0) + 1
 
+    def _is_https_request(self) -> bool:
+        if hasattr(self.connection, "getpeercert"):
+            return True
+        trusted: Set[str] = getattr(self.server, "trusted_proxy_ips", set())
+        real_ip = self.client_address[0]
+        if trusted and real_ip in trusted:
+            return self.headers.get("X-Forwarded-Proto", "").lower().strip() == "https"
+        return False
+
+    def _write_security_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+        if self._is_https_request():
+            self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+
     def _send_error_json(
-        self, status: int, payload: Dict[str, Any], extra: Optional[Dict[str, str]] = None
+        self,
+        status: int,
+        payload: Dict[str, Any],
+        extra: Optional[Dict[str, str]] = None,
+        *,
+        head_only: bool = False,
     ) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Cache-Control", "no-store")
+        self._write_security_headers()
         for hk, hv in (extra or {}).items():
             self.send_header(hk, hv)
         self.end_headers()
-        self.wfile.write(body)
+        if not head_only:
+            self.wfile.write(body)
 
     def _get_client_ip(self) -> str:
         """Resolve client IP from rightmost untrusted X-Forwarded-For hop."""
@@ -364,15 +388,25 @@ class McpHttpHandler(BaseHTTPRequestHandler):
             entry["hash"] = hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()
             self.audit_log.append(entry)
 
-    def _authenticate(self) -> Tuple[bool, str]:
-        """Validate mTLS (when enabled) AND API key / OAuth 2.1 credentials -> (ok, bucket)."""
+    def _resolve_tenant(
+        self, token: Optional[str], claims: Optional[Dict[str, Any]]
+    ) -> Optional[str]:
+        if claims is not None:
+            raw = claims.get("tenant_id") or claims.get("sub") or claims.get("client_id")
+            return str(raw) if raw else None
+        if token and self.tenant_keys and token in self.tenant_keys:
+            return self.tenant_keys[token]
+        return None
+
+    def _authenticate(self) -> Tuple[bool, str, Optional[str]]:
+        """Validate mTLS (when enabled) AND API key / OAuth 2.1 -> (ok, bucket, tenant_id)."""
         mtls_bucket: Optional[str] = None
         if self.require_mtls:
             if not hasattr(self.connection, "getpeercert"):
-                return False, "mtls_unavailable"
+                return False, "mtls_unavailable", None
             cert = self.connection.getpeercert()
             if not cert:
-                return False, "mtls_missing_cert"
+                return False, "mtls_missing_cert", None
             try:
                 raw_der = self.connection.getpeercert(binary_form=True)
                 cert_digest = hashlib.sha256(raw_der).hexdigest()[:16] if raw_der else "verified"
@@ -385,28 +419,31 @@ class McpHttpHandler(BaseHTTPRequestHandler):
 
         if has_api_keys and self.auth is not None and self.auth.validate(token):
             key_hash = hashlib.sha256((token or "").encode("utf-8")).hexdigest()[:16]
-            return True, f"{mtls_bucket}+key:{key_hash}" if mtls_bucket else f"key:{key_hash}"
+            tenant = self._resolve_tenant(token, None)
+            bucket = f"{mtls_bucket}+key:{key_hash}" if mtls_bucket else f"key:{key_hash}"
+            return True, bucket, tenant
 
         if self.oauth2_validator is not None:
             claims = self.oauth2_validator.validate(token)
             if claims is not None:
                 sub = str(claims.get("sub") or claims.get("client_id") or "oauth2")
                 key_hash = hashlib.sha256(sub.encode("utf-8")).hexdigest()[:16]
-                return (
-                    True,
-                    f"{mtls_bucket}+oauth:{key_hash}" if mtls_bucket else f"oauth:{key_hash}",
-                )
+                tenant = self._resolve_tenant(None, claims)
+                bucket = f"{mtls_bucket}+oauth:{key_hash}" if mtls_bucket else f"oauth:{key_hash}"
+                return True, bucket, tenant
 
         if mtls_bucket is not None and not has_api_keys and self.oauth2_validator is None:
-            return True, mtls_bucket
+            return True, mtls_bucket, None
 
         if not has_api_keys and self.oauth2_validator is None and not self.require_mtls:
-            return True, "anonymous"
+            return True, "anonymous", None
 
-        return False, ""
+        return False, "", None
 
     def do_POST(self) -> None:
         """Handle POST requests with pre-auth IP rate limits, auth, per-key limits, size checks."""
+        path = self.path.split("?", 1)[0]
+        is_rest = path.startswith("/v1/")
         client_ip = self._get_client_ip()
         remaining = 0
         self._inc_metric("requests_total")
@@ -423,7 +460,7 @@ class McpHttpHandler(BaseHTTPRequestHandler):
                 )
                 return
 
-        authed, principal_bucket = self._authenticate()
+        authed, principal_bucket, tenant_id = self._authenticate()
         if not authed:
             self._inc_metric("auth_failures_total")
             self._log_audit("auth_failure", client_ip, False)
@@ -479,7 +516,12 @@ class McpHttpHandler(BaseHTTPRequestHandler):
             body = self.rfile.read(content_length)
             if len(body) != content_length:
                 self._log_audit("incomplete_body", client_ip, False)
-                self._send_json_error(-32700, "Incomplete request body")
+                if is_rest:
+                    self._send_error_json(
+                        400, {"error": {"code": 400, "message": "Malformed request body"}}
+                    )
+                else:
+                    self._send_json_error(-32700, "Incomplete request body")
                 return
             decoded_body = body.decode("utf-8")
             request = json.loads(decoded_body)
@@ -488,57 +530,128 @@ class McpHttpHandler(BaseHTTPRequestHandler):
             return
         except (UnicodeDecodeError, json.JSONDecodeError) as e:
             self._log_audit("parse_error", client_ip, False, str(e))
-            self._send_json_error(-32700, f"Parse error: {e}")
+            if is_rest:
+                self._send_error_json(
+                    400, {"error": {"code": 400, "message": "Malformed request body"}}
+                )
+            else:
+                self._send_json_error(-32700, "Parse error: malformed JSON or invalid UTF-8")
             return
 
         if not isinstance(request, dict):
             self._log_audit("invalid_request_type", client_ip, False, type(request).__name__)
-            self._send_json_error(-32600, "Invalid Request: expected JSON object")
+            if is_rest:
+                self._send_error_json(
+                    400, {"error": {"code": 400, "message": "Malformed request body"}}
+                )
+            else:
+                self._send_json_error(-32600, "Invalid Request: expected JSON object")
             return
 
-        # Dispatch to MCP server
-        if self.server_instance:
-            response = self.server_instance.handle(request)
-            self._log_audit(
-                "mcp_request", client_ip, "error" not in response, request.get("method", "unknown")
-            )
-        else:
+        if not self.server_instance:
             self._log_audit("server_error", client_ip, False)
             self._send_json_error(-32603, "Server not initialized")
             return
 
+        if is_rest:
+            self._handle_rest_post(path, request, client_ip, tenant_id, remaining)
+            return
+
+        response = self.server_instance.handle(request, tenant_id=tenant_id)
+        self._log_audit(
+            "mcp_request", client_ip, "error" not in response, request.get("method", "unknown")
+        )
+
         # Send response with rate limit header BEFORE end_headers
-        if self.rate_limiter:
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("X-RateLimit-Remaining", str(remaining))
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Cache-Control", "no-store")
-            response_bytes = json.dumps(response).encode("utf-8")
-            self.send_header("Content-Length", str(len(response_bytes)))
-            self.end_headers()
-            self.wfile.write(response_bytes)
+        extra = {"X-RateLimit-Remaining": str(remaining)} if self.rate_limiter else None
+        self._send_json(response, extra=extra)
+
+    def _handle_rest_post(
+        self,
+        path: str,
+        payload: Dict[str, Any],
+        client_ip: str,
+        tenant_id: Optional[str],
+        remaining: int,
+    ) -> None:
+        assert self.server_instance is not None
+        raw_data = payload.get("data")
+        if not isinstance(raw_data, str):
+            self._send_error_json(
+                400, {"error": {"code": 400, "message": "Field 'data' string required"}}
+            )
+            return
+        if path == "/v1/vault/protect":
+            default_id = f"{tenant_id}-default" if tenant_id else "default"
+            key_id = str(payload.get("key_id") or default_id)
+        elif path == "/v1/vault":
+            key_id = str(
+                payload.get("key_id") or (f"{tenant_id}-default" if tenant_id else "default")
+            )
+        elif path.startswith("/v1/vault/"):
+            key_id = path[len("/v1/vault/") :]
         else:
-            self._send_json(response)
+            self._send_error_json(404, {"error": {"code": 404, "message": "Not found"}})
+            return
+        try:
+            result = self.server_instance.rest_vault_store(
+                key_id, raw_data.encode("utf-8"), tenant_id=tenant_id
+            )
+        except PermissionError:
+            self._log_audit("bola_denied", client_ip, False, key_id)
+            self._send_error_json(403, {"error": {"code": 403, "message": "Forbidden"}})
+            return
+        except ValueError:
+            self._send_error_json(400, {"error": {"code": 400, "message": "Invalid vault request"}})
+            return
+        self._log_audit("rest_vault_store", client_ip, True, key_id)
+        extra = {"X-RateLimit-Remaining": str(remaining)} if self.rate_limiter else None
+        self._send_json(result, extra=extra)
+
+    def do_HEAD(self) -> None:
+        """Handle HEAD requests cleanly with identical status & security headers."""
+        self._dispatch_get(head_only=True)
 
     def do_GET(self) -> None:
         """Handle GET requests"""
+        self._dispatch_get(head_only=False)
+
+    def _dispatch_get(self, *, head_only: bool = False) -> None:
         path = self.path.split("?", 1)[0]
         client_ip = self._get_client_ip()
-        if path == "/health":
-            uptime = time.time() - self.server_start_time
-            self._send_json(
-                {
-                    "status": "ok",
-                    "version": VERSION,
-                    "name": "Abir-Guard MCP",
-                    "uptime_seconds": round(uptime, 2),
-                }
-            )
-        elif path == "/ready":
-            ready = self.server_instance is not None
-            self._send_json({"ready": ready, "version": VERSION})
+        if path in ("/health", "/v1/health", "/ready"):
+            if self.rate_limiter:
+                allowed, remaining = self.rate_limiter.is_allowed(client_ip)
+                if not allowed:
+                    self._inc_metric("rate_limited_total")
+                    self._log_audit("rate_limit_exceeded", client_ip, False, f"get:{path}")
+                    self._send_error_json(
+                        429,
+                        {"error": {"code": 429, "message": "Rate limit exceeded"}},
+                        extra={"Retry-After": str(RATE_WINDOW)},
+                        head_only=head_only,
+                    )
+                    return
+                extra = {"X-RateLimit-Remaining": str(remaining)}
+            else:
+                extra = None
+            if path in ("/health", "/v1/health"):
+                uptime = time.time() - self.server_start_time
+                self._send_json(
+                    {
+                        "status": "ok",
+                        "version": VERSION,
+                        "name": "Abir-Guard MCP",
+                        "uptime_seconds": round(uptime, 2),
+                    },
+                    extra=extra,
+                    head_only=head_only,
+                )
+            else:
+                ready = self.server_instance is not None
+                self._send_json(
+                    {"ready": ready, "version": VERSION}, extra=extra, head_only=head_only
+                )
         elif path == "/metrics":
             with self.state_lock:
                 req_tot = self.metrics.get("requests_total", 0)
@@ -558,11 +671,10 @@ class McpHttpHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Cache-Control", "no-store")
+            self._write_security_headers()
             self.end_headers()
-            self.wfile.write(body)
+            if not head_only:
+                self.wfile.write(body)
         elif path == "/audit":
             if self.rate_limiter:
                 allowed, _ = self.rate_limiter.is_allowed(client_ip)
@@ -573,6 +685,7 @@ class McpHttpHandler(BaseHTTPRequestHandler):
                         429,
                         {"error": {"code": 429, "message": "Rate limit exceeded"}},
                         extra={"Retry-After": str(RATE_WINDOW)},
+                        head_only=head_only,
                     )
                     return
             has_cred = (
@@ -580,29 +693,77 @@ class McpHttpHandler(BaseHTTPRequestHandler):
                 or (self.oauth2_validator is not None)
                 or self.require_mtls
             )
-            authed, _ = self._authenticate()
+            authed, _, _ = self._authenticate()
             if has_cred and authed:
                 with self.state_lock:
                     entries = list(self.audit_log)[-100:]
-                self._send_json({"log": entries})
+                self._send_json({"log": entries}, head_only=head_only)
             else:
                 self._inc_metric("auth_failures_total")
                 self._log_audit("audit_auth_failure", client_ip, False)
-                self._send_error_json(401, {"error": "Unauthorized"})
+                self._send_error_json(401, {"error": "Unauthorized"}, head_only=head_only)
+        elif path == "/v1/vault" or path.startswith("/v1/vault/"):
+            if self.rate_limiter:
+                allowed, remaining = self.rate_limiter.is_allowed(client_ip)
+                if not allowed:
+                    self._inc_metric("rate_limited_total")
+                    self._send_error_json(
+                        429,
+                        {"error": {"code": 429, "message": "Rate limit exceeded"}},
+                        extra={"Retry-After": str(RATE_WINDOW)},
+                        head_only=head_only,
+                    )
+                    return
+            has_cred = (
+                (self.auth is not None and bool(self.auth._valid_keys))
+                or (self.oauth2_validator is not None)
+                or self.require_mtls
+            )
+            authed, _, tenant_id = self._authenticate()
+            if not (has_cred and authed):
+                self._inc_metric("auth_failures_total")
+                self._log_audit("vault_auth_failure", client_ip, False)
+                self._send_error_json(401, {"error": "Unauthorized"}, head_only=head_only)
+                return
+            assert self.server_instance is not None
+            if path == "/v1/vault":
+                self._send_json(
+                    self.server_instance.rest_vault_list(tenant_id=tenant_id),
+                    head_only=head_only,
+                )
+                return
+            key_id = path[len("/v1/vault/") :]
+            try:
+                meta = self.server_instance.rest_vault_get(key_id, tenant_id=tenant_id)
+                self._send_json(meta, head_only=head_only)
+            except PermissionError:
+                self._log_audit("bola_denied", client_ip, False, key_id)
+                self._send_error_json(403, {"error": "Forbidden"}, head_only=head_only)
+            except KeyError:
+                self._send_error_json(404, {"error": "Not Found"}, head_only=head_only)
+            except ValueError:
+                self._send_error_json(400, {"error": "Invalid key identifier"}, head_only=head_only)
         else:
             self._send_json_error(-32601, "Method not found")
 
-    def _send_json(self, data: dict) -> None:
+    def _send_json(
+        self,
+        data: dict,
+        *,
+        extra: Optional[Dict[str, str]] = None,
+        head_only: bool = False,
+    ) -> None:
         """Send JSON response with security headers"""
         response = json.dumps(data).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(response)))
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Cache-Control", "no-store")
+        self._write_security_headers()
+        for hk, hv in (extra or {}).items():
+            self.send_header(hk, hv)
         self.end_headers()
-        self.wfile.write(response)
+        if not head_only:
+            self.wfile.write(response)
 
     def _send_json_error(self, code: int, message: str) -> None:
         """Send JSON-RPC error response"""
@@ -647,6 +808,7 @@ class McpHttpServer:
         ssl_key: Optional[str] = None,
         ssl_ca_cert: Optional[str] = None,
         oauth2_validator: Optional[OAuth21TokenValidator] = None,
+        tenant_keys: Optional[Dict[str, str]] = None,
         allow_insecure_public: bool = False,
         allow_unauthenticated: bool = False,
         max_connections: int = DEFAULT_MAX_CONNECTIONS,
@@ -654,7 +816,10 @@ class McpHttpServer:
         trusted_proxy_ips: Optional[Iterable[str]] = None,
     ) -> None:
         has_mtls = bool(ssl_cert and ssl_key and ssl_ca_cert)
-        has_auth = bool(api_key) or (oauth2_validator is not None) or has_mtls
+        self.tenant_keys: Dict[str, str] = dict(tenant_keys or {})
+        has_auth = (
+            bool(api_key) or bool(self.tenant_keys) or (oauth2_validator is not None) or has_mtls
+        )
         if (public or host == "0.0.0.0") and not has_auth and not allow_insecure_public:  # nosec B104
             raise ValueError(
                 "Refusing to bind publicly (0.0.0.0) without an api_key, OAuth2.1, or mTLS. "
@@ -686,7 +851,7 @@ class McpHttpServer:
         self.mcp = McpServer()
         self.rate_limiter = RateLimiter(rate_limit)
         self.per_key_limiter = RateLimiter(self.per_key_rate_limit)
-        self.auth = AuthValidator(api_key)
+        self.auth = AuthValidator(api_key, extra_keys=self.tenant_keys.keys())
         self.metrics: Dict[str, int] = {
             "requests_total": 0,
             "auth_failures_total": 0,
@@ -699,6 +864,7 @@ class McpHttpServer:
         per_key_limiter = self.per_key_limiter
         auth = self.auth
         oauth2_validator = self.oauth2_validator
+        tenant_keys = self.tenant_keys
         require_mtls = self.require_mtls
         max_body = self.max_body
         req_timeout = self.request_timeout
@@ -714,6 +880,7 @@ class McpHttpServer:
         _BoundHandler.per_key_rate_limiter = per_key_limiter
         _BoundHandler.auth = auth
         _BoundHandler.oauth2_validator = oauth2_validator
+        _BoundHandler.tenant_keys = tenant_keys
         _BoundHandler.require_mtls = require_mtls
         _BoundHandler.max_body_size = max_body
         _BoundHandler.server_start_time = start_time
@@ -755,10 +922,11 @@ class McpHttpServer:
             thread.start()
             self.thread = thread
 
-        print(f"MCP HTTP server running on {scheme}://{self.host}:{self.port}")
-        print(f"Health check: {scheme}://{self.host}:{self.port}/health")
-        if self.api_key:
-            print("Authentication: enabled (Bearer token required)")
+        bound_port = server.server_port
+        print(f"MCP HTTP server running on {scheme}://{self.host}:{bound_port}")
+        print(f"Health check: {scheme}://{self.host}:{bound_port}/health")
+        if self.auth._valid_keys or self.oauth2_validator is not None or self.require_mtls:
+            print("Authentication: enabled (Bearer token / OAuth2.1 / mTLS required)")
         else:
             print("WARNING: Authentication disabled (localhost only; not for production)")
 
