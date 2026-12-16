@@ -122,6 +122,7 @@ def test_shamir_multi_agent_bounds_middle_tamper_and_dp() -> None:
     assert len(col.collect()) == 32
 
 
+@pytest.mark.requires_pqc
 def test_resilient_vault_bad_types_and_restart_rollback(tmp_path: Path) -> None:
     from abir_guard.resilient_vault import (
         RecordAuthenticationError,
@@ -155,6 +156,7 @@ def test_resilient_vault_bad_types_and_restart_rollback(tmp_path: Path) -> None:
     assert ("custodian-1", 1_000_000_002) in destroyed_slots
 
 
+@pytest.mark.requires_pqc
 def test_fips_and_vault_downgrade_hardening() -> None:
     from abir_guard import Vault
     from abir_guard.fips_mode import FIPSEncryptor, FIPSModeError
@@ -207,6 +209,7 @@ def test_hss_reload_never_reuses_parent_lmots_cert(tmp_path: Path) -> None:
     assert sig_c.bottom_sig.q == 2
 
 
+@pytest.mark.requires_pqc
 def test_tesla_slot0_and_ratchet_preauth_and_pqtls768_and_domains(tmp_path: Path) -> None:
     from cryptography.exceptions import InvalidTag
 
@@ -298,6 +301,7 @@ def test_tesla_slot0_and_ratchet_preauth_and_pqtls768_and_domains(tmp_path: Path
     )
 
 
+@pytest.mark.requires_pqc
 def test_enterprise_multitenant_sso_clifiles_and_telemetry(tmp_path: Path) -> None:
     import io
 

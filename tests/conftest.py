@@ -74,6 +74,15 @@ def _classical_fallback_opt_in(
     @functools.wraps(orig_vault_init)
     def _patched_vault_init(self: Any, *args: Any, **kwargs: Any) -> None:
         if (
+            kwargs.get("fips_mode")
+            and "use_pq" not in kwargs
+            and "allow_classical_fallback" not in kwargs
+        ):
+            pytest.skip(
+                "--classical-fallback-tests: Vault(fips_mode=True) forbids classical X25519 "
+                "fallback without pqcrypto"
+            )
+        if (
             "allow_classical_fallback" not in kwargs
             and "require_pq" not in kwargs
             and kwargs.get("profile") is None

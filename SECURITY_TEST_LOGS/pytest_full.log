@@ -330,7 +330,7 @@ tests/test_adversarial_v36.py::test_vault_v2_aad_authenticates_metadata_and_keep
     vault = Vault(fips_mode=fips, use_pq=fips)
 
 tests/test_audit_regressions.py::test_resilient_vault_bad_types_and_restart_rollback
-  <REPO_ROOT>/tests/test_audit_regressions.py:132: UserWarning: ResilientVault using LocalVaultCustodian (DEVELOPMENT / TESTING ONLY): custodians share one process address space; deploy independent remote or hardware-backed custodians with production_mode=True for production.
+  <REPO_ROOT>/tests/test_audit_regressions.py:133: UserWarning: ResilientVault using LocalVaultCustodian (DEVELOPMENT / TESTING ONLY): custodians share one process address space; deploy independent remote or hardware-backed custodians with production_mode=True for production.
     rv = ResilientVault(n=3, t=2, approval_hook=lambda _r: True)
 
 tests/test_p0_gates.py::test_merkle_ots_monotonic_counter_hook_blocks_reuse
@@ -367,4 +367,4 @@ tests/test_vuln_fixes.py::test_sdls_sequence_overflow_and_merkle_ots_validation
     signer = MerkleOtsSigner(height=2)
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-================= 290 passed, 1 skipped, 17 warnings in 12.81s =================
+================= 290 passed, 1 skipped, 17 warnings in 13.19s =================

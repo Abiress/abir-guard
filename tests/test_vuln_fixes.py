@@ -300,7 +300,7 @@ def test_prompt_screen_non_ascii_tool_depth_and_vault_controls(tmp_path: Path, m
     assert any("depth" in r for r in deep_finding.reasons)
 
     # McpServer refuses runtime FIPS downgrade via RPC
-    mcp = McpServer(Vault())
+    mcp = McpServer()
     resp = mcp.handle(
         {"jsonrpc": "2.0", "id": 1, "method": "fips_mode", "params": {"enable": False}}
     )
