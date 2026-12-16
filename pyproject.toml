@@ -101,6 +101,9 @@ abir_guard = ["py.typed"]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 addopts = "-v --tb=short"
+markers = [
+    "requires_pqc: marks tests requiring pqcrypto (ML-KEM / ML-DSA / SLH-DSA).",
+]
 
 [tool.ruff]
 line-length = 100

@@ -360,4 +360,4 @@ tests/test_vuln_fixes.py::test_sdls_sequence_overflow_and_merkle_ots_validation
     signer = MerkleOtsSigner(height=2)
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-================= 283 passed, 1 skipped, 17 warnings in 11.59s =================
+================= 283 passed, 1 skipped, 17 warnings in 11.69s =================

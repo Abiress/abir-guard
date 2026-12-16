@@ -160,6 +160,16 @@ def test_a6_ciphertext_aad_tamper_and_public_key_record_forgery_rejected() -> No
     with pytest.raises(RecordAuthenticationError):
         rv.reveal(renamed, three)
 
+    # A6c: Record version mutation / missing / unknown rejected cleanly
+    for bad_v in (2, 0, "1", True, None):
+        mutated_v = dict(rec)
+        if bad_v is None:
+            mutated_v.pop("v", None)
+        else:
+            mutated_v["v"] = bad_v
+        with pytest.raises(RecordAuthenticationError):
+            rv.reveal(mutated_v, three)
+
     # Forgery with only public_key: encrypts under rv.public_key + rogue ML-DSA writer key
     kem_ct, _ss = rv.kem.encapsulate(rv.public_key)
     rogue_signer = PqcSigner("ML-DSA-87")

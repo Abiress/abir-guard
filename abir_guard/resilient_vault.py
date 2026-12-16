@@ -1056,6 +1056,7 @@ class ResilientVault:
     @staticmethod
     def _record_signing_transcript(
         *,
+        v: int,
         epoch: int,
         kem_level: int,
         name: str,
@@ -1073,7 +1074,7 @@ class ResilientVault:
                 "kem_level": kem_level,
                 "name": name,
                 "nonce_sha3": hashlib.sha3_256(nonce).hexdigest(),
-                "v": 1,
+                "v": v,
                 "writer_id": writer_id,
                 "writer_pk_sha3": writer_pk_sha3,
             }
@@ -1391,6 +1392,7 @@ class ResilientVault:
             dek = _derive_dek(ss, ep.epoch, ep.kem_level, aad)
             ct = AESGCM(dek).encrypt(nonce, bytes(plaintext), aad)
             transcript = self._record_signing_transcript(
+                v=1,
                 epoch=ep.epoch,
                 kem_level=ep.kem_level,
                 name=name,
@@ -1427,10 +1429,23 @@ class ResilientVault:
         self._reveal_timestamps.append(now)
 
     def _verify_record_signature(self, record: Dict[str, Any]) -> Tuple[_EpochState, str, bytes]:
-        required = ("epoch", "kem_level", "name", "writer_id", "kem_ct", "nonce", "ct", "signature")
+        required = (
+            "v",
+            "epoch",
+            "kem_level",
+            "name",
+            "writer_id",
+            "kem_ct",
+            "nonce",
+            "ct",
+            "signature",
+        )
         for key in required:
             if key not in record:
                 raise RecordAuthenticationError(f"Malformed record missing {key!r}")
+        rec_v = record["v"]
+        if isinstance(rec_v, bool) or not isinstance(rec_v, int) or rec_v != 1:
+            raise RecordAuthenticationError(f"Unsupported or invalid record version: {rec_v!r}")
         epoch = int(record["epoch"])
         ep = self._get_epoch(epoch)
         if ep.destroyed:
@@ -1450,6 +1465,7 @@ class ResilientVault:
 
         writer_pk_sha3 = hashlib.sha3_256(expected_pk).hexdigest()
         transcript = self._record_signing_transcript(
+            v=rec_v,
             epoch=epoch,
             kem_level=ep.kem_level,
             name=str(record["name"]),
@@ -1468,7 +1484,7 @@ class ResilientVault:
                 "kem_ct_sha3": hashlib.sha3_256(bytes(record["kem_ct"])).hexdigest(),
                 "kem_level": ep.kem_level,
                 "name": str(record["name"]),
-                "v": 1,
+                "v": rec_v,
                 "writer_id": wid,
                 "writer_pk_sha3": writer_pk_sha3,
             }

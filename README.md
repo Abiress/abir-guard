@@ -280,14 +280,15 @@ docker run -d -p 9090:9090 -e ABIR_GUARD_API_KEY="your-secret" abir-guard:latest
 
 | Package | Version | Purpose |
 |---|---|---|
-| `cryptography` | `>=42.0` | AES-256-GCM, ChaCha20-Poly1305, X25519, HKDF-SHA256 |
-| `argon2-cffi` | `>=23.0` | Memory-hard Argon2id KDF (OWASP parameters) |
+| `cryptography` | `>=50.0.0,<52` | AES-256-GCM, AES-256-GCM-SIV, ChaCha20-Poly1305, X25519, HKDF |
+| `argon2-cffi` | `>=23.0,<26` | Memory-hard Argon2id KDF (OWASP parameters) |
+| `pqcrypto` | `>=0.4.0,<1.0` | **Core required dependency:** NIST FIPS 203/204/205 (`ML-KEM`, `ML-DSA`, `SLH-DSA`) C/PQClean bindings (`Vault()`, `ResilientVault()`, `TelecomSuciPq()` fail closed without it; `ABIR_GUARD_REQUIRE_PQ=0` applies only to `create_ml_kem()`, not `Vault()`) |
 
 ### Python Optional Extras
 
 | Extra | Packages | Purpose |
 |---|---|---|
-| `pqcrypto` | `pqcrypto>=0.4.0` | NIST FIPS 203 ML-KEM-1024 C/PQClean bindings |
+| `pqcrypto` | `pqcrypto>=0.4.0,<1.0` | Compatibility extra name (already in core `dependencies`) |
 | `langchain` | `langchain-core>=0.1.0`, `pydantic>=2.0` | LangChain vault tool wrappers |
 | `crewai` | `crewai>=0.30.0`, `pydantic>=2.0` | CrewAI tool wrappers |
 | `hardware` | `fido2>=1.1.0`, `tpm2-pytss>=2.0.0` | YubiKey FIDO2 and TPM 2.0 TSS bindings |

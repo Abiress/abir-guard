@@ -29,7 +29,7 @@ Agent Memory Vault
 ML-KEM-1024 + X25519 + AES-256-GCM
 ```
 
-> **Fail-closed guarantee:** `Vault()` fails closed with `SecurityException` if no post-quantum backend is available, unless `allow_classical_fallback=True` (or `use_pq=False`) is explicitly supplied for legacy testing.
+> **Fail-closed guarantee:** `pqcrypto` (`>=0.4.0,<1.0`) is a **core required dependency** in `pyproject.toml`. `Vault()`, `ResilientVault()`, and `TelecomSuciPq()` fail closed with `SecurityException` if `pqcrypto` is absent (`ABIR_GUARD_REQUIRE_PQ=0` intentionally applies only to `create_ml_kem()`, never silently downgrading `Vault()`), unless `allow_classical_fallback=True` (or `require_pq=False`) is explicitly passed in code. In stripped classical-only environments, run non-PQ + fail-closed tests via `pytest tests/ --classical-fallback-tests`.
 
 ---
 
@@ -209,7 +209,7 @@ curl -fsS http://127.0.0.1:9090/health
 curl -fsS -H "Authorization: Bearer <YOUR_API_KEY>" http://127.0.0.1:9090/audit
 ```
 
-For production internet-facing deployments, terminate TLS in front of the ASGI/WSGI wrapper (`abir_guard.mcp_asgi.create_asgi_app`) as documented in [docs/DEPLOYMENT_AIRGAPPED.md](DEPLOYMENT_AIRGAPPED.md).
+For production internet-facing deployments, terminate TLS in front of the ASGI/WSGI wrapper (`abir_guard.mcp_asgi.create_asgi_app`) as documented in [docs/DEPLOYMENT_AIRGAPPED.md](DEPLOYMENT_AIRGAPPED.md). Note that `max_connections_per_ip` buckets by source IP: users sharing a NAT or corporate proxy share that IP quota, so deployments behind NAT/proxies should place a TLS reverse proxy in front and set `trusted_proxy_ips`.
 
 ---
 

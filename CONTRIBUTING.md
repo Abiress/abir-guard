@@ -35,8 +35,10 @@ This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.
 3. **Write tests** for new functionality
 4. **Run tests locally:**
    ```bash
-   # Python
-   pytest tests/test_abir_guard.py -v
+   # Python (requires core pqcrypto dependency)
+   pytest tests/ -v
+   # Or in a stripped classical-only sandbox without pqcrypto:
+   pytest tests/ --classical-fallback-tests -v
    
    # Rust
    cargo test

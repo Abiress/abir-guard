@@ -47,22 +47,20 @@ jobs:
     - name: Run tests & executable examples
       run: |
         set -o pipefail
-        pytest tests/ -v --cov=abir_guard --cov-report=xml --cov-report=term | tee /tmp/pytest_out.txt
-        if [ "${{ matrix.pqc-mode }}" = "with-pqc" ]; then
-          npm --prefix sdk/js ci
-          python scripts/test_mlkem_acvp.py
-        fi
         if [ "${{ matrix.pqc-mode }}" = "no-pqc" ]; then
           pip uninstall -y pqcrypto
-          OUT=$(pytest tests/test_pentest.py tests/test_prelaunch_api.py -k "test_fips_blocks_x25519_fallback or test_vault_fails_closed_without_pq_library" -v 2>&1)
+          OUT=$(pytest tests/ -k "test_fips_blocks_x25519_fallback or test_vault_fails_closed_without_pq_library or test_resilient_vault_fails_closed_without_pq_library" -v 2>&1)
           echo "$OUT"
-          echo "$OUT" | grep -q "2 passed"
+          echo "$OUT" | grep -q "3 passed"
           if echo "$OUT" | grep -q "skipped"; then
-            echo "FAIL: no-pqc tests skipped in no-pqc CI leg"
+            echo "FAIL: no-pqc fail-closed tests skipped in no-pqc CI leg"
             exit 1
           fi
-        fi
-        if [ "${{ matrix.pqc-mode }}" = "with-pqc" ]; then
+          pytest tests/ --classical-fallback-tests -v --cov=abir_guard --cov-report=xml --cov-report=term | tee /tmp/pytest_out.txt
+        else
+          pytest tests/ -v --cov=abir_guard --cov-report=xml --cov-report=term | tee /tmp/pytest_out.txt
+          npm --prefix sdk/js ci
+          python scripts/test_mlkem_acvp.py
           python examples/quick_start.py
           python examples/secure_mcp_agent.py
           python examples/secure_crewai_agent.py
@@ -74,11 +72,11 @@ jobs:
       run: |
         COUNT=$(grep -oP '\b\d+(?= passed)' /tmp/pytest_out.txt | tail -1)
         if [ "${{ matrix.pqc-mode }}" = "with-pqc" ]; then
-          EXPECTED=256
+          EXPECTED=283
         else
-          EXPECTED=256
+          EXPECTED=265
         fi
-        echo "Python (${{ matrix.pqc-mode }}): $COUNT passed (expected $EXPECTED)"
+        echo "Python (${{ matrix.pqc-mode }}): $COUNT passed (expected >= $EXPECTED)"
         if [ "$COUNT" -lt "$EXPECTED" ]; then
           echo "FAIL: Python test count regression ($COUNT < $EXPECTED)"
           exit 1
