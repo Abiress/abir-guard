@@ -125,7 +125,7 @@ impl Drop for ZeroCopyVault {
     fn drop(&mut self) {
         self.clear_cache();
         let mut keys = self.keys.lock().unwrap_or_else(|e| e.into_inner());
-        for (_, (sec_str, sk)) in keys.iter_mut() {
+        for (sec_str, sk) in keys.values_mut() {
             sec_str.zeroize();
             sk.zeroize();
         }
