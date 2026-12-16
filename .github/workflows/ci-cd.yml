@@ -335,8 +335,8 @@ jobs:
 
     - name: Build Docker image
       run: |
-        docker build -t abir-guard:${{ github.sha }} .
-        docker build -t abir-guard:latest .
+        docker build --build-arg BASE_IMAGE=mirror.gcr.io/library/python:3.12-slim -t abir-guard:${{ github.sha }} .
+        docker build --build-arg BASE_IMAGE=mirror.gcr.io/library/python:3.12-slim -t abir-guard:latest .
 
     - name: Test Docker container (authenticated startup)
       run: |

@@ -1,4 +1,5 @@
-FROM python:3.12-slim AS builder
+ARG BASE_IMAGE=python:3.12-slim
+FROM ${BASE_IMAGE} AS builder
 
 LABEL maintainer="Abir Maheshwari <india@aqdi.world>"
 LABEL org.opencontainers.image.title="Abir Guard"
