@@ -48,7 +48,7 @@ zeroize = { version = "1", features = ["zeroize_derive"] }
 dirs = "5"
 argon2 = { version = "0.5", features = ["alloc"] }
 lazy_static = "1"
-fips204 = "0.4"
+fips204 = "0.5.1"
 fips205 = "0.5"
 ml-kem = { version = "0.3", features = ["getrandom", "zeroize"] }
 ring = "0.17"
