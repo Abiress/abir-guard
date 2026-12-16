@@ -9,7 +9,9 @@ use fips205::traits::{
     KeyGen as SlhKeyGen, SerDes as SlhSerDes, Signer as SlhSigner, Verifier as SlhVerifier,
 };
 use fips205::{
-    slh_dsa_sha2_128f, slh_dsa_sha2_128s, slh_dsa_sha2_256f, slh_dsa_shake_128f, slh_dsa_shake_256f,
+    slh_dsa_sha2_128f, slh_dsa_sha2_128s, slh_dsa_sha2_192f, slh_dsa_sha2_192s, slh_dsa_sha2_256f,
+    slh_dsa_sha2_256s, slh_dsa_shake_128f, slh_dsa_shake_128s, slh_dsa_shake_192f,
+    slh_dsa_shake_192s, slh_dsa_shake_256f, slh_dsa_shake_256s,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -32,9 +34,16 @@ pub enum PqcSignatureAlg {
     MlDsa87,
     SlhDsaSha2_128f,
     SlhDsaSha2_128s,
+    SlhDsaSha2_192f,
+    SlhDsaSha2_192s,
     SlhDsaSha2_256f,
+    SlhDsaSha2_256s,
     SlhDsaShake128f,
+    SlhDsaShake128s,
+    SlhDsaShake192f,
+    SlhDsaShake192s,
     SlhDsaShake256f,
+    SlhDsaShake256s,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,6 +57,59 @@ impl Drop for PqcSignatureKeypair {
     fn drop(&mut self) {
         self.secret_key.zeroize();
     }
+}
+
+macro_rules! slh_keygen {
+    ($mod:ident) => {{
+        #[inline(never)]
+        fn run() -> Result<(Vec<u8>, Vec<u8>), PqcSignatureError> {
+            let (pk, sk) = $mod::KG::try_keygen()
+                .map_err(|e| PqcSignatureError::KeyGenFailed(e.to_string()))?;
+            Ok((pk.into_bytes().to_vec(), sk.into_bytes().to_vec()))
+        }
+        run()?
+    }};
+}
+
+macro_rules! slh_sign {
+    ($mod:ident, $msg:expr, $sk:expr) => {{
+        #[inline(never)]
+        fn run(msg: &[u8], secret_key: &[u8]) -> Result<Vec<u8>, PqcSignatureError> {
+            let arr: [u8; $mod::SK_LEN] = secret_key
+                .try_into()
+                .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA sk len".into()))?;
+            let sk = $mod::PrivateKey::try_from_bytes(arr)
+                .map_err(|e| PqcSignatureError::InvalidEncoding(e.to_string()))?;
+            let sig = sk
+                .try_sign(msg, &[], false)
+                .map_err(|e| PqcSignatureError::SigningFailed(e.to_string()))?;
+            Ok(sig.to_vec())
+        }
+        run($msg, $sk)
+    }};
+}
+
+macro_rules! slh_verify {
+    ($mod:ident, $msg:expr, $sig:expr, $pk:expr) => {{
+        #[inline(never)]
+        fn run(msg: &[u8], signature: &[u8], public_key: &[u8]) -> Result<bool, PqcSignatureError> {
+            let pk_arr: [u8; $mod::PK_LEN] = public_key
+                .try_into()
+                .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA pk len".into()))?;
+            if signature.len() != $mod::SIG_LEN {
+                return Err(PqcSignatureError::InvalidEncoding("SLH-DSA sig len".into()));
+            }
+            let mut sig_box = vec![0u8; $mod::SIG_LEN].into_boxed_slice();
+            sig_box.copy_from_slice(signature);
+            let sig_arr: &[u8; $mod::SIG_LEN] = (&*sig_box)
+                .try_into()
+                .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA sig len".into()))?;
+            let pk = $mod::PublicKey::try_from_bytes(pk_arr)
+                .map_err(|e| PqcSignatureError::InvalidEncoding(e.to_string()))?;
+            Ok(pk.verify(msg, sig_arr, &[]))
+        }
+        run($msg, $sig, $pk)
+    }};
 }
 
 impl PqcSignatureAlg {
@@ -79,31 +141,18 @@ impl PqcSignatureAlg {
                     .map_err(|e| PqcSignatureError::KeyGenFailed(e.to_string()))?;
                 (pk.into_bytes().to_vec(), sk.into_bytes().to_vec())
             }
-            Self::SlhDsaSha2_128f => {
-                let (pk, sk) = slh_dsa_sha2_128f::KG::try_keygen()
-                    .map_err(|e| PqcSignatureError::KeyGenFailed(e.to_string()))?;
-                (pk.into_bytes().to_vec(), sk.into_bytes().to_vec())
-            }
-            Self::SlhDsaSha2_128s => {
-                let (pk, sk) = slh_dsa_sha2_128s::KG::try_keygen()
-                    .map_err(|e| PqcSignatureError::KeyGenFailed(e.to_string()))?;
-                (pk.into_bytes().to_vec(), sk.into_bytes().to_vec())
-            }
-            Self::SlhDsaSha2_256f => {
-                let (pk, sk) = slh_dsa_sha2_256f::KG::try_keygen()
-                    .map_err(|e| PqcSignatureError::KeyGenFailed(e.to_string()))?;
-                (pk.into_bytes().to_vec(), sk.into_bytes().to_vec())
-            }
-            Self::SlhDsaShake128f => {
-                let (pk, sk) = slh_dsa_shake_128f::KG::try_keygen()
-                    .map_err(|e| PqcSignatureError::KeyGenFailed(e.to_string()))?;
-                (pk.into_bytes().to_vec(), sk.into_bytes().to_vec())
-            }
-            Self::SlhDsaShake256f => {
-                let (pk, sk) = slh_dsa_shake_256f::KG::try_keygen()
-                    .map_err(|e| PqcSignatureError::KeyGenFailed(e.to_string()))?;
-                (pk.into_bytes().to_vec(), sk.into_bytes().to_vec())
-            }
+            Self::SlhDsaSha2_128f => slh_keygen!(slh_dsa_sha2_128f),
+            Self::SlhDsaSha2_128s => slh_keygen!(slh_dsa_sha2_128s),
+            Self::SlhDsaSha2_192f => slh_keygen!(slh_dsa_sha2_192f),
+            Self::SlhDsaSha2_192s => slh_keygen!(slh_dsa_sha2_192s),
+            Self::SlhDsaSha2_256f => slh_keygen!(slh_dsa_sha2_256f),
+            Self::SlhDsaSha2_256s => slh_keygen!(slh_dsa_sha2_256s),
+            Self::SlhDsaShake128f => slh_keygen!(slh_dsa_shake_128f),
+            Self::SlhDsaShake128s => slh_keygen!(slh_dsa_shake_128s),
+            Self::SlhDsaShake192f => slh_keygen!(slh_dsa_shake_192f),
+            Self::SlhDsaShake192s => slh_keygen!(slh_dsa_shake_192s),
+            Self::SlhDsaShake256f => slh_keygen!(slh_dsa_shake_256f),
+            Self::SlhDsaShake256s => slh_keygen!(slh_dsa_shake_256s),
         };
         Ok(PqcSignatureKeypair {
             algorithm: self,
@@ -147,61 +196,18 @@ impl PqcSignatureAlg {
                     .map_err(|e| PqcSignatureError::SigningFailed(e.to_string()))?;
                 Ok(sig.to_vec())
             }
-            Self::SlhDsaSha2_128f => {
-                let arr: [u8; slh_dsa_sha2_128f::SK_LEN] = secret_key
-                    .try_into()
-                    .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA sk len".into()))?;
-                let sk = slh_dsa_sha2_128f::PrivateKey::try_from_bytes(arr)
-                    .map_err(|e| PqcSignatureError::InvalidEncoding(e.to_string()))?;
-                let sig = sk
-                    .try_sign(message, &[], false)
-                    .map_err(|e| PqcSignatureError::SigningFailed(e.to_string()))?;
-                Ok(sig.to_vec())
-            }
-            Self::SlhDsaSha2_128s => {
-                let arr: [u8; slh_dsa_sha2_128s::SK_LEN] = secret_key
-                    .try_into()
-                    .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA sk len".into()))?;
-                let sk = slh_dsa_sha2_128s::PrivateKey::try_from_bytes(arr)
-                    .map_err(|e| PqcSignatureError::InvalidEncoding(e.to_string()))?;
-                let sig = sk
-                    .try_sign(message, &[], false)
-                    .map_err(|e| PqcSignatureError::SigningFailed(e.to_string()))?;
-                Ok(sig.to_vec())
-            }
-            Self::SlhDsaSha2_256f => {
-                let arr: [u8; slh_dsa_sha2_256f::SK_LEN] = secret_key
-                    .try_into()
-                    .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA sk len".into()))?;
-                let sk = slh_dsa_sha2_256f::PrivateKey::try_from_bytes(arr)
-                    .map_err(|e| PqcSignatureError::InvalidEncoding(e.to_string()))?;
-                let sig = sk
-                    .try_sign(message, &[], false)
-                    .map_err(|e| PqcSignatureError::SigningFailed(e.to_string()))?;
-                Ok(sig.to_vec())
-            }
-            Self::SlhDsaShake128f => {
-                let arr: [u8; slh_dsa_shake_128f::SK_LEN] = secret_key
-                    .try_into()
-                    .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA sk len".into()))?;
-                let sk = slh_dsa_shake_128f::PrivateKey::try_from_bytes(arr)
-                    .map_err(|e| PqcSignatureError::InvalidEncoding(e.to_string()))?;
-                let sig = sk
-                    .try_sign(message, &[], false)
-                    .map_err(|e| PqcSignatureError::SigningFailed(e.to_string()))?;
-                Ok(sig.to_vec())
-            }
-            Self::SlhDsaShake256f => {
-                let arr: [u8; slh_dsa_shake_256f::SK_LEN] = secret_key
-                    .try_into()
-                    .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA sk len".into()))?;
-                let sk = slh_dsa_shake_256f::PrivateKey::try_from_bytes(arr)
-                    .map_err(|e| PqcSignatureError::InvalidEncoding(e.to_string()))?;
-                let sig = sk
-                    .try_sign(message, &[], false)
-                    .map_err(|e| PqcSignatureError::SigningFailed(e.to_string()))?;
-                Ok(sig.to_vec())
-            }
+            Self::SlhDsaSha2_128f => slh_sign!(slh_dsa_sha2_128f, message, secret_key),
+            Self::SlhDsaSha2_128s => slh_sign!(slh_dsa_sha2_128s, message, secret_key),
+            Self::SlhDsaSha2_192f => slh_sign!(slh_dsa_sha2_192f, message, secret_key),
+            Self::SlhDsaSha2_192s => slh_sign!(slh_dsa_sha2_192s, message, secret_key),
+            Self::SlhDsaSha2_256f => slh_sign!(slh_dsa_sha2_256f, message, secret_key),
+            Self::SlhDsaSha2_256s => slh_sign!(slh_dsa_sha2_256s, message, secret_key),
+            Self::SlhDsaShake128f => slh_sign!(slh_dsa_shake_128f, message, secret_key),
+            Self::SlhDsaShake128s => slh_sign!(slh_dsa_shake_128s, message, secret_key),
+            Self::SlhDsaShake192f => slh_sign!(slh_dsa_shake_192f, message, secret_key),
+            Self::SlhDsaShake192s => slh_sign!(slh_dsa_shake_192s, message, secret_key),
+            Self::SlhDsaShake256f => slh_sign!(slh_dsa_shake_256f, message, secret_key),
+            Self::SlhDsaShake256s => slh_sign!(slh_dsa_shake_256s, message, secret_key),
         }
     }
 
@@ -245,60 +251,29 @@ impl PqcSignatureAlg {
                     .map_err(|e| PqcSignatureError::InvalidEncoding(e.to_string()))?;
                 Ok(pk.verify(message, &sig_arr, &[]))
             }
-            Self::SlhDsaSha2_128f => {
-                let pk_arr: [u8; slh_dsa_sha2_128f::PK_LEN] = public_key
-                    .try_into()
-                    .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA pk len".into()))?;
-                let sig_arr: [u8; slh_dsa_sha2_128f::SIG_LEN] = signature
-                    .try_into()
-                    .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA sig len".into()))?;
-                let pk = slh_dsa_sha2_128f::PublicKey::try_from_bytes(pk_arr)
-                    .map_err(|e| PqcSignatureError::InvalidEncoding(e.to_string()))?;
-                Ok(pk.verify(message, &sig_arr, &[]))
-            }
-            Self::SlhDsaSha2_128s => {
-                let pk_arr: [u8; slh_dsa_sha2_128s::PK_LEN] = public_key
-                    .try_into()
-                    .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA pk len".into()))?;
-                let sig_arr: [u8; slh_dsa_sha2_128s::SIG_LEN] = signature
-                    .try_into()
-                    .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA sig len".into()))?;
-                let pk = slh_dsa_sha2_128s::PublicKey::try_from_bytes(pk_arr)
-                    .map_err(|e| PqcSignatureError::InvalidEncoding(e.to_string()))?;
-                Ok(pk.verify(message, &sig_arr, &[]))
-            }
-            Self::SlhDsaSha2_256f => {
-                let pk_arr: [u8; slh_dsa_sha2_256f::PK_LEN] = public_key
-                    .try_into()
-                    .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA pk len".into()))?;
-                let sig_arr: [u8; slh_dsa_sha2_256f::SIG_LEN] = signature
-                    .try_into()
-                    .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA sig len".into()))?;
-                let pk = slh_dsa_sha2_256f::PublicKey::try_from_bytes(pk_arr)
-                    .map_err(|e| PqcSignatureError::InvalidEncoding(e.to_string()))?;
-                Ok(pk.verify(message, &sig_arr, &[]))
-            }
+            Self::SlhDsaSha2_128f => slh_verify!(slh_dsa_sha2_128f, message, signature, public_key),
+            Self::SlhDsaSha2_128s => slh_verify!(slh_dsa_sha2_128s, message, signature, public_key),
+            Self::SlhDsaSha2_192f => slh_verify!(slh_dsa_sha2_192f, message, signature, public_key),
+            Self::SlhDsaSha2_192s => slh_verify!(slh_dsa_sha2_192s, message, signature, public_key),
+            Self::SlhDsaSha2_256f => slh_verify!(slh_dsa_sha2_256f, message, signature, public_key),
+            Self::SlhDsaSha2_256s => slh_verify!(slh_dsa_sha2_256s, message, signature, public_key),
             Self::SlhDsaShake128f => {
-                let pk_arr: [u8; slh_dsa_shake_128f::PK_LEN] = public_key
-                    .try_into()
-                    .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA pk len".into()))?;
-                let sig_arr: [u8; slh_dsa_shake_128f::SIG_LEN] = signature
-                    .try_into()
-                    .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA sig len".into()))?;
-                let pk = slh_dsa_shake_128f::PublicKey::try_from_bytes(pk_arr)
-                    .map_err(|e| PqcSignatureError::InvalidEncoding(e.to_string()))?;
-                Ok(pk.verify(message, &sig_arr, &[]))
+                slh_verify!(slh_dsa_shake_128f, message, signature, public_key)
+            }
+            Self::SlhDsaShake128s => {
+                slh_verify!(slh_dsa_shake_128s, message, signature, public_key)
+            }
+            Self::SlhDsaShake192f => {
+                slh_verify!(slh_dsa_shake_192f, message, signature, public_key)
+            }
+            Self::SlhDsaShake192s => {
+                slh_verify!(slh_dsa_shake_192s, message, signature, public_key)
             }
             Self::SlhDsaShake256f => {
-                let pk_arr: [u8; slh_dsa_shake_256f::PK_LEN] = public_key
-                    .try_into()
-                    .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA pk len".into()))?;
-                let sig_arr: [u8; slh_dsa_shake_256f::SIG_LEN] = signature
-                    .try_into()
-                    .map_err(|_| PqcSignatureError::InvalidEncoding("SLH-DSA sig len".into()))?;
-                let pk = slh_dsa_shake_256f::PublicKey::try_from_bytes(pk_arr)
-                    .map_err(|e| PqcSignatureError::InvalidEncoding(e.to_string()))?;
-                Ok(pk.verify(message, &sig_arr, &[]))
+                slh_verify!(slh_dsa_shake_256f, message, signature, public_key)
+            }
+            Self::SlhDsaShake256s => {
+                slh_verify!(slh_dsa_shake_256s, message, signature, public_key)
             }
         }
     }

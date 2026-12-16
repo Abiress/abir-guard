@@ -101,6 +101,8 @@ def run_python_mlkem_acvp(encap_decap_path: Path) -> dict[str, tuple[int, int]]:
                 dk = bytes.fromhex(test["dk"])
                 c = bytes.fromhex(test["c"])
                 expected_k = test["k"].lower()
+                # FIPS 203 implicit rejection returns a valid-format deterministic k == expected_k
+                # for modified ciphertexts without raising.
                 try:
                     k = kem.decapsulate(c, dk).hex().lower()
                     if k == expected_k:
@@ -108,10 +110,7 @@ def run_python_mlkem_acvp(encap_decap_path: Path) -> dict[str, tuple[int, int]]:
                     else:
                         decap_fail += 1
                 except SecurityException:
-                    if not test["testPassed"]:
-                        decap_pass += 1
-                    else:
-                        decap_fail += 1
+                    decap_fail += 1
         elif fn == "encapsulationKeyCheck":
             for test in group["tests"]:
                 ek = bytes.fromhex(test["ek"])
@@ -352,12 +351,29 @@ def run_dsa_acvp(dsa_dir: Path, lock: dict[str, Any], download: bool) -> dict[st
 
 
 def run_hybrid_and_tamper_tests() -> None:
-    """Verify ML-KEM-1024 -> HKDF-SHA384 -> AES-256-GCM and 1-bit tamper rejection."""
+    """Verify ML-KEM-1024, real HybridKem + Vault, and 1-bit tamper rejection."""
+    from abir_guard import Vault
+    from abir_guard.ml_kem import HybridKem
+
     kem = MLKEM1024(require_pq=True)
     pk, sk = kem.keygen()
     kem_ct, ss_enc = kem.encapsulate(pk)
     ss_dec = kem.decapsulate(kem_ct, sk)
     assert ss_enc == ss_dec
+
+    # Exercise production HybridKem transcript combiner + 1-bit tamper rejection
+    hkem = HybridKem(require_pq=True)
+    hpk, hsk = hkem.keygen()
+    hct, hss_enc = hkem.encapsulate(hpk)
+    assert hkem.decapsulate(hct, hsk) == hss_enc
+    bad_hct = bytearray(hct)
+    bad_hct[0] ^= 0x01
+    assert hkem.decapsulate(bytes(bad_hct), hsk) != hss_enc
+
+    # Exercise production Vault (v2 AAD + ML-KEM-1024 + X25519 + AES-256-GCM)
+    v = Vault(use_pq=True, require_pq=True)
+    v_ct = v.store("acvp-hybrid-agent", b"classified-agent-credential-material")
+    assert v.retrieve("acvp-hybrid-agent", v_ct) == b"classified-agent-credential-material"
 
     def derive_aes_key(ss: bytes, aad_ctx: bytes) -> bytes:
         return HKDF(

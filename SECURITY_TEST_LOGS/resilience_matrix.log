@@ -1,6 +1,6 @@
 Abir Guard ResilientVault Security Matrix Execution Log
-UTC Timestamp: 2026-12-14T13:24:44Z
-Git Commit:    2ab869bf87673bfbb12aaead1c30290c2d3decfd
+UTC Timestamp: 2026-12-16T07:25:27Z
+Git Commit:    b339c3aac5b99778b2f880f173c5e35354c60ab9
 Hybrid KEM:    ML-KEM-1024 + X25519 (pk=1600 B, ct=1600 B)
 
 ATTACK                               | ATTACKER HAS                                     | LEARNS                                                   | VERDICT

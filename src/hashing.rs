@@ -117,6 +117,8 @@ impl HashAlgorithm {
             Self::Shake256 => HashMetadata {
                 name: "SHAKE-256",
                 standard: "NIST FIPS 202",
+                // Per FIPS 202 Table 4: 256-bit quantum preimage (collision = min(d/2, 256))
+                // requires XOF output length >= 64 bytes (32 bytes gives 128-bit collision resistance).
                 quantum_preimage_bits: 256,
                 nist_approved: true,
                 cnsa2_compatible: false,
@@ -143,9 +145,9 @@ pub fn digest(alg: HashAlgorithm, data: &[u8], xof_len: usize) -> Result<Vec<u8>
         HashAlgorithm::Sha3_384 => Ok(Sha3_384::digest(data).to_vec()),
         HashAlgorithm::Sha3_512 => Ok(Sha3_512::digest(data).to_vec()),
         HashAlgorithm::Shake128 => {
-            if xof_len < 16 {
+            if !(16..=65536).contains(&xof_len) {
                 return Err(HashingError::InvalidParameter(
-                    "xof_len must be >= 16".into(),
+                    "xof_len must be 16..=65536".into(),
                 ));
             }
             let mut hasher = Shake128::default();
@@ -156,9 +158,9 @@ pub fn digest(alg: HashAlgorithm, data: &[u8], xof_len: usize) -> Result<Vec<u8>
             Ok(out)
         }
         HashAlgorithm::Shake256 => {
-            if xof_len < 16 {
+            if !(16..=65536).contains(&xof_len) {
                 return Err(HashingError::InvalidParameter(
-                    "xof_len must be >= 16".into(),
+                    "xof_len must be 16..=65536".into(),
                 ));
             }
             let mut hasher = Shake256::default();
@@ -169,9 +171,9 @@ pub fn digest(alg: HashAlgorithm, data: &[u8], xof_len: usize) -> Result<Vec<u8>
             Ok(out)
         }
         HashAlgorithm::Blake3NonNist => {
-            if xof_len < 16 {
+            if !(16..=65536).contains(&xof_len) {
                 return Err(HashingError::InvalidParameter(
-                    "xof_len must be >= 16".into(),
+                    "xof_len must be 16..=65536".into(),
                 ));
             }
             let mut hasher = blake3::Hasher::new();
@@ -258,6 +260,9 @@ pub fn hkdf_derive(
     info: &[u8],
     out_len: usize,
 ) -> Result<Vec<u8>, HashingError> {
+    if ikm.len() < 16 {
+        return Err(HashingError::InvalidKeyLength);
+    }
     if !(16..=1024).contains(&out_len) {
         return Err(HashingError::InvalidParameter(
             "out_len must be 16..=1024".into(),

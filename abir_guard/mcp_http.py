@@ -239,6 +239,8 @@ class OAuth21TokenValidator:
 
     @staticmethod
     def _b64url_decode(segment: str) -> bytes:
+        if not segment or not re.fullmatch(r"[A-Za-z0-9_-]+", segment):
+            raise ValueError("Invalid base64url segment")
         pad = "=" * (-len(segment) % 4)
         return base64.urlsafe_b64decode(segment + pad)
 
@@ -251,7 +253,9 @@ class OAuth21TokenValidator:
         header_b64, payload_b64, sig_b64 = parts
         try:
             header = json.loads(self._b64url_decode(header_b64).decode("utf-8"))
-            if header.get("alg") != "HS256":
+            if not isinstance(header, dict) or header.get("alg") != "HS256":
+                return None
+            if "crit" in header:
                 return None
             signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
             expected_sig = hmac.new(self.hs256_secret, signing_input, hashlib.sha256).digest()
@@ -300,8 +304,9 @@ class OAuth21TokenValidator:
             ):
                 return None
         if self.required_scope:
-            scopes = str(claims.get("scope", "")).split()
-            if self.required_scope not in scopes:
+            scopes = set(str(claims.get("scope", "")).split())
+            needed = set(self.required_scope.split())
+            if not needed or not needed.issubset(scopes):
                 return None
         return claims
 
@@ -417,13 +422,22 @@ class McpHttpHandler(BaseHTTPRequestHandler):
 
     def _resolve_tenant(
         self, token: Optional[str], claims: Optional[Dict[str, Any]]
-    ) -> Optional[str]:
+    ) -> Tuple[bool, Optional[str]]:
         if claims is not None:
-            raw = claims.get("tenant_id") or claims.get("sub") or claims.get("client_id")
-            return str(raw) if raw else None
-        if token and self.tenant_keys and token in self.tenant_keys:
-            return self.tenant_keys[token]
-        return None
+            raw = claims.get("tenant_id")
+            if isinstance(raw, str) and raw.strip():
+                return True, raw.strip()
+            # Never fall back to `sub` or `client_id` for tenant isolation when multi-tenant
+            # isolation is configured: missing `tenant_id` must fail closed.
+            if self.tenant_keys:
+                return False, None
+            return True, None
+        if self.tenant_keys:
+            if token and token in self.tenant_keys:
+                return True, self.tenant_keys[token]
+            # Never promote a shared fallback API key above tenant_keys isolation
+            return False, None
+        return True, None
 
     def _authenticate(self) -> Tuple[bool, str, Optional[str]]:
         """Validate mTLS (when enabled) AND API key / OAuth 2.1 -> (ok, bucket, tenant_id)."""
@@ -445,17 +459,21 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         has_api_keys = self.auth is not None and bool(self.auth._valid_keys)
 
         if has_api_keys and self.auth is not None and self.auth.validate(token):
+            ok_t, tenant = self._resolve_tenant(token, None)
+            if not ok_t:
+                return False, "tenant_unmapped", None
             key_hash = hashlib.sha256((token or "").encode("utf-8")).hexdigest()[:16]
-            tenant = self._resolve_tenant(token, None)
             bucket = f"{mtls_bucket}+key:{key_hash}" if mtls_bucket else f"key:{key_hash}"
             return True, bucket, tenant
 
         if self.oauth2_validator is not None:
             claims = self.oauth2_validator.validate(token)
             if claims is not None:
+                ok_t, tenant = self._resolve_tenant(None, claims)
+                if not ok_t:
+                    return False, "oauth_missing_tenant", None
                 sub = str(claims.get("sub") or claims.get("client_id") or "oauth2")
                 key_hash = hashlib.sha256(sub.encode("utf-8")).hexdigest()[:16]
-                tenant = self._resolve_tenant(None, claims)
                 bucket = f"{mtls_bucket}+oauth:{key_hash}" if mtls_bucket else f"oauth:{key_hash}"
                 return True, bucket, tenant
 
@@ -514,7 +532,14 @@ class McpHttpHandler(BaseHTTPRequestHandler):
             )
             return
 
-        raw_len = self.headers.get("Content-Length", "0")
+        cl_headers = self.headers.get_all("Content-Length") or []
+        if len(cl_headers) > 1 and len({v.strip() for v in cl_headers}) > 1:
+            self._log_audit("conflicting_content_length", client_ip, False, str(cl_headers))
+            self._send_error_json(
+                400, {"error": {"code": 400, "message": "Conflicting Content-Length headers"}}
+            )
+            return
+        raw_len = cl_headers[0] if cl_headers else "0"
         try:
             content_length = int(raw_len)
         except ValueError:
@@ -681,6 +706,17 @@ class McpHttpHandler(BaseHTTPRequestHandler):
                     {"ready": ready, "version": VERSION}, extra=extra, head_only=head_only
                 )
         elif path == "/metrics":
+            if self.rate_limiter:
+                allowed, _ = self.rate_limiter.is_allowed(client_ip)
+                if not allowed:
+                    self._inc_metric("rate_limited_total")
+                    self._send_error_json(
+                        429,
+                        {"error": {"code": 429, "message": "Rate limit exceeded"}},
+                        extra={"Retry-After": str(RATE_WINDOW)},
+                        head_only=head_only,
+                    )
+                    return
             with self.state_lock:
                 req_tot = self.metrics.get("requests_total", 0)
                 auth_fail = self.metrics.get("auth_failures_total", 0)
@@ -721,8 +757,11 @@ class McpHttpHandler(BaseHTTPRequestHandler):
                 or (self.oauth2_validator is not None)
                 or self.require_mtls
             )
-            authed, _, _ = self._authenticate()
+            authed, _, audit_tenant = self._authenticate()
             if has_cred and authed:
+                if audit_tenant is not None:
+                    self._send_error_json(403, {"error": "Forbidden"}, head_only=head_only)
+                    return
                 with self.state_lock:
                     entries = list(self.audit_log)[-100:]
                 self._send_json({"log": entries}, head_only=head_only)
@@ -773,7 +812,7 @@ class McpHttpHandler(BaseHTTPRequestHandler):
             except ValueError:
                 self._send_error_json(400, {"error": "Invalid key identifier"}, head_only=head_only)
         else:
-            self._send_json_error(-32601, "Method not found")
+            self._send_json_error(-32601, "Method not found", head_only=head_only)
 
     def _send_json(
         self,
@@ -794,9 +833,12 @@ class McpHttpHandler(BaseHTTPRequestHandler):
         if not head_only:
             self.wfile.write(response)
 
-    def _send_json_error(self, code: int, message: str) -> None:
+    def _send_json_error(self, code: int, message: str, *, head_only: bool = False) -> None:
         """Send JSON-RPC error response"""
-        self._send_json({"jsonrpc": "2.0", "id": None, "error": {"code": code, "message": message}})
+        self._send_json(
+            {"jsonrpc": "2.0", "id": None, "error": {"code": code, "message": message}},
+            head_only=head_only,
+        )
 
     def log_message(self, format: str, *args: Any) -> None:
         """Log to stderr only with automatic secret redaction."""

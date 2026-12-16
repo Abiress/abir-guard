@@ -6,13 +6,16 @@
 export const VERSION: string;
 
 export interface EncryptedEnvelope {
+  keyId?: string;
   nonce: string;
   ciphertext: string;
   authTag: string;
 }
 
 export interface KeyPairInfo {
+  keyId?: string;
   publicKey: string;
+  secret?: string;
   secretKey?: string;
 }
 
@@ -68,27 +71,34 @@ export class PQCAdapter {
   encapsulate(publicKeyB64: string): Promise<{ ciphertext: string; sharedSecret: string; simulated?: boolean }>;
   decapsulate(ciphertextB64: string, secretKeyB64: string): Promise<{ sharedSecret: string; simulated?: boolean }>;
   generateMlDsaKeyPair(): Promise<{ algorithm: string; publicKey: string; secretKey: string; simulated?: boolean }>;
-  mlDsaSign(message: string | Buffer, secretKeyB64: string): Promise<{ signature: string; simulated?: boolean }>;
-  mlDsaVerify(message: string | Buffer, signatureB64: string, publicKeyB64: string): Promise<boolean>;
+  sign(data: string | Buffer, secretKeyB64: string): Promise<{ algorithm: string; signature: string; simulated: boolean }>;
+  verify(data: string | Buffer, signatureB64: string, publicKeyB64: string): Promise<boolean>;
 }
 
 export class AbirGuard {
   constructor(options?: AbirGuardOptions);
+  readonly pqc: PQCAdapter;
   generateKeyPair(keyId: string): Promise<KeyPairInfo>;
   encrypt(keyId: string, plaintext: string | Buffer): Promise<EncryptedEnvelope>;
   decrypt(keyId: string, envelope: EncryptedEnvelope): Promise<string>;
+  rotateKey(keyId: string): Promise<KeyPairInfo>;
+  listKeys(): string[];
+  deleteKey(keyId: string): Promise<void>;
   generateMlKemKeyPair(): Promise<{ algorithm: string; publicKey: string; secretKey: string; simulated?: boolean }>;
   kemEncapsulate(publicKeyB64: string): Promise<{ ciphertext: string; sharedSecret: string; simulated?: boolean }>;
   kemDecapsulate(ciphertextB64: string, secretKeyB64: string): Promise<{ sharedSecret: string; simulated?: boolean }>;
   generateMlDsaKeyPair(): Promise<{ algorithm: string; publicKey: string; secretKey: string; simulated?: boolean }>;
-  mlDsaSign(message: string | Buffer, secretKeyB64: string): Promise<{ signature: string; simulated?: boolean }>;
+  mlDsaSign(message: string | Buffer, secretKeyB64: string): Promise<{ algorithm: string; signature: string; simulated?: boolean }>;
   mlDsaVerify(message: string | Buffer, signatureB64: string, publicKeyB64: string): Promise<boolean>;
 }
 
+export interface BrowserExtensionRuntime {
+  sendMessage(message: { type: string; payload: unknown }, callback: (response: unknown) => void): void;
+}
+
 export class AbirGuardBrowserExtension {
-  constructor(vault?: AbirGuard);
-  encryptForStorage(keyId: string, value: unknown): Promise<EncryptedEnvelope>;
-  decryptFromStorage(keyId: string, envelope: EncryptedEnvelope): Promise<unknown>;
+  constructor(runtimeApi?: BrowserExtensionRuntime | null);
+  sendSecureMessage(type: string, payload: unknown): Promise<unknown>;
 }
 
 export class AbirGuardMCP {

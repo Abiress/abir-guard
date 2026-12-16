@@ -53,9 +53,7 @@ class MultiAgentKeySharing:
         secret_int = self._to_int(secret)
         if secret_int >= PRIME:
             raise ValueError("secret exceeds GF(2^521 - 1) field limit (max 65 bytes)")
-        coeffs = [secret_int] + [
-            secrets.randbelow(PRIME - 1) + 1 for _ in range(self.policy.threshold - 1)
-        ]
+        coeffs = [secret_int] + [secrets.randbelow(PRIME) for _ in range(self.policy.threshold - 1)]
 
         shares: List[AgentShare] = []
         for idx, agent_id in enumerate(ids, start=1):
@@ -66,17 +64,26 @@ class MultiAgentKeySharing:
         return shares
 
     def recover(self, shares: Iterable[AgentShare], output_len: int = 32) -> bytes:
+        if isinstance(output_len, bool) or not isinstance(output_len, int) or output_len < 1:
+            raise ValueError("output_len must be a positive integer")
         subset = list(shares)
         if len(subset) < self.policy.threshold:
             raise ValueError("insufficient quorum")
 
         xs_all = [s.x for s in subset]
-        if any(x <= 0 for x in xs_all):
-            raise ValueError("share x-coordinates must be positive")
+        if any(
+            isinstance(x, bool) or not isinstance(x, int) or not (0 < x < PRIME) for x in xs_all
+        ):
+            raise ValueError("share x-coordinates must be integers in 1..(PRIME-1)")
+        if any(
+            isinstance(s.y, bool) or not isinstance(s.y, int) or not (0 <= s.y < PRIME)
+            for s in subset
+        ):
+            raise ValueError("share y-coordinates must be integers in 0..(PRIME-1)")
         if len(set(xs_all)) != len(xs_all):
             raise ValueError("duplicate share x-coordinates cannot reconstruct secret")
 
-        def _interp(group: List[AgentShare]) -> int:
+        def _interp_at(group: List[AgentShare], x_eval: int = 0) -> int:
             val = 0
             for i, share_i in enumerate(group):
                 num = 1
@@ -84,18 +91,21 @@ class MultiAgentKeySharing:
                 for j, share_j in enumerate(group):
                     if i == j:
                         continue
-                    num = (num * (-share_j.x)) % PRIME
+                    num = (num * (x_eval - share_j.x)) % PRIME
                     den = (den * (share_i.x - share_j.x)) % PRIME
                 lagrange = (num * pow(den, PRIME - 2, PRIME)) % PRIME
                 val = (val + (share_i.y * lagrange)) % PRIME
             return val
 
-        secret = _interp(subset[: self.policy.threshold])
+        base_group = subset[: self.policy.threshold]
+        secret = _interp_at(base_group, 0)
         if len(subset) > self.policy.threshold:
-            # Verify any extra submitted shares lie on the same polynomial cleanly
-            alt = _interp(subset[-self.policy.threshold :])
-            if alt != secret:
-                raise ValueError("Inconsistent shares submitted (tampered or mismatched quorum)")
+            # Verify every extra share lies on the exact same degree < threshold polynomial
+            for extra in subset[self.policy.threshold :]:
+                if _interp_at(base_group, extra.x) != extra.y:
+                    raise ValueError(
+                        "Inconsistent shares submitted (tampered or mismatched quorum)"
+                    )
         return self._to_bytes(secret, output_len)
 
     def quorum_authorized(self, active_agent_ids: Iterable[str]) -> bool:

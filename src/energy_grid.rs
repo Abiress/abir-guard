@@ -12,7 +12,7 @@ use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256, Sha384};
+use sha2::{Sha256, Sha384};
 use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 use zeroize::Zeroize;
@@ -184,7 +184,10 @@ impl Iec62351SubstationGuard {
                 ))
             }
             None => {
-                self.tx_seq = self.tx_seq.saturating_add(1);
+                self.tx_seq = self
+                    .tx_seq
+                    .checked_add(1)
+                    .ok_or_else(|| EnergyGridError::InvalidConfig("tx_seq overflow".into()))?;
                 self.tx_seq
             }
         };
@@ -269,6 +272,10 @@ impl Iec62351SubstationGuard {
     }
 }
 
+fn default_goose_epoch() -> u64 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GooseSvFrame {
     pub gocb_ref: String,
@@ -277,6 +284,8 @@ pub struct GooseSvFrame {
     pub sq_num: u64,
     pub timestamp_ms: u64,
     pub simulation: bool,
+    #[serde(default = "default_goose_epoch")]
+    pub key_epoch: u64,
     pub payload_b64: String,
     pub mac_hex: String,
 }
@@ -284,13 +293,14 @@ pub struct GooseSvFrame {
 impl GooseSvFrame {
     fn canonical_bytes(&self) -> Vec<u8> {
         format!(
-            "GOOSE|{}|0x{:04x}|{}|{}|{}|sim={}|{}",
+            "GOOSE|{}|0x{:04x}|{}|{}|{}|sim={}|ep={}|{}",
             self.gocb_ref,
             self.app_id,
             self.st_num,
             self.sq_num,
             self.timestamp_ms,
             u8::from(self.simulation),
+            self.key_epoch,
             self.payload_b64
         )
         .into_bytes()
@@ -303,6 +313,7 @@ pub struct GooseSvFrameGuard {
     pub app_id: u16,
     pub max_age_ms: u64,
     pub allow_simulation: bool,
+    pub key_epoch: u64,
     mac_key: [u8; 32],
     last_rx_tuple: (u64, u64),
 }
@@ -336,9 +347,32 @@ impl GooseSvFrameGuard {
             app_id,
             max_age_ms,
             allow_simulation,
+            key_epoch: 1,
             mac_key,
             last_rx_tuple: (0, 0),
         })
+    }
+
+    pub fn rotate_session_key(&mut self, new_shared_secret: &[u8]) -> Result<u64, EnergyGridError> {
+        if new_shared_secret.len() < 16 {
+            return Err(EnergyGridError::InvalidConfig(
+                "new_shared_secret must be at least 16 bytes".into(),
+            ));
+        }
+        let next_epoch = self
+            .key_epoch
+            .checked_add(1)
+            .ok_or_else(|| EnergyGridError::InvalidConfig("GOOSE key_epoch overflow".into()))?;
+        let hk = Hkdf::<Sha384>::new(Some(b"Abir-Guard-IEC62351-6-GOOSE"), new_shared_secret);
+        let mut mac_key = [0u8; 32];
+        let info = format!("{}|{}|ep={next_epoch}", self.gocb_ref, self.app_id);
+        hk.expand(info.as_bytes(), &mut mac_key)
+            .map_err(|_| EnergyGridError::CryptoError("HKDF rotate failed".into()))?;
+        self.mac_key.zeroize();
+        self.mac_key = mac_key;
+        self.key_epoch = next_epoch;
+        self.last_rx_tuple = (0, 0);
+        Ok(self.key_epoch)
     }
 
     pub fn authenticate_frame(
@@ -364,6 +398,7 @@ impl GooseSvFrameGuard {
             sq_num,
             timestamp_ms,
             simulation,
+            key_epoch: self.key_epoch,
             payload_b64: BASE64.encode(payload),
             mac_hex: String::new(),
         };
@@ -381,6 +416,16 @@ impl GooseSvFrameGuard {
     ) -> Result<Vec<u8>, EnergyGridError> {
         if frame.gocb_ref != self.gocb_ref || frame.app_id != self.app_id {
             return Err(EnergyGridError::SubstationMismatch);
+        }
+        if frame.st_num == 0 {
+            return Err(EnergyGridError::InvalidConfig(
+                "GOOSE st_num must be >= 1".into(),
+            ));
+        }
+        if frame.key_epoch != self.key_epoch {
+            return Err(EnergyGridError::CryptoError(
+                "GOOSE key_epoch mismatch".into(),
+            ));
         }
         if frame.simulation && !self.allow_simulation {
             return Err(EnergyGridError::CryptoError(
@@ -401,10 +446,11 @@ impl GooseSvFrameGuard {
         if cand <= self.last_rx_tuple {
             return Err(EnergyGridError::ReplayDetected);
         }
-        self.last_rx_tuple = cand;
-        BASE64
+        let decoded = BASE64
             .decode(&frame.payload_b64)
-            .map_err(|e| EnergyGridError::CryptoError(e.to_string()))
+            .map_err(|e| EnergyGridError::CryptoError(e.to_string()))?;
+        self.last_rx_tuple = cand;
+        Ok(decoded)
     }
 }
 
@@ -421,12 +467,14 @@ pub struct BlindedMeterReport {
 pub struct DerPrivateAggregator {
     pub feeder_id: String,
     seed: Vec<u8>,
+    commit_key: [u8; 32],
     meter_ids: Vec<String>,
 }
 
 impl Drop for DerPrivateAggregator {
     fn drop(&mut self) {
         self.seed.zeroize();
+        self.commit_key.zeroize();
     }
 }
 
@@ -439,20 +487,52 @@ impl DerPrivateAggregator {
         let unique: HashSet<&String> = meter_ids.iter().collect();
         if feeder_id.is_empty()
             || cluster_seed.len() < 16
-            || meter_ids.len() < 2
+            || !(2..=65536).contains(&meter_ids.len())
             || unique.len() != meter_ids.len()
         {
             return Err(EnergyGridError::InvalidConfig(
                 "Invalid DER aggregator parameters".into(),
             ));
         }
+        let hk = Hkdf::<Sha256>::new(Some(b"Abir-Guard-DER-Commit-2026"), cluster_seed);
+        let mut commit_key = [0u8; 32];
+        hk.expand(feeder_id.as_bytes(), &mut commit_key)
+            .map_err(|_| EnergyGridError::CryptoError("HKDF commit_key failed".into()))?;
         let mut sorted = meter_ids;
         sorted.sort();
         Ok(Self {
             feeder_id: feeder_id.to_owned(),
             seed: cluster_seed.to_vec(),
+            commit_key,
             meter_ids: sorted,
         })
+    }
+
+    fn commitment_payload(&self, epoch: u64, meter_id: &str, blinded_value: u64) -> Vec<u8> {
+        let parts: [&[u8]; 4] = [
+            self.feeder_id.as_bytes(),
+            &epoch.to_be_bytes(),
+            meter_id.as_bytes(),
+            &blinded_value.to_be_bytes(),
+        ];
+        let mut out = Vec::new();
+        for p in parts {
+            out.extend_from_slice(&(p.len() as u32).to_be_bytes());
+            out.extend_from_slice(p);
+        }
+        out
+    }
+
+    fn compute_commitment(
+        &self,
+        epoch: u64,
+        meter_id: &str,
+        blinded_value: u64,
+    ) -> Result<String, EnergyGridError> {
+        let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.commit_key)
+            .map_err(|e| EnergyGridError::CryptoError(e.to_string()))?;
+        mac.update(&self.commitment_payload(epoch, meter_id, blinded_value));
+        Ok(hex::encode(mac.finalize().into_bytes()))
     }
 
     fn pair_mask(&self, m_a: &str, m_b: &str, epoch: u64) -> u64 {
@@ -497,9 +577,7 @@ impl DerPrivateAggregator {
             ));
         }
         let blinded = reading_wh.wrapping_add(self.total_mask(meter_id, epoch));
-        let commit = hex::encode(Sha256::digest(
-            format!("{}|{}|{}|{}", self.feeder_id, epoch, meter_id, blinded).as_bytes(),
-        ));
+        let commit = self.compute_commitment(epoch, meter_id, blinded)?;
         Ok(BlindedMeterReport {
             meter_id: meter_id.to_owned(),
             feeder_id: self.feeder_id.clone(),
@@ -531,18 +609,16 @@ impl DerPrivateAggregator {
                     "Invalid or duplicate meter report".into(),
                 ));
             }
-            let expected = hex::encode(Sha256::digest(
-                format!(
-                    "{}|{}|{}|{}",
-                    self.feeder_id, epoch, r.meter_id, r.blinded_value
-                )
-                .as_bytes(),
-            ));
-            if expected != r.commitment {
-                return Err(EnergyGridError::AggregationError(
-                    "Tampered report commitment".into(),
-                ));
-            }
+            let payload = self.commitment_payload(epoch, &r.meter_id, r.blinded_value);
+            let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.commit_key)
+                .map_err(|e| EnergyGridError::CryptoError(e.to_string()))?;
+            mac.update(&payload);
+            let raw_commit = hex::decode(&r.commitment).map_err(|_| {
+                EnergyGridError::AggregationError("Malformed report commitment".into())
+            })?;
+            mac.verify_slice(&raw_commit).map_err(|_| {
+                EnergyGridError::AggregationError("Tampered report commitment".into())
+            })?;
             total = total.wrapping_add(r.blinded_value);
         }
         Ok(total)
@@ -565,7 +641,7 @@ pub struct MicrogridQuorumGuard {
     pub threshold: usize,
     operator_keys: HashMap<String, Vec<u8>>,
     operator_pks: HashMap<String, Vec<u8>>,
-    consumed_epochs: HashSet<(String, u64)>,
+    max_epoch_by_substation: HashMap<String, u64>,
 }
 
 impl Drop for MicrogridQuorumGuard {
@@ -595,7 +671,7 @@ impl MicrogridQuorumGuard {
             threshold,
             operator_keys,
             operator_pks: HashMap::new(),
-            consumed_epochs: HashSet::new(),
+            max_epoch_by_substation: HashMap::new(),
         })
     }
 
@@ -617,7 +693,7 @@ impl MicrogridQuorumGuard {
             threshold,
             operator_keys: HashMap::new(),
             operator_pks: operator_public_keys,
-            consumed_epochs: HashSet::new(),
+            max_epoch_by_substation: HashMap::new(),
         })
     }
 
@@ -627,7 +703,17 @@ impl MicrogridQuorumGuard {
         frequency_mhz: u32,
         epoch: u64,
     ) -> Vec<u8> {
-        format!("MICROGRID|{substation_id}|{command}|{frequency_mhz}|{epoch}").into_bytes()
+        let mut out = Vec::new();
+        for p in [
+            substation_id.as_bytes(),
+            command.as_bytes(),
+            &frequency_mhz.to_be_bytes(),
+            &epoch.to_be_bytes(),
+        ] {
+            out.extend_from_slice(&(p.len() as u32).to_be_bytes());
+            out.extend_from_slice(p);
+        }
+        out
     }
 
     pub fn sign_approval_pqc(
@@ -691,11 +777,15 @@ impl MicrogridQuorumGuard {
         epoch: u64,
         approvals: &[DispatchApproval],
     ) -> Result<bool, EnergyGridError> {
-        if self
-            .consumed_epochs
-            .contains(&(substation_id.to_owned(), epoch))
-        {
-            return Err(EnergyGridError::ReplayDetected);
+        if epoch == 0 {
+            return Err(EnergyGridError::InvalidConfig(
+                "dispatch epoch must be >= 1".into(),
+            ));
+        }
+        if let Some(&prev) = self.max_epoch_by_substation.get(substation_id) {
+            if epoch <= prev {
+                return Err(EnergyGridError::ReplayDetected);
+            }
         }
         let msg = Self::canonical_msg(substation_id, command, frequency_mhz, epoch);
         let mut valid_ops = HashSet::new();
@@ -735,8 +825,8 @@ impl MicrogridQuorumGuard {
         if valid_ops.len() < self.threshold {
             return Ok(false);
         }
-        self.consumed_epochs
-            .insert((substation_id.to_owned(), epoch));
+        self.max_epoch_by_substation
+            .insert(substation_id.to_owned(), epoch);
         Ok(true)
     }
 }
@@ -880,5 +970,39 @@ mod tests {
                 50_025
             )
             .is_err());
+
+        // 4. GOOSE key_epoch rotation + old-epoch rejection + st_num reset
+        let mut g_tx =
+            GooseSvFrameGuard::new(&[0x19u8; 32], "SUB02/LLN0$GO$gcb01", 0x0002, 500, false)
+                .unwrap();
+        let mut g_rx =
+            GooseSvFrameGuard::new(&[0x19u8; 32], "SUB02/LLN0$GO$gcb01", 0x0002, 500, false)
+                .unwrap();
+        let gf_old = g_tx
+            .authenticate_frame(5, 0, b"OLD", 20_000, false)
+            .unwrap();
+        assert_eq!(g_rx.verify_frame(&gf_old, 20_010).unwrap(), b"OLD");
+        assert_eq!(g_tx.rotate_session_key(&[0x29u8; 32]).unwrap(), 2);
+        assert_eq!(g_rx.rotate_session_key(&[0x29u8; 32]).unwrap(), 2);
+        assert!(g_rx.verify_frame(&gf_old, 20_020).is_err());
+        let gf_new = g_tx
+            .authenticate_frame(1, 0, b"NEW", 20_030, false)
+            .unwrap();
+        assert_eq!(g_rx.verify_frame(&gf_new, 20_035).unwrap(), b"NEW");
+
+        // 5. MicrogridQuorumGuard monotonic epoch rejects stale lower epoch 1 after epoch 5
+        let mut mkeys = HashMap::new();
+        mkeys.insert("op-a".into(), vec![0xAAu8; 32]);
+        let mut mg = MicrogridQuorumGuard::new(1, mkeys).unwrap();
+        let app5 = mg.sign_approval("op-a", "SUB", "CMD", 50_000, 5).unwrap();
+        let app1 = mg.sign_approval("op-a", "SUB", "CMD", 50_000, 1).unwrap();
+        assert!(mg
+            .authorize_dispatch("SUB", "CMD", 50_000, 5, &[app5])
+            .unwrap());
+        assert!(matches!(
+            mg.authorize_dispatch("SUB", "CMD", 50_000, 1, &[app1])
+                .unwrap_err(),
+            EnergyGridError::ReplayDetected
+        ));
     }
 }

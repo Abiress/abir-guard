@@ -1,7 +1,7 @@
 # Compromise-Resilient Vault Attack & Verification Matrix
 
-- **Generated (UTC):** `2026-12-14T13:24:44Z`
-- **Commit SHA:** `2ab869bf87673bfbb12aaead1c30290c2d3decfd`
+- **Generated (UTC):** `2026-12-16T07:25:27Z`
+- **Commit SHA:** `b339c3aac5b99778b2f880f173c5e35354c60ab9`
 - **Source Script:** [generate_resilience_matrix.py](../scripts/generate_resilience_matrix.py)
 - **Execution Log:** [resilience_matrix.log](../SECURITY_TEST_LOGS/resilience_matrix.log)
 - **Default Profile:** Hybrid `ML-KEM-1024 + X25519` (`public_key = 1600 B`, `kem_ct = 1600 B`), `AES-256-GCM`, `HKDF-SHA384`, `ML-DSA-87` write auth & salted `SHA3-256` commitments.

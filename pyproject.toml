@@ -69,7 +69,7 @@ crewai = [
 hardware = [
     "fido2>=1.1.0",
     "tpm2-pytss>=2.0.0",
-    "cryptography>=42.0",
+    "cryptography>=50.0.0,<52",
 ]
 pqcrypto = [
     "pqcrypto>=0.4.0,<1.0",

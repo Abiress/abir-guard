@@ -129,20 +129,31 @@ class _McpGatewayCore:
 
     def _authenticate(self, headers: Dict[str, str]) -> Tuple[bool, str, Optional[str]]:
         token = self._extract_token(headers)
+        if self.auth._valid_keys and token and self.auth.validate(token):
+            if self.tenant_keys:
+                if token in self.tenant_keys:
+                    tenant_id: Optional[str] = self.tenant_keys[token]
+                else:
+                    return False, "tenant_unmapped", None
+            else:
+                tenant_id = None
+            return True, f"key:{hashlib.sha256(token.encode()).hexdigest()[:16]}", tenant_id
+
         if self.oauth2_validator is not None:
             claims = self.oauth2_validator.validate(token)
             if claims is not None:
                 sub = str(claims.get("sub") or claims.get("client_id") or "oauth2")
-                raw_tenant = claims.get("tenant_id") or claims.get("sub") or claims.get("client_id")
-                tenant_id = str(raw_tenant) if raw_tenant else None
+                raw_tenant = claims.get("tenant_id")
+                if isinstance(raw_tenant, str) and raw_tenant.strip():
+                    tenant_id = raw_tenant.strip()
+                elif self.tenant_keys:
+                    return False, "oauth_missing_tenant", None
+                else:
+                    tenant_id = None
                 return True, f"oauth:{hashlib.sha256(sub.encode()).hexdigest()[:16]}", tenant_id
 
         if self.auth._valid_keys:
-            if token and self.auth.validate(token):
-                tenant_id = self.tenant_keys.get(token) if self.tenant_keys else None
-                return True, f"key:{hashlib.sha256(token.encode()).hexdigest()[:16]}", tenant_id
             return False, "invalid_api_key", None
-
         if self.oauth2_validator is not None:
             return False, "invalid_oauth_token", None
         return True, "anon", None
@@ -269,6 +280,14 @@ class _McpGatewayCore:
                 200, {"ready": True, "version": VERSION}, extra_headers=extra
             )
         if clean_path == "/metrics":
+            allowed, _ = self.rate_limiter.is_allowed(client_ip)
+            if not allowed:
+                self._inc_metric("rate_limited_total")
+                return self._json_response(
+                    429,
+                    {"error": "Rate limit exceeded"},
+                    extra_headers=[("Retry-After", str(RATE_WINDOW))],
+                )
             if self.require_auth_for_metrics:
                 authed, _, _ = self._authenticate(headers)
                 if not (self._has_credentials_configured() and authed):
@@ -306,8 +325,10 @@ class _McpGatewayCore:
                     {"error": "Rate limit exceeded"},
                     extra_headers=[("Retry-After", str(RATE_WINDOW))],
                 )
-            authed, _, _ = self._authenticate(headers)
+            authed, _, audit_tenant = self._authenticate(headers)
             if self._has_credentials_configured() and authed:
+                if audit_tenant is not None:
+                    return self._json_response(403, {"error": "Forbidden"})
                 with self._lock:
                     entries = list(self.audit_log)[-100:]
                 return self._json_response(200, {"log": entries})
@@ -510,11 +531,12 @@ def create_wsgi_app(
             )
             return [resp_body]
 
-        if headers.get("transfer-encoding", "").lower().strip() == "chunked":
+        te_val = headers.get("transfer-encoding", "").lower().strip()
+        if te_val and te_val != "identity":
             status, resp_headers, resp_body = core._json_response(
-                400, {"error": {"code": 400, "message": "Chunked encoding unsupported"}}
+                400, {"error": {"code": 400, "message": "Transfer-Encoding unsupported"}}
             )
-            start_response(_STATUS_TEXT[status], resp_headers)
+            start_response(_STATUS_TEXT[status], _with_hsts(resp_headers, is_https))
             return [resp_body]
 
         try:
@@ -523,21 +545,21 @@ def create_wsgi_app(
             status, resp_headers, resp_body = core._json_response(
                 400, {"error": {"code": 400, "message": "Invalid Content-Length"}}
             )
-            start_response(_STATUS_TEXT[status], resp_headers)
+            start_response(_STATUS_TEXT[status], _with_hsts(resp_headers, is_https))
             return [resp_body]
 
         if content_length < 0:
             status, resp_headers, resp_body = core._json_response(
                 400, {"error": {"code": 400, "message": "Negative Content-Length not allowed"}}
             )
-            start_response(_STATUS_TEXT[status], resp_headers)
+            start_response(_STATUS_TEXT[status], _with_hsts(resp_headers, is_https))
             return [resp_body]
 
         if content_length > core.max_body:
             status, resp_headers, resp_body = core._json_response(
                 413, {"error": {"code": 413, "message": "Request body too large (max 1MB)"}}
             )
-            start_response(_STATUS_TEXT[status], resp_headers)
+            start_response(_STATUS_TEXT[status], _with_hsts(resp_headers, is_https))
             return [resp_body]
 
         wsgi_input = environ.get("wsgi.input")
@@ -546,6 +568,12 @@ def create_wsgi_app(
             if wsgi_input is not None and content_length > 0
             else b""
         )
+        if content_length > 0 and len(body) != content_length:
+            status, resp_headers, resp_body = core._json_response(
+                400, {"error": {"code": 400, "message": "Incomplete request body"}}
+            )
+            start_response(_STATUS_TEXT[status], _with_hsts(resp_headers, is_https))
+            return [resp_body]
         status, resp_headers, resp_body = core.dispatch_post_body(
             body, client_ip, remaining, path=path, tenant_id=tenant_id
         )
@@ -604,36 +632,58 @@ def create_asgi_app(
         path = str(scope.get("path", "/"))
         client = scope.get("client")
         peer_ip = str(client[0]) if isinstance(client, (list, tuple)) and client else "unknown"
-        headers = {
-            k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers", ())
-        }
+        header_lists: Dict[str, List[str]] = {}
+        for k_raw, v_raw in scope.get("headers", ()):
+            hk = k_raw.decode("latin1").lower()
+            hv = v_raw.decode("latin1")
+            header_lists.setdefault(hk, []).append(hv)
+        headers: Dict[str, str] = {hk: ", ".join(vals) for hk, vals in header_lists.items()}
         is_https = str(scope.get("scheme", "")).lower() == "https" or (
             peer_ip in core.trusted_proxy_ips
             and headers.get("x-forwarded-proto", "").lower().strip() == "https"
         )
 
-        if method in ("GET", "HEAD"):
-            status, resp_headers, resp_body = core.handle_get(path, headers, peer_ip)
+        def _asgi_hdrs(hdrs: List[Tuple[str, str]]) -> List[Tuple[str, str]]:
             if is_https:
-                resp_headers = [
-                    *resp_headers,
+                return [
+                    *hdrs,
                     ("Strict-Transport-Security", "max-age=31536000; includeSubDomains"),
                 ]
-            await _send_asgi(send, status, resp_headers, b"" if method == "HEAD" else resp_body)
+            return hdrs
+
+        cl_vals = [v.strip() for v in header_lists.get("content-length", [])]
+        if len(cl_vals) > 1 and len(set(cl_vals)) > 1:
+            status, resp_headers, resp_body = core._json_response(
+                400, {"error": {"code": 400, "message": "Conflicting Content-Length headers"}}
+            )
+            await _send_asgi(send, status, _asgi_hdrs(resp_headers), resp_body)
+            return
+        if len(header_lists.get("authorization", [])) > 1:
+            status, resp_headers, resp_body = core._json_response(
+                400, {"error": {"code": 400, "message": "Duplicate Authorization headers"}}
+            )
+            await _send_asgi(send, status, _asgi_hdrs(resp_headers), resp_body)
+            return
+
+        if method in ("GET", "HEAD"):
+            status, resp_headers, resp_body = core.handle_get(path, headers, peer_ip)
+            await _send_asgi(
+                send, status, _asgi_hdrs(resp_headers), b"" if method == "HEAD" else resp_body
+            )
             return
 
         if method != "POST":
             status, resp_headers, resp_body = core._json_response(
                 405, {"error": "Method Not Allowed"}
             )
-            await _send_asgi(send, status, resp_headers, resp_body)
+            await _send_asgi(send, status, _asgi_hdrs(resp_headers), resp_body)
             return
 
         # Enforce auth and rate limits BEFORE draining/buffering ASGI body events
         denied, client_ip, remaining, tenant_id = core.authorize_and_rate_limit(headers, peer_ip)
         if denied is not None:
             status, resp_headers, resp_body = denied
-            await _send_asgi(send, status, resp_headers, resp_body)
+            await _send_asgi(send, status, _asgi_hdrs(resp_headers), resp_body)
             return
 
         chunks: List[bytes] = []
@@ -646,7 +696,7 @@ def create_asgi_app(
                 status, resp_headers, resp_body = core._rpc_error(
                     -32700, "Request body timed out", status=400
                 )
-                await _send_asgi(send, status, resp_headers, resp_body)
+                await _send_asgi(send, status, _asgi_hdrs(resp_headers), resp_body)
                 return
             if event.get("type") == "http.disconnect":
                 return
@@ -656,7 +706,7 @@ def create_asgi_app(
                 status, resp_headers, resp_body = core._json_response(
                     413, {"error": {"code": 413, "message": "Request body too large (max 1MB)"}}
                 )
-                await _send_asgi(send, status, resp_headers, resp_body)
+                await _send_asgi(send, status, _asgi_hdrs(resp_headers), resp_body)
                 return
             chunks.append(chunk)
             more_body = bool(event.get("more_body", False))
@@ -664,12 +714,7 @@ def create_asgi_app(
         status, resp_headers, resp_body = core.dispatch_post_body(
             b"".join(chunks), client_ip, remaining, path=path, tenant_id=tenant_id
         )
-        if is_https:
-            resp_headers = [
-                *resp_headers,
-                ("Strict-Transport-Security", "max-age=31536000; includeSubDomains"),
-            ]
-        await _send_asgi(send, status, resp_headers, resp_body)
+        await _send_asgi(send, status, _asgi_hdrs(resp_headers), resp_body)
 
     return asgi_app
 

@@ -358,8 +358,9 @@ class GooseSvFrameGuard:
                     f"GOOSE replay detected: ({frame.st_num}, {frame.sq_num}) "
                     f"<= {self._last_rx_tuple}"
                 )
+            decoded = base64.b64decode(frame.payload_b64, validate=True)
             self._last_rx_tuple = candidate
-        return base64.b64decode(frame.payload_b64, validate=True)
+            return decoded
 
 
 @dataclass
@@ -381,8 +382,8 @@ class DerPrivateAggregator:
             raise ValueError("feeder_id must be non-empty")
         if len(cluster_seed) < 16:
             raise ValueError("cluster_seed must be at least 16 bytes")
-        if len(meter_ids) < 2 or len(set(meter_ids)) != len(meter_ids):
-            raise ValueError("Need at least 2 unique meter_ids")
+        if len(meter_ids) < 2 or len(meter_ids) > 65536 or len(set(meter_ids)) != len(meter_ids):
+            raise ValueError("Need between 2 and 65536 unique meter_ids")
         self.feeder_id = feeder_id
         self._seed = cluster_seed
         self.meter_ids = sorted(meter_ids)
@@ -429,8 +430,20 @@ class DerPrivateAggregator:
     def blind_reading(self, meter_id: str, reading_wh: int, epoch: int) -> BlindedMeterReport:
         if meter_id not in self.meter_ids:
             raise ValueError(f"Unknown meter_id: {meter_id}")
-        if reading_wh < 0 or reading_wh >= (1 << 48):
+        if (
+            isinstance(reading_wh, bool)
+            or not isinstance(reading_wh, int)
+            or reading_wh < 0
+            or reading_wh >= (1 << 48)
+        ):
             raise ValueError("reading_wh out of valid 48-bit telemetry range")
+        if (
+            isinstance(epoch, bool)
+            or not isinstance(epoch, int)
+            or epoch < 0
+            or epoch > 0xFFFFFFFFFFFFFFFF
+        ):
+            raise ValueError("epoch must be an unsigned 64-bit integer")
         mask = self._total_mask(meter_id, epoch)
         blinded = (reading_wh + mask) % _RING_MOD
         commit = hmac.new(

@@ -35,13 +35,13 @@ class PostQuantumTls:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_3
         ctx.load_cert_chain(certfile=certfile, keyfile=keyfile)
-        ctx.options |= ssl.OP_NO_COMPRESSION
+        ctx.options |= ssl.OP_NO_COMPRESSION | getattr(ssl, "OP_NO_TICKET", 0)
         return ctx
 
     def build_client_context(self) -> ssl.SSLContext:
         ctx = ssl.create_default_context(ssl.Purpose.SERVER_AUTH)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-        ctx.options |= ssl.OP_NO_COMPRESSION
+        ctx.options |= ssl.OP_NO_COMPRESSION | getattr(ssl, "OP_NO_TICKET", 0)
         return ctx
 
     @staticmethod
@@ -80,6 +80,8 @@ class PostQuantumTls:
         eph_pk_bytes = eph_sk.public_key().public_bytes_raw()
         server_pk = x25519.X25519PublicKey.from_public_bytes(server_x25519_public_key)
         x25519_ss = eph_sk.exchange(server_pk)
+        if not any(x25519_ss):
+            raise ValueError("Rejected all-zero X25519 shared secret")
 
         combined, exporter = self._combine_and_expand(
             kem_ss, x25519_ss, server_kem_public_key, server_x25519_public_key, kem_ct, eph_pk_bytes
@@ -101,10 +103,13 @@ class PostQuantumTls:
         server_x25519_secret_key: bytes,
     ) -> HybridTlsSecrets:
         """Server-side counterpart recovering the matching hybrid + exporter secrets."""
-        if self.kem.backend() in {"pqcrypto", "liboqs"} and len(server_kem_secret_key) >= 3104:
-            embedded_ek = server_kem_secret_key[1536:3104]
-            if self.level == 1024 and server_kem_public_key != embedded_ek:
-                raise ValueError("server_kem_public_key does not match server_kem_secret_key")
+        dk_offsets = {512: (768, 1568, 1632), 768: (1152, 2336, 2400), 1024: (1536, 3104, 3168)}
+        if self.kem.backend() in {"pqcrypto", "liboqs"} and self.level in dk_offsets:
+            ek_start, ek_end, dk_len = dk_offsets[self.level]
+            if len(server_kem_secret_key) == dk_len:
+                embedded_ek = server_kem_secret_key[ek_start:ek_end]
+                if server_kem_public_key != embedded_ek:
+                    raise ValueError("server_kem_public_key does not match server_kem_secret_key")
         elif self.kem.backend() == "x25519":
             expected_pk = (
                 x25519.X25519PrivateKey.from_private_bytes(server_kem_secret_key)
@@ -118,6 +123,8 @@ class PostQuantumTls:
         srv_x_pk_bytes = srv_x_sk.public_key().public_bytes_raw()
         cli_x_pk = x25519.X25519PublicKey.from_public_bytes(client_ephemeral_x25519_public_key)
         x25519_ss = srv_x_sk.exchange(cli_x_pk)
+        if not any(x25519_ss):
+            raise ValueError("Rejected all-zero X25519 shared secret")
 
         combined, exporter = self._combine_and_expand(
             kem_ss,

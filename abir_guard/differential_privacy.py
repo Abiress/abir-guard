@@ -34,9 +34,12 @@ class LaplaceNoise:
     """
 
     def __init__(self, epsilon: float = 0.5):
-        if epsilon <= 0:
-            raise ValueError("Epsilon must be positive")
-        self.epsilon = epsilon
+        if isinstance(epsilon, bool) or not isinstance(epsilon, (int, float)):
+            raise TypeError("Epsilon must be a finite positive number")
+        eps = float(epsilon)
+        if not math.isfinite(eps) or eps <= 0.0:
+            raise ValueError("Epsilon must be finite and positive")
+        self.epsilon = eps
 
     def sample(self, sensitivity: float = 1.0) -> float:
         """
@@ -45,7 +48,12 @@ class LaplaceNoise:
         The scale parameter b = sensitivity / epsilon.
         Larger scale = more noise = stronger privacy.
         """
-        scale = sensitivity / self.epsilon
+        if isinstance(sensitivity, bool) or not isinstance(sensitivity, (int, float)):
+            raise TypeError("Sensitivity must be a finite positive number")
+        sens = float(sensitivity)
+        if not math.isfinite(sens) or sens <= 0.0:
+            raise ValueError("Sensitivity must be finite and positive")
+        scale = sens / self.epsilon
         # Use OS CSPRNG for uniform sample — random.uniform is NOT cryptographically secure
         raw = os.urandom(8)
         int_val = struct.unpack("<Q", raw)[0]
@@ -76,6 +84,8 @@ class DifferentialEntropyCollector:
     """
 
     def __init__(self, epsilon: float = 0.5, sample_count: int = 20):
+        if isinstance(sample_count, bool) or not isinstance(sample_count, int) or sample_count < 1:
+            raise ValueError("sample_count must be a positive integer")
         self.noise = LaplaceNoise(epsilon)
         self.sample_count = sample_count
         self._entropy_buffer: List[bytes] = []
@@ -89,17 +99,21 @@ class DifferentialEntropyCollector:
         """
         timings = []
 
-        # Collect timing samples with noise injection
+        # Collect timing samples with bounded sensitivity and noise injection
         for _ in range(self.sample_count):
-            # True timing measurement
+            # True timing measurement clamped to declared sensitivity window
             t0 = time.perf_counter_ns()
             _ = sum(range(50))
             t1 = time.perf_counter_ns()
-            true_timing = t1 - t0
+            true_timing = min(max(t1 - t0, 0), 1_000_000)
 
-            # Add calibrated Laplace noise
-            noisy_timing = int(self.noise.add_noise(true_timing, sensitivity=1000))
-            timings.append(noisy_timing)
+            # Add calibrated Laplace noise and saturate safely to signed 64-bit integer
+            raw_noisy = self.noise.add_noise(true_timing, sensitivity=1000.0)
+            if not math.isfinite(raw_noisy):
+                clamped = (1 << 63) - 1 if raw_noisy > 0 else -(1 << 63)
+            else:
+                clamped = max(min(int(raw_noisy), (1 << 63) - 1), -(1 << 63))
+            timings.append(clamped)
 
         # Mix in OS CSPRNG entropy
         os_entropy = os.urandom(32)
@@ -110,6 +124,8 @@ class DifferentialEntropyCollector:
         # Post-process with SHA-256 to whiten
         entropy = hashlib.sha256(entropy_input).digest()
 
+        if len(self._entropy_buffer) >= 1024:
+            self._entropy_buffer.pop(0)
         self._entropy_buffer.append(entropy)
         self._total_samples += self.sample_count
 
@@ -165,6 +181,8 @@ class SpectreMeltdownDefender:
         Pad data to cache line boundaries.
         Prevents cache-line side-channel leakage.
         """
+        if isinstance(line_size, bool) or not isinstance(line_size, int) or line_size <= 0:
+            raise ValueError("line_size must be a positive integer")
         remainder = len(data) % line_size
         if remainder == 0:
             return data

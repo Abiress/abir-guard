@@ -16,7 +16,7 @@
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Python-3.10%2B-green?style=for-the-badge&logo=python" alt="Python 3.10+"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Rust-1.85%2B-orange?style=for-the-badge&logo=rust" alt="Rust 1.85+"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Go-1.25%2B-cyan?style=for-the-badge&logo=go" alt="Go 1.25+"></a>
-  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Node.js-18%2B-darkgreen?style=for-the-badge&logo=node.js" alt="Node.js 18+"></a>
+  <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Node.js-20.19%2B-darkgreen?style=for-the-badge&logo=node.js" alt="Node.js 20.19+"></a>
 </p>
 
 <p align="center">
@@ -29,9 +29,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml"><img src="https://img.shields.io/badge/Rust-203%20lib%20%2B%202%20CLI%20passing-orange?style=flat-square&logo=rust" alt="Rust tests"></a>
-  <a href="https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml"><img src="https://img.shields.io/badge/Python-228%20tests%20verified-yellow?style=flat-square&logo=python" alt="Python tests"></a>
-  <a href="https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml"><img src="https://img.shields.io/badge/Go-21%20tests%20%2B%20Fuzz%20passing-cyan?style=flat-square&logo=go" alt="Go SDK"></a>
+  <a href="https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml"><img src="https://img.shields.io/badge/Rust-215%20lib%20%2B%204%20CLI%2Fdoc%20passing-orange?style=flat-square&logo=rust" alt="Rust tests"></a>
+  <a href="https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml"><img src="https://img.shields.io/badge/Python-290%20tests%20verified-yellow?style=flat-square&logo=python" alt="Python tests"></a>
+  <a href="https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml"><img src="https://img.shields.io/badge/Go-24%20tests%20%2B%20Fuzz%20passing-cyan?style=flat-square&logo=go" alt="Go SDK"></a>
   <a href="BENCHMARKS.md"><img src="https://img.shields.io/badge/Benchmarks-Reproducible%20v3.6.0-brightgreen?style=flat-square" alt="Benchmarks"></a>
 </p>
 
@@ -62,7 +62,7 @@
 | **External Security Audit** | **Pending** (not externally audited) | [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) |
 | **Algorithm / FIPS Certification** | **Not certified** (no CAVP / CMVP / NSA approval) | [docs/CERTIFICATION_ROADMAP.md](docs/CERTIFICATION_ROADMAP.md) |
 | **NIST ACVP Self-Tests** | **Self-tested only** (`240/240` ML-KEM + ML-DSA/SLH-DSA subset verified in CI) — *not a CAVP cert* | [SECURITY_TEST_LOGS/acvp_mlkem_kat.log](SECURITY_TEST_LOGS/acvp_mlkem_kat.log) · [docs/ACVP_COVERAGE.md](docs/ACVP_COVERAGE.md) |
-| **Internal Test Suites (`master`)** | Automated Python (`256/257` + no-pqc CI leg), Rust (`207` lib + CLI), Go (`24 -race` + fuzz), JS (`js_phase5_ok`) | [docs/TEST_STATUS.md](docs/TEST_STATUS.md) · [CI Workflows](.github/workflows/) |
+| **Internal Test Suites (`master`)** | Automated Python (`290 passed, 1 skipped` + no-pqc CI leg), Rust (`215` lib + 4 bin/doc), Go (`24 -race` + fuzz), JS (`js_phase5_ok`) | [docs/TEST_STATUS.md](docs/TEST_STATUS.md) · [CI Workflows](.github/workflows/) |
 | **Prompt Screening** | Heuristic 7-regex filter (`50.0% TPR / 50.0% FPR` on 24 prompts) | [BENCHMARK_RESULTS/keyword_screen_eval.json](BENCHMARK_RESULTS/keyword_screen_eval.json) |
 | **Evidence Manifest** | Signed (`ML-DSA-87`), pre-release manifest pins logs/reports; release workflow pins source+tarball+SBOM | [docs/v4.4/EVIDENCE_MANIFEST.md](docs/v4.4/EVIDENCE_MANIFEST.md) |
 
@@ -77,7 +77,6 @@ Abir Guard's primary focus is **encrypting AI agent memory and tool credentials*
 > **Keyword Screen Heuristic Disclaimer:** `KeywordPromptScreen` (alias `PromptInjectionShield`) is a **7-regex heuristic pre-filter**, **not** a prompt-injection firewall. On our labeled benchmark (`BENCHMARK_RESULTS/keyword_screen_eval.json`), it measured **50.0% detection rate (`7/14`)** and **50.0% false-positive rate (`5/10`)**. Meaningful protection comes from `Vault` key isolation, signed tool manifests (`mcp_security`), capability tokens (`secret_broker`), and HMAC prompt signing.
 
 > **Core vs. Experimental Scope:** Standardized cryptographic primitives (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `AES-256-GCM`, `SHA-2/3`, `HKDF`) come from upstream libraries (`cryptography`, `pqcrypto`, `ml-kem`, `fips204`, `fips205`, Go stdlib `crypto/mlkem`, `circl`, `@noble/post-quantum`). Domain protocol suites (Space/SatCom, Energy Grid, Telecom SUCI, TESLA, GF(251) Shamir, GF(256) FEC) and simulation abstractions (QKD, commitment compliance demo, enclave quotes) are **experimental / not externally validated** — see [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md).
-</p>
 
 ---
 
@@ -194,8 +193,8 @@ graph TB
 ```
 +------------------------------------------------------------------+
 |                  Per-Message Ephemeral Exchange                  |
-|   Default Vault: Ephemeral X25519 ECDH per store() message       |
-|   PQ Vault (use_pq=True): ML-KEM-1024 + X25519 HybridKem         |
+|   Default Vault: ML-KEM-1024 + X25519 HybridKem (fail-closed)    |
+|   Classical Opt-In: Ephemeral X25519 (use_pq=False, warned)      |
 +------------------------------------------------------------------+
                                  |
                                  v HKDF-SHA256 ("Abir-Guard-Hybrid-2026")
@@ -229,10 +228,10 @@ graph TB
 ### Python SDK
 
 ```bash
-# Core package
+# Core package (includes pqcrypto ML-KEM-1024 + X25519 hybrid backend)
 pip install abir-guard
 
-# With NIST FIPS 203 ML-KEM-1024 backend
+# Compatibility extra (same pqcrypto core dependency)
 pip install "abir-guard[pqcrypto]"
 
 # Full extras (LangChain, CrewAI, FIDO2, TPM2, dev tools)
@@ -295,7 +294,7 @@ docker run -d -p 9090:9090 -e ABIR_GUARD_API_KEY="your-secret" abir-guard:latest
 
 ### Rust Crates (`Cargo.toml`)
 
-`aes-gcm`, `ml-kem`, `fips204`, `ring`, `hkdf`, `hmac`, `sha2`, `sha3`, `argon2`, `zeroize`, `getrandom`, `serde`, `serde_json`, `clap`, `thiserror`, `base64`, `hex`, `dirs`, `lazy_static`.
+`aes-gcm`, `aes-gcm-siv`, `ml-kem`, `fips204`, `fips205`, `blake3`, `digest`, `ring`, `hkdf`, `hmac`, `sha2`, `sha3`, `argon2`, `zeroize`, `getrandom`, `serde`, `serde_json`, `clap`, `thiserror`, `base64`, `hex`, `dirs`, `lazy_static`.
 
 ---
 
@@ -406,7 +405,7 @@ pk_fips = pbkdf2_derive(b"passphrase", b"0123456789abcdef", iterations=600_000, 
 
 ### MCP JSON-RPC & HTTP Gateway
 
-- JSON-RPC methods (`src/mcp_gateway.rs`, `abir_guard/__init__.py`): `generate_key`, `encrypt`, `decrypt`, `list_keys`, `delete_key`, `add_canary`, `check_canary`, `audit_log`, `clear_cache`, `verify_integrity`, `fips_mode`, `info`, `rotate_key`.
+- JSON-RPC methods: `abir_guard.McpServer` (`13` methods: `generate_key`, `encrypt`, `decrypt`, `list_keys`, `delete_key`, `add_canary`, `check_canary`, `audit_log`, `clear_cache`, `verify_integrity`, `fips_mode`, `info`, `rotate_key`; `fips_mode=False` is intentionally rejected to block runtime downgrade) and Rust `src/mcp_gateway.rs` (`7` stdio JSON-RPC methods: `generate_key`, `encrypt`, `decrypt`, `list_keys`, `delete_key`, `clear_cache`, `info`).
 - HTTP & ASGI/WSGI gateways (`abir_guard/mcp_http.py`, `abir_guard/mcp_asgi.py`): **Mandatory auth by default** (`api_key`, `tenant_keys`, `OAuth21TokenValidator`, or `mTLS` `ssl_ca_cert` — requiring both mTLS cert and API/OAuth token when combined — with `allow_unauthenticated=True` required for anonymous dev), worker-thread non-blocking TLS handshakes (`McpHttpServer`), PEP 3333 WSGI & ASGI 3.0 callables (`uvicorn abir_guard.mcp_asgi:asgi_app_from_env --factory` / `gunicorn 'abir_guard.mcp_asgi:wsgi_app_from_env()'`), `10s` socket/read timeout, `64`-connection global cap + **`16`-connection per-IP cap** (`max_connections_per_ip`), per-IP (rightmost untrusted `X-Forwarded-For` when `trusted_proxy_ips` is configured) and **per-key** rate limits across POST and `/health` / `/v1/health` / `/ready` (`429` + `Retry-After`), multi-tenant REST routes (`GET`/`POST /v1/vault`, `/v1/vault/protect`, `/v1/vault/<key_id>` with BOLA `403`/`404` owner isolation and sanitized `400` JSON errors), `HEAD` support, OWASP security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control: no-store`, `Content-Security-Policy`, and `Strict-Transport-Security` over TLS/HTTPS), closed `GET /audit`, Prometheus `GET /metrics`, and `redact_secrets()`.
 - Agent MCP security suite (`abir_guard/mcp_security.py`, `abir_guard/secret_broker.py`):
   - `ToolManifestRegistry`: ML-DSA-87 (or HMAC) signed pinned manifests blocking silent overwrites (`allow_repin=False`) and detecting runtime schema/description **rug pulls**.
@@ -651,8 +650,8 @@ docker run -d --name abir-guard -p 9090:9090 \
 
 | Control | Implementation | Notes |
 |---|---|---|
-| Per-message KEM | `abir_guard/__init__.py`, `abir_guard/ml_kem.py`, `src/quantum_kernel.rs` | Ephemeral X25519 default; ML-KEM-1024 + X25519 with `use_pq=True` or Rust |
-| PQC & Hash Signatures | `src/ml_dsa.rs`, `abir_guard/space_satcom.py`, `src/space_satcom.rs` | ML-DSA-65 + Winternitz-SHA256 Merkle OTS |
+| Per-message KEM | `abir_guard/__init__.py`, `abir_guard/ml_kem.py`, `src/quantum_kernel.rs` | Default Hybrid `ML-KEM-1024 + X25519` (fail-closed); classical X25519 opt-in only (`use_pq=False`) |
+| PQC & Hash Signatures | `abir_guard/pqc_signatures.py`, `src/ml_dsa.rs`, `src/pqc_signatures.rs`, `abir_guard/space_satcom.py`, `src/space_satcom.rs` | `ML-DSA-44/65/87`, `SLH-DSA`, `LMS/HSS` (SP 800-208), `XMSS` (RFC 8391); deprecated `MerkleOtsSigner` |
 | AEAD & Cipher Agility | `abir_guard/energy_grid.py`, `abir_guard/critical_domains.py`, `src/` | AES-256-GCM + ChaCha20-Poly1305 |
 | Fail-Closed Integrity | `abir_guard/__init__.py`, `abir_guard/attestation.py`, `abir_guard/revocation.py` | Attestation rejection blocks decryption; CRL blocks store/retrieve |
 | Experimental Latency Hardening | `abir_guard/ml_kem.py`, `src/quantum_kernel.rs`, `src/zero_copy.rs` | Experimental 200 ms watchdog on encaps/decaps (`ml_kem.py`) + Rust `zeroize`; not a proven side-channel defense |
@@ -675,7 +674,7 @@ docker run -d --name abir-guard -p 9090:9090 \
 | **Supported Languages** | Python `3.10+`, Rust `1.85+`, Go `1.25+` (`crypto/mlkem` + `circl` ML-DSA-44/65/87 + `NewPQCVault`), JavaScript / TypeScript (`NoblePQCProvider`, `abir_guard.d.ts`, Node.js `20.19+`) |
 | **Cryptographic Profiles** | `ABIR-GUARD-STANDARD`, `ABIR-GUARD-HYBRID`, `ABIR-GUARD-POST-QUANTUM`, `ABIR-GUARD-HIGH-ASSURANCE`, `ABIR-GUARD-CNSA-2.0-INTEROP` + `PluggableKemProvider` (`profiles.py`, `profiles.rs`) |
 | **NIST Standardized PQC Active** | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `SHA-2`, `SHA-3`, `SHAKE` (`hashing.py`, `hashing.rs`, `pqc_signatures.py`, `pqc_signatures.rs`, `sdk/go/pqc.go`, `sdk/go/mldsa.go`, `sdk/js/abir_guard.js`) |
-| **Reproducible Self-Tests (`2026-12-14`)** | Run `./scripts/verify_reproducible_audit.sh` — Rust: `211 passed` (`207 lib + 2 bin + 2 doc`) · Python: `256 passed, 1 skipped` (`257` total locally; CI runs `test_fips_blocks_x25519_fallback` & `test_vault_fails_closed_without_pq_library` with `pqcrypto` uninstalled) · Go: `24 unit (-race -count=1)` + `529,495 fuzz runs` in `go_race_fuzz.log` · JS: `NoblePQCProvider` (`ML-KEM`/`ML-DSA`/`SLH-DSA`) + binary `GF(251)` Shamir + 4-SDK KATs · NIST ACVP self-test (`240/240` ML-KEM + ML-DSA/SLH-DSA subset verified in [ACVP_COVERAGE.md](docs/ACVP_COVERAGE.md) — *not a CAVP/CMVP cert*) · `cargo audit` / `pip-audit` / `npm audit`: `0` CVEs · `bandit -ll`: `0` Med/High |
+| **Reproducible Self-Tests (`2026-12-16`)** | Run `./scripts/verify_reproducible_audit.sh` — Rust: `219 passed` (`215 lib + 2 bin + 2 doc`) · Python: `290 passed, 1 skipped` (`291` total locally; CI runs `test_fips_blocks_x25519_fallback` & `test_vault_fails_closed_without_pq_library` with `pqcrypto` uninstalled) · Go: `24 unit (-race -count=1)` + `416,380 fuzz runs` in `go_race_fuzz.log` · JS: `NoblePQCProvider` (`ML-KEM`/`ML-DSA`/`SLH-DSA`) + binary `GF(251)` Shamir + 4-SDK KATs · NIST ACVP self-test (`240/240` ML-KEM verified in [ACVP_COVERAGE.md](docs/ACVP_COVERAGE.md) — *not a CAVP/CMVP cert*) · `cargo audit` / `pip-audit` / `npm audit`: `0` CVEs · `bandit -ll`: `0` Med/High |
 | **Evidence & v4.4 Assurance Package** | [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md) · [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md) · [SECURITY_REMEDIATION_LOG.md](SECURITY_REMEDIATION_LOG.md) · [docs/API_PRELAUNCH_TEST_SUMMARY.md](docs/API_PRELAUNCH_TEST_SUMMARY.md) · [docs/v4.4/INTERNAL_SECURITY_ASSESSMENT_REPORT.md](docs/v4.4/INTERNAL_SECURITY_ASSESSMENT_REPORT.md) · [docs/v4.4/VULNERABILITY_REGISTER.md](docs/v4.4/VULNERABILITY_REGISTER.md) · [docs/v4.4/EVIDENCE_MANIFEST.json](docs/v4.4/EVIDENCE_MANIFEST.json) · [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) · [SECURITY_TEST_LOGS/](SECURITY_TEST_LOGS/) · [SECURITY_CAPABILITIES.md](SECURITY_CAPABILITIES.md) |
 | **Independent External Audit** | **Not yet conducted** — no independent third-party penetration test or formal external cryptographic audit has taken place; [THIRD_PARTY_AUDIT_BRIEF.md](THIRD_PARTY_AUDIT_BRIEF.md) prepares the external assessor package |
 | **Certification & Endorsement Status** | **Uncertified** — implementing FIPS-standardized algorithms (`ML-KEM`, `ML-DSA`, `SLH-DSA`, `AES-GCM`, `SHA-384/512`) does not constitute NIST CMVP validation or NSA CNSA 2.0 approval |

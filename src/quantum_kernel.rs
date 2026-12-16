@@ -34,8 +34,7 @@ use ml_kem::{
     EncapsulationKey512, EncapsulationKey768,
 };
 use serde::{Deserialize, Serialize};
-use sha2::Sha384;
-use sha3::Sha3_256;
+use sha2::{Sha256, Sha384};
 use std::sync::Mutex;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -330,7 +329,7 @@ impl HybridEncryptor {
     pub fn encrypt(&self, plaintext: &[u8], secret: &[u8]) -> Ciphertext {
         let start = std::time::Instant::now();
 
-        let hkdf = Hkdf::<Sha3_256>::new(Some(DOMAIN), secret);
+        let hkdf = Hkdf::<Sha256>::new(Some(DOMAIN), secret);
         let mut key = Zeroizing::new([0u8; 32]);
         hkdf.expand(b"aes-key", &mut *key).expect("HKDF expand");
 
@@ -360,7 +359,7 @@ impl HybridEncryptor {
     pub fn decrypt(&self, ct: &Ciphertext, secret: &[u8]) -> Result<Vec<u8>, String> {
         let start = std::time::Instant::now();
 
-        let hkdf = Hkdf::<Sha3_256>::new(Some(DOMAIN), secret);
+        let hkdf = Hkdf::<Sha256>::new(Some(DOMAIN), secret);
         let mut key = Zeroizing::new([0u8; 32]);
         hkdf.expand(b"aes-key", &mut *key).expect("HKDF expand");
 
@@ -450,12 +449,20 @@ impl Vault {
             }
         }
 
-        let ct = self.encryptor.encrypt(plaintext, &sk);
+        let mut ct = self.encryptor.encrypt(plaintext, &sk);
+        ct.key_id = key_id_str;
         sk.zeroize();
         Ok(ct)
     }
 
     pub fn retrieve(&self, key_id: &[u8], ct: &Ciphertext) -> Result<Vec<u8>, String> {
+        if !ct.key_id.is_empty() && ct.key_id.as_bytes() != key_id {
+            return Err(format!(
+                "Ciphertext key_id mismatch: expected {:?}, got {:?}",
+                String::from_utf8_lossy(key_id),
+                ct.key_id
+            ));
+        }
         let keys = self.keys.lock().unwrap_or_else(|e| e.into_inner());
         let (_, _, sk) = keys
             .iter()
@@ -692,6 +699,22 @@ mod tests {
             1
         );
         let ct = vault.store(b"agent-rot", b"fresh-msg").unwrap();
+        assert_eq!(ct.key_id, "agent-rot");
         assert_eq!(vault.retrieve(b"agent-rot", &ct).unwrap(), b"fresh-msg");
+        assert!(vault.retrieve(b"other-agent", &ct).is_err());
+    }
+
+    #[test]
+    fn test_hkdf_sha256_matches_cross_sdk_envelope_kat() {
+        let raw = include_str!("../tests/vectors/crypto_vectors.json");
+        let parsed: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let env = &parsed["cross_sdk_envelope"];
+        let secret = hex::decode(env["shared_secret_hex"].as_str().unwrap()).unwrap();
+        let expected_aes_key = hex::decode(env["aes_key_hex"].as_str().unwrap()).unwrap();
+
+        let hkdf = Hkdf::<Sha256>::new(Some(DOMAIN), &secret);
+        let mut key = [0u8; 32];
+        hkdf.expand(b"aes-key", &mut key).unwrap();
+        assert_eq!(key.as_slice(), expected_aes_key.as_slice());
     }
 }

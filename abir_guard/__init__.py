@@ -21,6 +21,7 @@ We minimize key lifetime by deriving keys on-demand rather than storing them.
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -378,6 +379,10 @@ class HybridEncryptor:
 
             self._kem = HybridKem(require_pq=require_pq)
 
+    @property
+    def is_quantum_safe(self) -> bool:
+        return self._kem is not None and self._kem.is_quantum_safe
+
     def _hkdf_algorithm(self) -> hashes.HashAlgorithm:
         if self.kdf_hash in ("sha384", "hkdf-sha384"):
             return hashes.SHA384()
@@ -470,8 +475,9 @@ class HybridEncryptor:
         if self._kem is not None:
             pk_bytes, sk_bytes = self._kem.keygen()
             ct_bytes, shared_secret = self._kem.encapsulate(pk_bytes)
-            # Decapsulate check guarantees keypair consistency; secret_key retains sk_bytes
-            _ = ct_bytes
+            ss_check = self._kem.decapsulate(ct_bytes, sk_bytes)
+            if not hmac.compare_digest(ss_check, shared_secret):
+                raise RuntimeError("Hybrid KEM keypair consistency check failed")
             public_key = base64.b64encode(pk_bytes).decode()
             secret_key = base64.b64encode(sk_bytes).decode()
         else:
@@ -527,7 +533,10 @@ class HybridEncryptor:
 
         # Reconstruct ciphertext + auth_tag for AESGCM
         if ciphertext.auth_tag:
-            ct = ct + base64.b64decode(ciphertext.auth_tag)
+            tag_bytes = base64.b64decode(ciphertext.auth_tag)
+            if len(tag_bytes) != 16:
+                raise ValueError(f"Invalid GCM auth_tag length: {len(tag_bytes)} (expected 16)")
+            ct = ct + tag_bytes
 
         aad = _build_envelope_aad(
             ciphertext.envelope_version,
@@ -614,6 +623,15 @@ class Vault:
             elif "512" in prof.kdf_algorithm.upper():
                 resolved_kdf_hash = "sha512"
 
+        if fips_mode:
+            from .fips_mode import FIPSModeError
+
+            if not use_pq or allow_classical_fallback or require_pq is False:
+                raise FIPSModeError(
+                    "FIPS mode forbids classical X25519 fallback (requires PQ ML-KEM-1024)"
+                )
+            resolved_require_pq = True
+
         if profile is None and not use_pq and not fips_mode and not _CLASSICAL_DEFAULT_WARNED:
             _CLASSICAL_DEFAULT_WARNED = True
             warnings.warn(
@@ -646,8 +664,12 @@ class Vault:
         self._attestation_verifier = None
 
         if fips_mode:
-            from .fips_mode import FIPSEncryptor
+            from .fips_mode import FIPSEncryptor, FIPSModeError
 
+            if not self.encryptor.is_quantum_safe:
+                raise FIPSModeError(
+                    "FIPS mode requires quantum-safe ML-KEM backend (install pqcrypto)"
+                )
             self._fips_encryptor = FIPSEncryptor()
 
         # Initialize key rotation manager
@@ -866,6 +888,13 @@ class Vault:
                 raise ValueError(
                     f"Ciphertext key_id mismatch: expected {key_id}, got {ciphertext.key_id}"
                 )
+            if self.encryptor.require_pq and not ciphertext.kem_ciphertext:
+                self.audit.log(
+                    "decrypt", key_id, False, "Missing kem_ciphertext on PQ-required vault"
+                )
+                raise ValueError(
+                    "Downgrade rejected: PQ-required vault cannot decrypt non-KEM ciphertext"
+                )
 
             if key_id not in self.secret_keys:
                 self.audit.log("decrypt", key_id, False, "Key not found")
@@ -884,6 +913,9 @@ class Vault:
             elif ciphertext.envelope_version == 1 and 1 in versions:
                 key_bytes = versions[1]
                 kem_sk_bytes = kem_versions.get(1)
+            elif ciphertext.envelope_version >= 2:
+                self.audit.log("decrypt", key_id, False, "Ciphertext v2 missing key_version")
+                raise ValueError("Ciphertext v2 requires explicit key_version")
             else:
                 key_bytes = self.secret_keys[key_id]
                 kem_sk_bytes = kem_versions.get(self._active_version.get(key_id, 1))
@@ -1102,12 +1134,28 @@ class McpServer:
             result = self._dispatch(method, params, tenant_id=tenant_id)
             self.vault.audit.log("mcp", method, True)
             return {"jsonrpc": "2.0", "id": request.get("id"), "result": result}
-        except Exception as e:
-            self.vault.audit.log("mcp", method, False, str(e))
+        except PermissionError:
+            self.vault.audit.log("mcp", method, False, "permission denied")
             return {
                 "jsonrpc": "2.0",
                 "id": request.get("id"),
-                "error": {"code": -32603, "message": str(e)},
+                "error": {"code": -32603, "message": "Access denied"},
+            }
+        except (ValueError, KeyError, TypeError):
+            self.vault.audit.log("mcp", method, False, "invalid request")
+            return {
+                "jsonrpc": "2.0",
+                "id": request.get("id"),
+                "error": {"code": -32602, "message": "Invalid request parameters or key not found"},
+            }
+        except Exception as e:
+            from .mcp_http import redact_secrets
+
+            self.vault.audit.log("mcp", method, False, redact_secrets(str(e))[:200])
+            return {
+                "jsonrpc": "2.0",
+                "id": request.get("id"),
+                "error": {"code": -32603, "message": "Internal server error"},
             }
 
     def _dispatch(self, method: str, params: dict, *, tenant_id: Optional[str] = None) -> Any:
@@ -1151,18 +1199,26 @@ class McpServer:
             return {"deleted": True, "key_id": key_id}
 
         elif method == "clear_cache":
+            if tenant_id is not None:
+                raise PermissionError("Global cache clear disallowed in multi-tenant context")
             self.vault.clear_cache()
             return {"cleared": True}
 
         elif method == "add_canary":
+            if tenant_id is not None:
+                raise PermissionError("Global canary management disallowed in multi-tenant context")
             canary_id = self.vault.add_canary()
             return {"canary_id": canary_id}
 
         elif method == "check_canary":
+            if tenant_id is not None:
+                raise PermissionError("Global canary status disallowed in multi-tenant context")
             breached = self.vault.check_canary()
             return {"breach_detected": breached}
 
         elif method == "audit_log":
+            if tenant_id is not None:
+                raise PermissionError("Global audit log disallowed in multi-tenant context")
             limit = params.get("limit", 100)
             return {"entries": self.vault.audit.get_entries(limit)}
 

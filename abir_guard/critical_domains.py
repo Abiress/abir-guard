@@ -85,6 +85,7 @@ class PqDoubleRatchet:
         self._skipped_keys: Dict[Tuple[bytes, int], bytes] = {}
         self._pq_epoch_key: bytes = b""
         self._is_initiator = is_initiator
+        self._lock = threading.RLock()
 
         if is_initiator:
             if peer_dh_pub is None or len(peer_dh_pub) != 32:
@@ -147,61 +148,135 @@ class PqDoubleRatchet:
         )
 
     def encrypt(self, plaintext: bytes, associated_data: bytes = b"") -> RatchetMessage:
-        if self._send_chain is None:
-            if self._peer_dh_pub is None:
-                raise ValueError("Cannot encrypt before receiving first peer ratchet header")
-            peer_pk = x25519.X25519PublicKey.from_public_bytes(self._peer_dh_pub)
-            dh_out = self._dh_priv.exchange(peer_pk)
-            self._root_key, self._send_chain = _hkdf_split(
-                self._root_key, dh_out, b"Abir-Guard-Ratchet-DH"
+        with self._lock:
+            if self._send_chain is None:
+                if self._peer_dh_pub is None:
+                    raise ValueError("Cannot encrypt before receiving first peer ratchet header")
+                peer_pk = x25519.X25519PublicKey.from_public_bytes(self._peer_dh_pub)
+                dh_out = self._dh_priv.exchange(peer_pk)
+                self._root_key, self._send_chain = _hkdf_split(
+                    self._root_key, dh_out, b"Abir-Guard-Ratchet-DH"
+                )
+            self._send_chain, msg_key = self._kdf_chain(self._send_chain)
+            eff_key = self._effective_msg_key(msg_key)
+            n = self._send_n
+            self._send_n += 1
+            nonce = secrets.token_bytes(12)
+            aad = associated_data + self._dh_pub + struct.pack("!II", n, self._prev_send_n)
+            ct = ChaCha20Poly1305(eff_key).encrypt(nonce, plaintext, aad)
+            return RatchetMessage(
+                dh_public_key=base64.b64encode(self._dh_pub).decode("ascii"),
+                msg_number=n,
+                prev_chain_len=self._prev_send_n,
+                nonce=base64.b64encode(nonce).decode("ascii"),
+                ciphertext=base64.b64encode(ct).decode("ascii"),
             )
-        self._send_chain, msg_key = self._kdf_chain(self._send_chain)
-        eff_key = self._effective_msg_key(msg_key)
-        n = self._send_n
-        self._send_n += 1
-        nonce = secrets.token_bytes(12)
-        aad = associated_data + self._dh_pub + struct.pack("!II", n, self._prev_send_n)
-        ct = ChaCha20Poly1305(eff_key).encrypt(nonce, plaintext, aad)
-        return RatchetMessage(
-            dh_public_key=base64.b64encode(self._dh_pub).decode("ascii"),
-            msg_number=n,
-            prev_chain_len=self._prev_send_n,
-            nonce=base64.b64encode(nonce).decode("ascii"),
-            ciphertext=base64.b64encode(ct).decode("ascii"),
-        )
 
     def rekey_pq_epoch(self, pq_shared_secret: bytes) -> None:
         """Mix a post-quantum ML-KEM shared secret into all subsequent message keys."""
         if len(pq_shared_secret) < 16:
             raise ValueError("pq_shared_secret must be at least 16 bytes")
-        self._pq_epoch_key = HKDF(
-            algorithm=hashes.SHA384(),
-            length=32,
-            salt=self._pq_epoch_key or b"Abir-Guard-Ratchet-PQ-Init",
-            info=b"Abir-Guard-Ratchet-PQ-Epoch",
-            backend=default_backend(),
-        ).derive(pq_shared_secret)
+        with self._lock:
+            self._pq_epoch_key = HKDF(
+                algorithm=hashes.SHA384(),
+                length=32,
+                salt=self._pq_epoch_key or b"Abir-Guard-Ratchet-PQ-Init",
+                info=b"Abir-Guard-Ratchet-PQ-Epoch",
+                backend=default_backend(),
+            ).derive(pq_shared_secret)
 
     def decrypt(self, msg: RatchetMessage, associated_data: bytes = b"") -> bytes:
-        peer_pub = base64.b64decode(msg.dh_public_key)
-        nonce = base64.b64decode(msg.nonce)
-        ct = base64.b64decode(msg.ciphertext)
+        if (
+            isinstance(msg.msg_number, bool)
+            or not isinstance(msg.msg_number, int)
+            or msg.msg_number < 0
+            or isinstance(msg.prev_chain_len, bool)
+            or not isinstance(msg.prev_chain_len, int)
+            or msg.prev_chain_len < 0
+        ):
+            raise ValueError("Invalid ratchet sequence counters")
+        peer_pub = base64.b64decode(msg.dh_public_key, validate=True)
+        if len(peer_pub) != 32:
+            raise ValueError("Invalid X25519 ratchet public key length (expected 32 bytes)")
+        nonce = base64.b64decode(msg.nonce, validate=True)
+        if len(nonce) != 12:
+            raise ValueError("Invalid ratchet nonce length (expected 12 bytes)")
+        ct = base64.b64decode(msg.ciphertext, validate=True)
         aad = associated_data + peer_pub + struct.pack("!II", msg.msg_number, msg.prev_chain_len)
 
-        skipped_key = self._skipped_keys.pop((peer_pub, msg.msg_number), None)
-        if skipped_key is not None:
-            return bytes(ChaCha20Poly1305(skipped_key).decrypt(nonce, ct, aad))
+        with self._lock:
+            existing_skipped = self._skipped_keys.get((peer_pub, msg.msg_number))
+            if existing_skipped is not None:
+                plain = bytes(ChaCha20Poly1305(existing_skipped).decrypt(nonce, ct, aad))
+                self._skipped_keys.pop((peer_pub, msg.msg_number), None)
+                return plain
 
-        if peer_pub != self._peer_dh_pub:
-            self._skip_message_keys(msg.prev_chain_len)
-            self._dh_ratchet_step(peer_pub)
+            # Stage all ratchet transitions in local variables so unauthenticated packets
+            # NEVER corrupt session keys or sequence counters.
+            cand_skipped = dict(self._skipped_keys)
+            cand_root = self._root_key
+            cand_dh_priv = self._dh_priv
+            cand_dh_pub = self._dh_pub
+            cand_peer_dh = self._peer_dh_pub
+            cand_send_chain = self._send_chain
+            cand_recv_chain = self._recv_chain
+            cand_send_n = self._send_n
+            cand_recv_n = self._recv_n
+            cand_prev_send_n = self._prev_send_n
 
-        self._skip_message_keys(msg.msg_number)
-        if self._recv_chain is None:
-            raise ValueError("Ratchet receive chain uninitialized")
-        self._recv_chain, msg_key = self._kdf_chain(self._recv_chain)
-        self._recv_n += 1
-        return bytes(ChaCha20Poly1305(self._effective_msg_key(msg_key)).decrypt(nonce, ct, aad))
+            def _stage_skip(until: int) -> None:
+                nonlocal cand_recv_chain, cand_recv_n
+                if cand_recv_chain is None or cand_peer_dh is None:
+                    return
+                if until < cand_recv_n or until - cand_recv_n > _MAX_RATCHET_SKIP:
+                    raise ValueError("Exceeded maximum skipped ratchet message window")
+                while cand_recv_n < until:
+                    cand_recv_chain, mk = self._kdf_chain(cand_recv_chain)
+                    cand_skipped[(cand_peer_dh, cand_recv_n)] = self._effective_msg_key(mk)
+                    if len(cand_skipped) > 4096:
+                        oldest_key = next(iter(cand_skipped))
+                        cand_skipped.pop(oldest_key, None)
+                    cand_recv_n += 1
+
+            if peer_pub != cand_peer_dh:
+                _stage_skip(msg.prev_chain_len)
+                cand_prev_send_n = cand_send_n
+                cand_send_n = 0
+                cand_recv_n = 0
+                cand_peer_dh = peer_pub
+                peer_pk = x25519.X25519PublicKey.from_public_bytes(peer_pub)
+                dh_recv = cand_dh_priv.exchange(peer_pk)
+                cand_root, cand_recv_chain = _hkdf_split(
+                    cand_root, dh_recv, b"Abir-Guard-Ratchet-DH"
+                )
+                cand_dh_priv = x25519.X25519PrivateKey.generate()
+                cand_dh_pub = cand_dh_priv.public_key().public_bytes_raw()
+                dh_send = cand_dh_priv.exchange(peer_pk)
+                cand_root, cand_send_chain = _hkdf_split(
+                    cand_root, dh_send, b"Abir-Guard-Ratchet-DH"
+                )
+
+            _stage_skip(msg.msg_number)
+            if cand_recv_chain is None:
+                raise ValueError("Ratchet receive chain uninitialized")
+            cand_recv_chain, msg_key = self._kdf_chain(cand_recv_chain)
+            cand_recv_n += 1
+            plain = bytes(
+                ChaCha20Poly1305(self._effective_msg_key(msg_key)).decrypt(nonce, ct, aad)
+            )
+
+            # Commit staged state only after AEAD authentication succeeds.
+            self._skipped_keys = cand_skipped
+            self._root_key = cand_root
+            self._dh_priv = cand_dh_priv
+            self._dh_pub = cand_dh_pub
+            self._peer_dh_pub = cand_peer_dh
+            self._send_chain = cand_send_chain
+            self._recv_chain = cand_recv_chain
+            self._send_n = cand_send_n
+            self._recv_n = cand_recv_n
+            self._prev_send_n = cand_prev_send_n
+            return plain
 
 
 @dataclass
@@ -228,7 +303,12 @@ class TelecomSuciPq:
     def __init__(self, home_network_id: str, require_pq: bool = True, hn_key_id: int = 1) -> None:
         if not home_network_id:
             raise ValueError("home_network_id must be non-empty")
-        if hn_key_id < 0 or hn_key_id > 255:
+        if (
+            isinstance(hn_key_id, bool)
+            or not isinstance(hn_key_id, int)
+            or hn_key_id < 0
+            or hn_key_id > 255
+        ):
             raise ValueError("hn_key_id must fit in 8-bit 3GPP Home Network Key ID (0..255)")
         self.home_network_id = home_network_id
         self.require_pq = require_pq
@@ -405,7 +485,11 @@ class TelecomCoreNetworkGuard:
     def __init__(self, home_plmn_id: str, max_sqn_delta: int = 2**20) -> None:
         if not home_plmn_id:
             raise ValueError("home_plmn_id must be non-empty")
-        if max_sqn_delta < 1:
+        if (
+            isinstance(max_sqn_delta, bool)
+            or not isinstance(max_sqn_delta, int)
+            or max_sqn_delta < 1
+        ):
             raise ValueError("max_sqn_delta must be >= 1")
         self.home_plmn_id = home_plmn_id
         self.max_sqn_delta = max_sqn_delta
@@ -647,9 +731,14 @@ class TeslaBroadcastAuth:
     def __init__(
         self, chain_length: int = 32, disclosure_delay: int = 1, seed: Optional[bytes] = None
     ) -> None:
-        if chain_length < 4:
+        if isinstance(chain_length, bool) or not isinstance(chain_length, int) or chain_length < 4:
             raise ValueError("chain_length must be >= 4")
-        if disclosure_delay < 1 or disclosure_delay >= chain_length:
+        if (
+            isinstance(disclosure_delay, bool)
+            or not isinstance(disclosure_delay, int)
+            or disclosure_delay < 1
+            or disclosure_delay >= chain_length
+        ):
             raise ValueError("Invalid disclosure_delay")
         self.chain_length = chain_length
         self.disclosure_delay = disclosure_delay
@@ -692,9 +781,19 @@ class TeslaBroadcastAuth:
     def verify_disclosed_packet(
         cls, packet: TeslaPacket, disclosed_key_b64: str, anchor: bytes
     ) -> bool:
+        if (
+            isinstance(packet.slot, bool)
+            or not isinstance(packet.slot, int)
+            or packet.slot < 1
+            or packet.slot > 1_000_000
+            or len(anchor) != 32
+        ):
+            return False
         try:
-            key = base64.b64decode(disclosed_key_b64)
+            key = base64.b64decode(disclosed_key_b64, validate=True)
         except Exception:
+            return False
+        if len(key) != 32:
             return False
         # Hash key forward packet.slot times and confirm it hits the public commitment anchor K_0
         cur = key

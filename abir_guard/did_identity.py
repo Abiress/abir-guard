@@ -7,7 +7,7 @@ import hmac
 import json
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 
 class DidError(Exception):
@@ -49,16 +49,28 @@ class VerifiableCredential:
     proof: str
 
 
+def _is_valid_did(did: str) -> bool:
+    parts = did.split(":", 2)
+    return (
+        len(parts) == 3 and parts[0] == "did" and bool(parts[1].strip()) and bool(parts[2].strip())
+    )
+
+
 class DidIdentityManager:
     """Manage DID documents and HMAC-signed verifiable credentials."""
 
     def __init__(self) -> None:
         self._docs: Dict[str, DidDocument] = {}
 
-    def create_document(self, did: str, method: VerificationMethod) -> DidDocument:
-        parts = did.split(":", 2)
-        if len(parts) != 3 or parts[0] != "did" or not parts[1] or not parts[2]:
+    def create_document(
+        self, did: str, method: VerificationMethod, *, overwrite: bool = False
+    ) -> DidDocument:
+        if not _is_valid_did(did):
             raise DidError("invalid DID (expected did:<method>:<method-specific-id>)")
+        if not method.id or not method.type or not method.controller:
+            raise DidError("VerificationMethod requires non-empty id, type, and controller")
+        if not overwrite and did in self._docs:
+            raise DidError(f"DID already exists: {did}")
         doc = DidDocument(id=did, verificationMethod=[method], authentication=[method.id])
         self._docs[did] = doc
         return doc
@@ -73,8 +85,8 @@ class DidIdentityManager:
     ) -> VerifiableCredential:
         if len(issuer_secret) < 16:
             raise DidError("issuer_secret must be at least 16 bytes")
-        if not issuer.startswith("did:") or len(issuer.split(":", 2)) != 3 or not subject:
-            raise DidError("invalid issuer or subject DID")
+        if not _is_valid_did(issuer) or not _is_valid_did(subject):
+            raise DidError("invalid issuer or subject DID (expected did:<method>:<id>)")
         issued_at = int(time.time())
         body = json.dumps(
             {"issuer": issuer, "subject": subject, "claims": claims, "issued_at": issued_at},
@@ -89,9 +101,24 @@ class DidIdentityManager:
             proof=proof,
         )
 
-    def verify_credential(self, vc: VerifiableCredential, issuer_secret: bytes) -> bool:
+    def verify_credential(
+        self,
+        vc: VerifiableCredential,
+        issuer_secret: bytes,
+        *,
+        max_age_seconds: Optional[int] = None,
+        now: Optional[int] = None,
+    ) -> bool:
         if len(issuer_secret) < 16:
             return False
+        if not _is_valid_did(vc.issuer) or not _is_valid_did(vc.subject):
+            return False
+        if isinstance(vc.issued_at, bool) or not isinstance(vc.issued_at, int) or vc.issued_at <= 0:
+            return False
+        if max_age_seconds is not None:
+            cur = int(time.time()) if now is None else now
+            if cur - vc.issued_at > max_age_seconds or vc.issued_at > cur + 60:
+                return False
         body = json.dumps(
             {
                 "issuer": vc.issuer,

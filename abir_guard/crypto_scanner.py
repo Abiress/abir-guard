@@ -16,6 +16,14 @@ SCAN_EXTENSIONS = {
     ".go",
     ".js",
     ".ts",
+    ".c",
+    ".cpp",
+    ".h",
+    ".hpp",
+    ".java",
+    ".sh",
+    ".tf",
+    ".pem",
     ".toml",
     ".yaml",
     ".yml",
@@ -25,6 +33,7 @@ SCAN_EXTENSIONS = {
     ".env",
 }
 SKIP_DIRS = {".git", ".venv", "target", "node_modules", "__pycache__", ".pytest_cache", "dist"}
+MAX_SCAN_FILE_BYTES = 2 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -54,7 +63,10 @@ CRYPTO_RULES: Tuple[CryptoRule, ...] = (
     CryptoRule(
         "DES / 3DES",
         "High",
-        re.compile(r"\b(?:3des|tripledes|des-ede3|pycryptodome\.cipher\.des)\b", re.IGNORECASE),
+        re.compile(
+            r"\b(?:3des|tripledes|des3|des-ede3|DES\.new|pycryptodome\.cipher\.des)\b",
+            re.IGNORECASE,
+        ),
         "block-cipher",
         "Replace DES/3DES with AES-256-GCM or ChaCha20-Poly1305.",
     ),
@@ -66,18 +78,41 @@ CRYPTO_RULES: Tuple[CryptoRule, ...] = (
         "Replace RC4 with AES-256-GCM or ChaCha20-Poly1305.",
     ),
     CryptoRule(
+        "AES-ECB / Weak Block Cipher",
+        "High",
+        re.compile(
+            r"\b(?:MODE_ECB|modes\.ECB|AES[-_]?(?:128[-_]?)?ECB|Blowfish|RC2|IDEA)\b", re.IGNORECASE
+        ),
+        "block-cipher",
+        "Replace ECB/Blowfish/RC2/IDEA with authenticated AES-256-GCM or ChaCha20-Poly1305.",
+    ),
+    CryptoRule(
         "RSA",
         "Medium",
-        re.compile(r"\b(?:rsa\.generate_private_key|RS256|PKCS1v15|rsa_pss)\b"),
+        re.compile(
+            r"\b(?:rsa\.generate_private_key|RSA\.generate|RS256|RS384|RS512|PS256|PKCS1v15|rsa_pss|crypto/rsa)\b",
+            re.IGNORECASE,
+        ),
         "pke",
         "Plan hybrid migration to ML-KEM-1024 (FIPS 203) / ML-DSA-87 (FIPS 204).",
     ),
     CryptoRule(
-        "ECDSA / ECDH (Classical)",
+        "ECDSA / ECDH / EdDSA (Classical)",
         "Medium",
-        re.compile(r"\b(?:SECP256R1|SECP384R1|ec\.generate_private_key|ES256|X25519PrivateKey)\b"),
+        re.compile(
+            r"\b(?:SECP256R1|SECP384R1|SECP521R1|secp256k1|ec\.generate_private_key|ES256|ES384|ES512|X25519PrivateKey|X448|Ed25519|Ed25519PrivateKey|Ed448|Ed448PrivateKey|DSA\.generate)\b"
+        ),
         "pke",
         "Adopt Hybrid ML-KEM-1024 + X25519 (Vault profile='ABIR-GUARD-HYBRID') / ML-DSA-87.",
+    ),
+    CryptoRule(
+        "Weak Non-CSPRNG",
+        "Medium",
+        re.compile(
+            r"\b(?:Math\.random|random\.randint|random\.random|random\.choice|rand::thread_rng)\b"
+        ),
+        "prng",
+        "Use OS CSPRNG (secrets / os.urandom / getrandom / crypto.randomBytes) for keys & nonces.",
     ),
 )
 
@@ -104,16 +139,22 @@ def scan_path(root: str | Path) -> List[CryptoFinding]:
     for path in files:
         if not path.is_file():
             continue
-        if any(part in SKIP_DIRS for part in path.parts):
+        rel_path = path if base.is_file() else path.relative_to(base)
+        if not base.is_file() and any(part in SKIP_DIRS for part in rel_path.parts):
             continue
         if path.suffix.lower() not in SCAN_EXTENSIONS:
             continue
         try:
-            lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+            if path.stat().st_size > MAX_SCAN_FILE_BYTES:
+                continue
+            raw_bytes = path.read_bytes()
+            if b"\x00" in raw_bytes[:4096]:
+                continue
+            lines = raw_bytes.decode("utf-8", errors="ignore").splitlines()
         except OSError:
             continue
 
-        rel = str(path if base.is_file() else path.relative_to(base))
+        rel = str(rel_path)
         for lineno, raw_line in enumerate(lines, start=1):
             stripped = raw_line.strip()
             if not stripped or stripped.startswith("#") or stripped.startswith("//"):

@@ -327,6 +327,7 @@ impl SdlsFrame {
 pub struct SdlsFrameSealer {
     pub spi: u32,
     key: [u8; 32],
+    kdf_sha384: bool,
     tx_seq: u64,
     highest_rx: Option<u64>,
     replay_bitmap: u128,
@@ -352,6 +353,7 @@ impl SdlsFrameSealer {
         Ok(Self {
             spi,
             key,
+            kdf_sha384: false,
             tx_seq: 0,
             highest_rx: None,
             replay_bitmap: 0,
@@ -371,6 +373,7 @@ impl SdlsFrameSealer {
         Ok(Self {
             spi,
             key,
+            kdf_sha384: true,
             tx_seq: 0,
             highest_rx: None,
             replay_bitmap: 0,
@@ -387,16 +390,28 @@ impl SdlsFrameSealer {
                 "new_session_secret must be at least 16 bytes".into(),
             ));
         }
-        let target_spi = new_spi.unwrap_or_else(|| self.spi.saturating_add(1));
+        let target_spi = match new_spi {
+            Some(s) => s,
+            None => self
+                .spi
+                .checked_add(1)
+                .ok_or_else(|| SpaceSatComError::CryptoError("SPI overflow".into()))?,
+        };
         if target_spi == self.spi {
             return Err(SpaceSatComError::CryptoError(
                 "new_spi must differ from active spi".into(),
             ));
         }
-        let hk = Hkdf::<Sha384>::new(Some(b"Abir-Guard-CCSDS-SDLS-2026"), new_session_secret);
         let mut key = [0u8; 32];
-        hk.expand(&target_spi.to_be_bytes(), &mut key)
-            .map_err(|_| SpaceSatComError::CryptoError("HKDF rekey failed".into()))?;
+        if self.kdf_sha384 {
+            let hk = Hkdf::<Sha384>::new(Some(b"Abir-Guard-CCSDS-SDLS-2026"), new_session_secret);
+            hk.expand(&target_spi.to_be_bytes(), &mut key)
+                .map_err(|_| SpaceSatComError::CryptoError("HKDF rekey failed".into()))?;
+        } else {
+            let hk = Hkdf::<Sha256>::new(Some(b"Abir-Guard-CCSDS-SDLS-2026"), new_session_secret);
+            hk.expand(&target_spi.to_be_bytes(), &mut key)
+                .map_err(|_| SpaceSatComError::CryptoError("HKDF rekey failed".into()))?;
+        }
         self.key.zeroize();
         self.key = key;
         self.spi = target_spi;
@@ -1236,6 +1251,43 @@ mod tests {
             &py_xmss_pk
         ));
     }
+
+    #[test]
+    fn test_hss_reload_persists_cert_and_sdls_sha256_rekey() {
+        let dir = tempfile::tempdir().unwrap();
+        let hss_state = dir.path().join("hss_reload.json");
+        let mut h1 = HssKeypair::new_with_state_file(
+            LMS_SHA256_M32_H5,
+            LMS_SHA256_M32_H5,
+            LMOTS_SHA256_N32_W8,
+            &[0x61u8; 32],
+            &hss_state,
+        )
+        .unwrap();
+        let s1 = h1.sign(b"m1").unwrap();
+        let pk = h1.public_key_bytes();
+
+        let mut h2 = HssKeypair::new_with_state_file(
+            LMS_SHA256_M32_H5,
+            LMS_SHA256_M32_H5,
+            LMOTS_SHA256_N32_W8,
+            &[0x61u8; 32],
+            &hss_state,
+        )
+        .unwrap();
+        let s2 = h2.sign(b"m2").unwrap();
+        assert_eq!(s1.parent_sig.to_bytes(), s2.parent_sig.to_bytes());
+        assert_eq!(s2.bottom_sig.q, 1);
+        assert!(HssKeypair::verify_bytes(b"m2", &s2.to_bytes(), &pk));
+
+        // SDLS SHA-256 preserves SHA-256 KDF across rekey (not hardcoded SHA-384)
+        let mut s_tx = SdlsFrameSealer::new(&[0x55u8; 32], 1).unwrap();
+        let mut s_rx = SdlsFrameSealer::new(&[0x55u8; 32], 1).unwrap();
+        assert_eq!(s_tx.rekey(&[0x77u8; 32], None).unwrap(), 2);
+        assert_eq!(s_rx.rekey(&[0x77u8; 32], None).unwrap(), 2);
+        let frame = s_tx.seal_frame(1, 0, b"ok", "TM", None).unwrap();
+        assert_eq!(s_rx.unseal_frame(&frame).unwrap(), b"ok");
+    }
 }
 
 fn lmots_params(lmots_type: u32) -> Result<(usize, u8, usize, u8), SpaceSatComError> {
@@ -1630,12 +1682,21 @@ impl LmsKeypair {
         {
             return Err(SpaceSatComError::StateTampered("LMS state mismatch".into()));
         }
-        let expected = self.state_tag(parsed.next_leaf)?;
-        if parsed.tag != expected {
-            return Err(SpaceSatComError::StateTampered(
-                "LMS state tag mismatch".into(),
-            ));
-        }
+        let tag_bytes =
+            hex::decode(&parsed.tag).map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        let msg = format!(
+            "{}:{}:{}:{}",
+            hex::encode(self.public_key_bytes()),
+            self.lms_type,
+            self.lmots_type,
+            parsed.next_leaf
+        );
+        let mut state_mac = <HmacSha256 as Mac>::new_from_slice(&self.state_key)
+            .map_err(|_| SpaceSatComError::CryptoError("HMAC failure".into()))?;
+        state_mac.update(msg.as_bytes());
+        state_mac
+            .verify_slice(&tag_bytes)
+            .map_err(|_| SpaceSatComError::StateTampered("LMS state tag mismatch".into()))?;
         self.next_leaf = parsed.next_leaf;
         Ok(())
     }
@@ -1837,6 +1898,10 @@ struct HssStateFile {
     pk_hex: String,
     global_index: u64,
     total_capacity: u64,
+    #[serde(default)]
+    active_child_idx: Option<u32>,
+    #[serde(default)]
+    active_child_cert_hex: Option<String>,
     tag: String,
 }
 
@@ -1852,6 +1917,8 @@ pub struct HssKeypair {
     active_child_idx: Option<u32>,
     active_child: Option<LmsKeypair>,
     active_child_cert: Option<LmsSignature>,
+    persisted_child_idx: Option<u32>,
+    persisted_child_cert: Option<Vec<u8>>,
     state_file: PathBuf,
     state_key: [u8; 32],
 }
@@ -1914,14 +1981,22 @@ impl HssKeypair {
             active_child_idx: None,
             active_child: None,
             active_child_cert: None,
+            persisted_child_idx: None,
+            persisted_child_cert: None,
             state_file: state_file.as_ref().to_path_buf(),
             state_key,
         };
-        kp.load_or_init_state()?;
+        let existed = kp.state_file.exists();
+        if existed {
+            kp.load_or_init_state()?;
+        }
         if kp.global_index < kp.total_capacity {
             let c_idx = (kp.global_index / kp.child_cap) as u32;
             let c_leaf = (kp.global_index % kp.child_cap) as u32;
             kp.activate_child(c_idx, c_leaf)?;
+        }
+        if !existed {
+            kp.persist_state()?;
         }
         Ok(kp)
     }
@@ -1955,33 +2030,84 @@ impl HssKeypair {
         let mut child =
             LmsKeypair::build_managed(self.child_lms_type, self.lmots_type, &c_seed, c_id)?;
         child.next_leaf = initial_leaf;
-        self.parent.next_leaf = child_idx;
-        let cert = self.parent.sign(&child.public_key_bytes())?;
+
+        let cert = if self.persisted_child_idx == Some(child_idx) {
+            if let Some(cert_bytes) = &self.persisted_child_cert {
+                let parsed_cert = LmsSignature::from_bytes(cert_bytes)?;
+                if !LmsKeypair::verify(
+                    &child.public_key_bytes(),
+                    &parsed_cert,
+                    &self.parent.public_key_bytes(),
+                ) {
+                    return Err(SpaceSatComError::StateTampered(
+                        "Persisted HSS child certificate invalid".into(),
+                    ));
+                }
+                parsed_cert
+            } else {
+                self.parent.next_leaf = child_idx;
+                let signed = self.parent.sign(&child.public_key_bytes())?;
+                self.persisted_child_idx = Some(child_idx);
+                self.persisted_child_cert = Some(signed.to_bytes());
+                signed
+            }
+        } else {
+            self.parent.next_leaf = child_idx;
+            let signed = self.parent.sign(&child.public_key_bytes())?;
+            self.persisted_child_idx = Some(child_idx);
+            self.persisted_child_cert = Some(signed.to_bytes());
+            signed
+        };
         self.active_child_idx = Some(child_idx);
         self.active_child_cert = Some(cert);
         self.active_child = Some(child);
         Ok(())
     }
 
-    fn state_tag(&self, global_index: u64) -> Result<String, SpaceSatComError> {
-        let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.state_key)
-            .map_err(|_| SpaceSatComError::CryptoError("HMAC failure".into()))?;
-        let msg = format!(
+    fn state_msg(
+        &self,
+        global_index: u64,
+        child_idx: Option<u32>,
+        child_cert_hex: Option<&str>,
+    ) -> String {
+        let base = format!(
             "{}:{}:{}",
             hex::encode(self.public_key_bytes()),
             global_index,
             self.total_capacity
         );
+        if let (Some(c_idx), Some(c_hex)) = (child_idx, child_cert_hex) {
+            format!("{base}:{c_idx}:{c_hex}")
+        } else {
+            base
+        }
+    }
+
+    fn state_tag_for(&self, msg: &str) -> Result<String, SpaceSatComError> {
+        let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.state_key)
+            .map_err(|_| SpaceSatComError::CryptoError("HMAC failure".into()))?;
         mac.update(msg.as_bytes());
         Ok(hex::encode(mac.finalize().into_bytes()))
     }
 
     fn persist_state(&self) -> Result<(), SpaceSatComError> {
+        let cert_hex = self
+            .active_child_cert
+            .as_ref()
+            .map(|c| hex::encode(c.to_bytes()));
+        let child_idx = if cert_hex.is_some() {
+            self.active_child_idx
+        } else {
+            None
+        };
+        let msg = self.state_msg(self.global_index, child_idx, cert_hex.as_deref());
         let state = HssStateFile {
             pk_hex: hex::encode(self.public_key_bytes()),
             global_index: self.global_index,
             total_capacity: self.total_capacity,
-            tag: self.state_tag(self.global_index)?,
+            active_child_idx: child_idx,
+            active_child_cert_hex: cert_hex,
+            tag: self.state_tag_for(&msg)?,
         };
         let payload = serde_json::to_vec(&state)
             .map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
@@ -1999,13 +2125,40 @@ impl HssKeypair {
         if parsed.pk_hex != hex::encode(self.public_key_bytes())
             || parsed.total_capacity != self.total_capacity
             || parsed.global_index > self.total_capacity
-            || parsed.tag != self.state_tag(parsed.global_index)?
         {
             return Err(SpaceSatComError::StateTampered(
                 "HSS state tamper detected".into(),
             ));
         }
+        let msg = match (
+            parsed.active_child_idx,
+            parsed.active_child_cert_hex.as_deref(),
+        ) {
+            (Some(c_idx), Some(c_hex)) => {
+                self.state_msg(parsed.global_index, Some(c_idx), Some(c_hex))
+            }
+            (None, None) => self.state_msg(parsed.global_index, None, None),
+            _ => {
+                return Err(SpaceSatComError::StateTampered(
+                    "Inconsistent HSS child certificate metadata".into(),
+                ))
+            }
+        };
+        let tag_bytes =
+            hex::decode(&parsed.tag).map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.state_key)
+            .map_err(|_| SpaceSatComError::CryptoError("HMAC failure".into()))?;
+        mac.update(msg.as_bytes());
+        mac.verify_slice(&tag_bytes)
+            .map_err(|_| SpaceSatComError::StateTampered("HSS state tamper detected".into()))?;
         self.global_index = parsed.global_index;
+        if let (Some(c_idx), Some(c_hex)) = (parsed.active_child_idx, parsed.active_child_cert_hex)
+        {
+            self.persisted_child_idx = Some(c_idx);
+            self.persisted_child_cert = Some(
+                hex::decode(&c_hex).map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?,
+            );
+        }
         Ok(())
     }
 
@@ -2014,14 +2167,14 @@ impl HssKeypair {
             return Err(SpaceSatComError::MerkleTreeExhausted);
         }
         let curr = self.global_index;
+        let c_idx = (curr / self.child_cap) as u32;
+        if self.active_child_idx != Some(c_idx) || self.active_child.is_none() {
+            self.activate_child(c_idx, 0)?;
+        }
         self.global_index += 1;
         if let Err(err) = self.persist_state() {
             self.global_index = curr;
             return Err(err);
-        }
-        let c_idx = (curr / self.child_cap) as u32;
-        if self.active_child_idx != Some(c_idx) || self.active_child.is_none() {
-            self.activate_child(c_idx, 0)?;
         }
         let cert = self
             .active_child_cert
@@ -2388,12 +2541,24 @@ impl XmssKeypair {
         if parsed.pk_hex != hex::encode(self.public_key_bytes())
             || parsed.oid != self.oid
             || parsed.next_leaf > self.capacity
-            || parsed.tag != self.state_tag(parsed.next_leaf)?
         {
             return Err(SpaceSatComError::StateTampered(
                 "XMSS state tamper detected".into(),
             ));
         }
+        let tag_bytes =
+            hex::decode(&parsed.tag).map_err(|e| SpaceSatComError::StateTampered(e.to_string()))?;
+        let msg = format!(
+            "{}:{}:{}",
+            hex::encode(self.public_key_bytes()),
+            self.oid,
+            parsed.next_leaf
+        );
+        let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.state_key)
+            .map_err(|_| SpaceSatComError::CryptoError("HMAC failure".into()))?;
+        mac.update(msg.as_bytes());
+        mac.verify_slice(&tag_bytes)
+            .map_err(|_| SpaceSatComError::StateTampered("XMSS state tamper detected".into()))?;
         self.next_leaf = parsed.next_leaf;
         Ok(())
     }

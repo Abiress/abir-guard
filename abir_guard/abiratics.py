@@ -287,13 +287,10 @@ def is_combiner_analysis_complete(path: Optional[Path] = None) -> bool:
     if not target.exists():
         return False
     for line in target.read_text(encoding="utf-8", errors="replace").splitlines()[:40]:
-        normalized = line.strip().lower()
-        if (
-            normalized.startswith("status:")
-            and "complete" in normalized
-            and "incomplete" not in normalized
-        ):
-            return True
+        cleaned = line.strip().strip("*_`").strip().lower()
+        if cleaned.startswith("status:"):
+            val = cleaned.split(":", 1)[1].strip().strip("*_`").strip()
+            return val.split()[0] == "complete" if val else False
     return False
 
 
@@ -342,6 +339,10 @@ def aqh(n: int, t: int, h: float, T: float, rho: float) -> float:
     scale = (1.0 - rho_f) / rho_f
     a = p * scale
     b = (1.0 - p) * scale
+    # Guard IEEE-754 underflow to 0.0 when p is subnormal and rho is very close to 1
+    if a <= 0.0 or b <= 0.0:
+        a = max(a, 1e-300)
+        b = max(b, 1e-300)
     log_b_ab = _log_beta(a, b)
     total = 0.0
     for j in range(t_i, n_i + 1):
@@ -526,11 +527,18 @@ def optimal_rotation(
         bound_low = candidates[0]
         bound_high = candidates[-1]
     else:
-        n_steps = int(math.floor((max_d_f - min_d_f) / step_f + 1e-12))
+        n_steps_float = (max_d_f - min_d_f) / step_f
+        if n_steps_float > 500_000:
+            raise ValueError(
+                f"Grid would contain {int(n_steps_float)} points (max 500000); increase step_days"
+            )
+        n_steps = int(math.floor(n_steps_float + 1e-12))
         candidates = [(min_d_f + i * step_f) / 365.0 for i in range(n_steps + 1)]
-        est_res_days = step_f
         bound_low = min_d_f / 365.0
         bound_high = max_d_f / 365.0
+        if bound_high - candidates[-1] > 1e-12 / 365.0:
+            candidates.append(bound_high)
+        est_res_days = min(step_f, max_d_f - min_d_f) if max_d_f > min_d_f else 0.0
 
     best_idx = 0
     best_t = candidates[0]
@@ -544,10 +552,15 @@ def optimal_rotation(
 
     grid_best_t, grid_best_j = best_t, best_j
     opt_t, opt_j = grid_best_t, grid_best_j
+    did_refine = bool(refine_continuous and bound_high > bound_low)
 
-    if refine_continuous and len(candidates) > 1:
-        bracket_lo = candidates[max(0, best_idx - 1)]
-        bracket_hi = candidates[min(len(candidates) - 1, best_idx + 1)]
+    if did_refine:
+        bracket_lo = candidates[max(0, best_idx - 1)] if len(candidates) > 1 else bound_low
+        bracket_hi = (
+            candidates[min(len(candidates) - 1, best_idx + 1)]
+            if len(candidates) > 1
+            else bound_high
+        )
         cont_t, cont_j = _golden_section_min(
             lambda t_yr: rotation_cost_rate(n, t, h, t_yr, rho, w, v_f, delta, c_f),
             bracket_lo,
@@ -565,7 +578,7 @@ def optimal_rotation(
             opt_t, opt_j = cont_t, cont_j
 
     opt_days = opt_t * 365.0
-    precision_days = tol_d_f if refine_continuous else (0.5 * est_res_days)
+    precision_days = tol_d_f if did_refine else (0.5 * est_res_days)
     tol_edge = max(tol_d_f * 2.0, 1e-6)
     return RotationResult(
         optimal_T=opt_t,
@@ -577,7 +590,7 @@ def optimal_rotation(
         resolution_days=est_res_days,
         min_days=bound_low * 365.0,
         max_days=bound_high * 365.0,
-        continuous_refined=refine_continuous and len(candidates) > 1,
+        continuous_refined=did_refine,
         continuous_gap_cost=max(0.0, grid_best_j - opt_j),
         precision_days=precision_days,
         hit_lower_bound=abs(opt_t - bound_low) * 365.0 <= tol_edge,
@@ -947,88 +960,100 @@ def cli_main(argv: Optional[Sequence[str]] = None) -> int:
     p_est.add_argument("--out", help="Optional output file path")
 
     args = parser.parse_args(list(argv) if argv is not None else None)
-    if args.subcommand == "asl":
-        res = asl(
-            args.kem_pq,
-            args.kem_classical,
-            args.aead,
-            args.kdf,
-            args.wrap,
-            args.k,
-            args.t,
-            hybrid_rule=args.hybrid_rule,
-            sig=args.sig,
-        )
-        title = "Abiratics Eq. 2 — Abir Security Level (ASL)"
-        payload: Dict[str, Any] = res.to_dict()
-    elif args.subcommand == "rotate":
-        delta_yr = args.delta_days / 365.0
-        rot = optimal_rotation(
-            args.n,
-            args.t,
-            args.hazard,
-            args.rho,
-            args.w,
-            args.v,
-            delta_yr,
-            args.c_rot,
-            step_days=args.step_days,
-            min_days=args.min_days,
-            max_days=args.max_days,
-            refine_continuous=not args.no_continuous,
-        )
-        mult = correlation_risk_multiplier(args.n, args.t, args.hazard, rot.optimal_T, args.rho)
-        title = "Abiratics Eq. 1 + Eq. 3 — Optimal Epoch Rotation"
-        payload = {
-            "disclaimer": "Modelling result using caller-supplied inputs; NOT cryptographic proof.",
-            "n": args.n,
-            "t": args.t,
-            "hazard_per_yr": args.hazard,
-            "rho": args.rho,
-            "write_rate_per_yr": args.w,
-            "cost_per_record": args.v,
-            "delta_days": args.delta_days,
-            "cost_per_rotation": args.c_rot,
-            **rot.to_dict(),
-            "breach_prob_per_epoch": mult["correlated_breach_prob"],
-            "independent_breach_prob": mult["independent_breach_prob"],
-            "correlation_risk_multiplier": mult["risk_multiplier"],
-            "expected_records_exposed": aex(args.w, rot.optimal_T, delta_yr),
-        }
-    elif args.subcommand == "exposure":
-        t_yr = args.epoch_days / 365.0
-        delta_yr = args.delta_days / 365.0
-        mult = correlation_risk_multiplier(args.n, args.t, args.hazard, t_yr, args.rho)
-        title = "Abiratics Eq. 1 & Eq. 3 — Quorum Hazard & Exposure"
-        payload = {
-            "disclaimer": (
-                "Modelling metrics using caller-supplied inputs; NOT cryptographic proof."
-            ),
-            "n": args.n,
-            "t": args.t,
-            "hazard_per_yr": args.hazard,
-            "epoch_days": args.epoch_days,
-            "rho": args.rho,
-            "write_rate_per_yr": args.w,
-            "delta_days": args.delta_days,
-            "breach_prob_per_epoch": mult["correlated_breach_prob"],
-            "independent_breach_prob": mult["independent_breach_prob"],
-            "correlation_risk_multiplier": mult["risk_multiplier"],
-            "expected_records_exposed": aex(args.w, t_yr, delta_yr),
-        }
-    else:
-        counts = [int(x.strip()) for x in args.incidents.split(",") if x.strip() != ""]
-        est = estimate_hazard_and_correlation(counts, args.window_days / 365.0, args.n)
-        title = "Abiratics Telemetry Estimator — Hazard & Correlation"
-        payload = {
-            "disclaimer": (
-                "Historical estimate subject to small-sample uncertainty; NOT cryptographic proof."
-            ),
-            **est,
-        }
+    try:
+        if args.subcommand == "asl":
+            res = asl(
+                args.kem_pq,
+                args.kem_classical,
+                args.aead,
+                args.kdf,
+                args.wrap,
+                args.k,
+                args.t,
+                hybrid_rule=args.hybrid_rule,
+                sig=args.sig,
+            )
+            title = "Abiratics Eq. 2 — Abir Security Level (ASL)"
+            payload: Dict[str, Any] = res.to_dict()
+        elif args.subcommand == "rotate":
+            delta_yr = args.delta_days / 365.0
+            rot = optimal_rotation(
+                args.n,
+                args.t,
+                args.hazard,
+                args.rho,
+                args.w,
+                args.v,
+                delta_yr,
+                args.c_rot,
+                step_days=args.step_days,
+                min_days=args.min_days,
+                max_days=args.max_days,
+                refine_continuous=not args.no_continuous,
+            )
+            mult = correlation_risk_multiplier(args.n, args.t, args.hazard, rot.optimal_T, args.rho)
+            title = "Abiratics Eq. 1 + Eq. 3 — Optimal Epoch Rotation"
+            payload = {
+                "disclaimer": (
+                    "Modelling result using caller-supplied inputs; NOT cryptographic proof."
+                ),
+                "n": args.n,
+                "t": args.t,
+                "hazard_per_yr": args.hazard,
+                "rho": args.rho,
+                "write_rate_per_yr": args.w,
+                "cost_per_record": args.v,
+                "delta_days": args.delta_days,
+                "cost_per_rotation": args.c_rot,
+                **rot.to_dict(),
+                "breach_prob_per_epoch": mult["correlated_breach_prob"],
+                "independent_breach_prob": mult["independent_breach_prob"],
+                "correlation_risk_multiplier": mult["risk_multiplier"],
+                "expected_records_exposed": aex(args.w, rot.optimal_T, delta_yr),
+            }
+        elif args.subcommand == "exposure":
+            t_yr = args.epoch_days / 365.0
+            delta_yr = args.delta_days / 365.0
+            mult = correlation_risk_multiplier(args.n, args.t, args.hazard, t_yr, args.rho)
+            title = "Abiratics Eq. 1 & Eq. 3 — Quorum Hazard & Exposure"
+            payload = {
+                "disclaimer": (
+                    "Modelling metrics using caller-supplied inputs; NOT cryptographic proof."
+                ),
+                "n": args.n,
+                "t": args.t,
+                "hazard_per_yr": args.hazard,
+                "epoch_days": args.epoch_days,
+                "rho": args.rho,
+                "write_rate_per_yr": args.w,
+                "delta_days": args.delta_days,
+                "breach_prob_per_epoch": mult["correlated_breach_prob"],
+                "independent_breach_prob": mult["independent_breach_prob"],
+                "correlation_risk_multiplier": mult["risk_multiplier"],
+                "expected_records_exposed": aex(args.w, t_yr, delta_yr),
+            }
+        else:
+            counts = [int(x.strip()) for x in args.incidents.split(",") if x.strip() != ""]
+            est = estimate_hazard_and_correlation(counts, args.window_days / 365.0, args.n)
+            title = "Abiratics Telemetry Estimator — Hazard & Correlation"
+            payload = {
+                "disclaimer": (
+                    "Historical telemetry estimate with sample uncertainty; "
+                    "NOT cryptographic proof."
+                ),
+                **est,
+            }
+    except (ValueError, TypeError) as exc:
+        import sys
+
+        print(f"abiratics error: {exc}", file=sys.stderr)
+        return 2
 
     if args.format == "json":
-        rendered = json.dumps(payload, indent=2)
+        sanitized_payload = {
+            k: ("inf" if isinstance(v, float) and math.isinf(v) else v) for k, v in payload.items()
+        }
+        rendered = json.dumps(sanitized_payload, indent=2, allow_nan=False)
     elif args.format == "html":
         rendered = render_abiratics_html(title, payload)
     else:

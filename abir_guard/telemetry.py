@@ -6,6 +6,7 @@ in-memory counters while preserving a stable API.
 
 from __future__ import annotations
 
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -26,6 +27,8 @@ class VaultTelemetry:
         self.service_name = service_name
         self.enable_otel = enable_otel
         self._metrics: Dict[str, int] = {}
+        self._duration_ms_totals: Dict[str, float] = {}
+        self._lock = threading.Lock()
         self._last_error: Optional[str] = None
         self._tracer = None
 
@@ -50,7 +53,11 @@ class VaultTelemetry:
 
     def record_operation(self, metric: OperationMetric) -> None:
         key = f"{metric.name}:{'ok' if metric.success else 'err'}"
-        self._metrics[key] = self._metrics.get(key, 0) + 1
+        with self._lock:
+            self._metrics[key] = self._metrics.get(key, 0) + 1
+            self._duration_ms_totals[key] = self._duration_ms_totals.get(key, 0.0) + max(
+                0.0, float(metric.duration_ms)
+            )
 
     def track(self, name: str, success: bool = True, started_at: Optional[float] = None) -> None:
         now = time.perf_counter()
@@ -59,7 +66,12 @@ class VaultTelemetry:
         self.record_operation(OperationMetric(name=name, success=success, duration_ms=duration_ms))
 
     def snapshot(self) -> Dict[str, int]:
-        return dict(self._metrics)
+        with self._lock:
+            return dict(self._metrics)
+
+    def latency_totals_ms(self) -> Dict[str, float]:
+        with self._lock:
+            return {k: round(v, 3) for k, v in self._duration_ms_totals.items()}
 
     @property
     def last_error(self) -> Optional[str]:

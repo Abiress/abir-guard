@@ -146,13 +146,17 @@ impl PqDoubleRatchet {
     ) -> Result<RatchetEnvelope, CriticalDomainError> {
         let msg_key = Self::step_chain(&mut self.send_chain);
         let msg_num = self.tx_n;
-        self.tx_n = self.tx_n.saturating_add(1);
+        self.tx_n = self
+            .tx_n
+            .checked_add(1)
+            .ok_or(CriticalDomainError::RatchetError)?;
 
         let mut nonce = [0u8; 12];
         getrandom::fill(&mut nonce).map_err(|e| CriticalDomainError::CryptoError(e.to_string()))?;
 
-        let mut full_aad = Vec::with_capacity(aad.len() + 8);
+        let mut full_aad = Vec::with_capacity(aad.len() + 16);
         full_aad.extend_from_slice(aad);
+        full_aad.extend_from_slice(&self.epoch.to_be_bytes());
         full_aad.extend_from_slice(&msg_num.to_be_bytes());
 
         let unbound = UnboundKey::new(&ring::aead::CHACHA20_POLY1305, &msg_key)
@@ -195,8 +199,9 @@ impl PqDoubleRatchet {
             .decode(&env.ciphertext)
             .map_err(|e| CriticalDomainError::CryptoError(e.to_string()))?;
 
-        let mut full_aad = Vec::with_capacity(aad.len() + 8);
+        let mut full_aad = Vec::with_capacity(aad.len() + 16);
         full_aad.extend_from_slice(aad);
+        full_aad.extend_from_slice(&env.epoch.to_be_bytes());
         full_aad.extend_from_slice(&env.msg_number.to_be_bytes());
 
         let unbound = UnboundKey::new(&ring::aead::CHACHA20_POLY1305, &msg_key)
@@ -211,7 +216,10 @@ impl PqDoubleRatchet {
             .map_err(|_| CriticalDomainError::RatchetError)?;
 
         self.recv_chain = candidate_chain;
-        self.rx_n = self.rx_n.saturating_add(1);
+        self.rx_n = self
+            .rx_n
+            .checked_add(1)
+            .ok_or(CriticalDomainError::RatchetError)?;
         Ok(plain.to_vec())
     }
 }
@@ -594,7 +602,13 @@ impl TelecomCoreNetworkGuard {
         plmn_id: &str,
         exp: u64,
     ) -> Vec<u8> {
-        format!("{issuer_nf}|{subject_nf}|{target_nf}|{scope}|{plmn_id}|{exp}").into_bytes()
+        let mut out = Vec::new();
+        for field in [issuer_nf, subject_nf, target_nf, scope, plmn_id] {
+            out.extend_from_slice(&(field.len() as u32).to_be_bytes());
+            out.extend_from_slice(field.as_bytes());
+        }
+        out.extend_from_slice(&exp.to_be_bytes());
+        out
     }
 
     pub fn issue_sba_token(
@@ -604,6 +618,14 @@ impl TelecomCoreNetworkGuard {
         scope: &str,
         exp: u64,
     ) -> Result<SbaServiceToken, CriticalDomainError> {
+        if subject_nf.is_empty()
+            || target_nf.is_empty()
+            || scope.split_whitespace().next().is_none()
+        {
+            return Err(CriticalDomainError::InvalidParams(
+                "subject_nf, target_nf, and non-empty scope are required".into(),
+            ));
+        }
         let sk = ml_dsa_87::PrivateKey::try_from_bytes(self.nrf_sk)
             .map_err(|e| CriticalDomainError::CryptoError(e.to_string()))?;
         let msg = Self::sba_claims("NRF", subject_nf, target_nf, scope, &self.home_plmn_id, exp);
@@ -675,7 +697,10 @@ impl TelecomCoreNetworkGuard {
                 "roaming_secret (>=32B) and dst_plmn required".into(),
             ));
         }
-        let seq = self.n32_tx_seq.get(dst_plmn).copied().unwrap_or(0) + 1;
+        let prev_seq = self.n32_tx_seq.get(dst_plmn).copied().unwrap_or(0);
+        let seq = prev_seq
+            .checked_add(1)
+            .ok_or_else(|| CriticalDomainError::InvalidParams("N32 TX sequence overflow".into()))?;
         self.n32_tx_seq.insert(dst_plmn.to_owned(), seq);
         let hk = Hkdf::<Sha384>::new(Some(b"Abir-Guard-N32f-SEPP-v1"), roaming_secret);
         let mut key = [0u8; 32];
@@ -1150,5 +1175,11 @@ mod tests {
             .unwrap();
         assert_eq!(home.open_n32_payload(&secret, &env).unwrap(), b"UEAU-ROAM");
         assert!(home.open_n32_payload(&secret, &env).is_err());
+
+        // Delimiter injection in subject_nf / target_nf must NOT authenticate across fields
+        let delim_tok = home
+            .issue_sba_token("nudm|nausf", "other", "nudm-ueau", 2000)
+            .unwrap();
+        assert!(!home.verify_sba_token(&delim_tok, "other|nudm-ueau", "nudm-ueau", 1500));
     }
 }

@@ -13,12 +13,19 @@ pub struct LaplaceNoise {
 
 impl LaplaceNoise {
     pub fn new(epsilon: f64) -> Self {
-        assert!(epsilon > 0.0, "Epsilon must be positive");
+        assert!(
+            epsilon.is_finite() && epsilon > 0.0,
+            "Epsilon must be finite and positive"
+        );
         Self { epsilon }
     }
 
     /// Generate a Laplace noise sample (bounded away from Inf/NaN endpoints)
     pub fn sample(&self, sensitivity: f64) -> f64 {
+        assert!(
+            sensitivity.is_finite() && sensitivity > 0.0,
+            "Sensitivity must be finite and positive"
+        );
         let scale = sensitivity / self.epsilon;
         let mut buf = [0u8; 8];
         getrandom::fill(&mut buf).expect("Failed to get random bytes");
@@ -42,6 +49,7 @@ pub struct DifferentialEntropyCollector {
 
 impl DifferentialEntropyCollector {
     pub fn new(epsilon: f64, sample_count: usize) -> Self {
+        assert!(sample_count >= 1, "sample_count must be >= 1");
         Self {
             noise: LaplaceNoise::new(epsilon),
             sample_count,
@@ -56,7 +64,7 @@ impl DifferentialEntropyCollector {
         for _ in 0..self.sample_count {
             let t0 = Instant::now();
             let _ = (0..50).sum::<u64>();
-            let true_timing = t0.elapsed().as_nanos() as f64;
+            let true_timing = (t0.elapsed().as_nanos() as f64).clamp(0.0, 1_000_000.0);
 
             let noisy_timing = self.noise.add_noise(true_timing, 1000.0);
             entropy_input.extend_from_slice(&(noisy_timing as i64).to_le_bytes());
@@ -98,15 +106,26 @@ impl SpectreMeltdownDefender {
         result == 0
     }
 
-    /// Inject random delay to defeat timing analysis
+    /// Inject random delay to defeat timing analysis without modulo bias
     pub fn inject_random_delay(min_us: u64, max_us: u64) {
         if min_us > max_us {
             return;
         }
-        let mut buf = [0u8; 8];
-        getrandom::fill(&mut buf).expect("Failed to get random bytes");
-        let span = (max_us as u128 - min_us as u128).saturating_add(1);
-        let delay_us = (u64::from_le_bytes(buf) as u128 % span + min_us as u128) as u64;
+        let span = (max_us - min_us).saturating_add(1);
+        let delay_offset = if span <= 1 {
+            0
+        } else {
+            let limit = u64::MAX - (u64::MAX % span);
+            let mut buf = [0u8; 8];
+            loop {
+                getrandom::fill(&mut buf).expect("Failed to get random bytes");
+                let r = u64::from_le_bytes(buf);
+                if r < limit {
+                    break r % span;
+                }
+            }
+        };
+        let delay_us = min_us.saturating_add(delay_offset);
         std::thread::sleep(std::time::Duration::from_micros(delay_us));
     }
 

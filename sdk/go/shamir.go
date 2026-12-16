@@ -82,18 +82,13 @@ func ShamirSplit(secret []byte, threshold, numShares int) ([]ShamirShare, error)
 		for subIdx, digit := range digits {
 			elemIdx := byteIdx*2 + subIdx
 			coeffs[0] = digit
-			for c := 1; c < threshold-1; c++ {
+			for c := 1; c < threshold; c++ {
 				v, err := sampleGF251(false)
 				if err != nil {
 					return nil, err
 				}
 				coeffs[c] = v
 			}
-			hi, err := sampleGF251(true)
-			if err != nil {
-				return nil, err
-			}
-			coeffs[threshold-1] = hi
 
 			for sIdx := range shares {
 				x := uint16(shares[sIdx].Index)

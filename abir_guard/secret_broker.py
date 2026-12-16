@@ -49,6 +49,20 @@ class CapabilityToken:
         raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
+    @classmethod
+    def deserialize(cls, encoded: str) -> "CapabilityToken":
+        pad = "=" * (-len(encoded) % 4)
+        obj = json.loads(base64.urlsafe_b64decode(encoded + pad).decode("utf-8"))
+        return cls(
+            jti=str(obj["jti"]),
+            sub=str(obj["sub"]),
+            aud=str(obj["aud"]),
+            scope=str(obj["scope"]),
+            secret_key_id=str(obj["secret_key_id"]),
+            exp=int(obj["exp"]),
+            signature_b64=str(obj["sig"]),
+        )
+
 
 class SecretBroker:
     """Vault-backed credential broker keeping raw API keys out of agent memory."""
@@ -182,8 +196,10 @@ class SecretBroker:
         # 2. Enforce lock-protected replay, revocation, expiry, audience, and scope checks
         current = int(time.time()) if now is None else now
         with self._lock:
-            if len(self._spent_jtis) > 4096:
+            if len(self._spent_jtis) >= 4096:
                 self._spent_jtis = {k: v for k, v in self._spent_jtis.items() if v >= current}
+                while len(self._spent_jtis) >= 4096:
+                    self._spent_jtis.pop(next(iter(self._spent_jtis)), None)
             if token.jti in self._revoked_jtis or (single_use and token.jti in self._spent_jtis):
                 self.vault.audit.log(
                     "broker_use_denied", token.secret_key_id, False, "token revoked/replayed"

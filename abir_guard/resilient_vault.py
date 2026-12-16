@@ -588,7 +588,9 @@ class RemoteServiceCustodian(Custodian):
 
     @staticmethod
     def _fallback_staging_slot(epoch: int, new_gen: int) -> int:
-        return epoch * 1_000_000 + new_gen
+        if new_gen >= 1_000_000_000 or new_gen < 0 or epoch < 0:
+            raise ValueError("epoch and new_gen must satisfy epoch >= 0 and 0 <= new_gen < 1e9")
+        return epoch * 1_000_000_000 + new_gen
 
     def seal_share(self, share: AgentShare, salt: bytes, epoch: int, refresh_gen: int) -> Any:
         raw = _serialize_sealed_share(share, salt, epoch, refresh_gen)
@@ -702,8 +704,16 @@ class RemoteServiceCustodian(Custodian):
         self._staged.pop(staged_key, None)
         if self._transport_rollback is not None:
             self._transport_rollback(self.cid, epoch, new_refresh_gen)
-        elif had_stage and self._transport_destroy is not None:
-            self._transport_destroy(self.cid, self._fallback_staging_slot(epoch, new_refresh_gen))
+        elif self._transport_destroy is not None:
+            # Always attempt cleanup of fallback staging slot (even after coordinator restart when
+            # in-memory `_staged` is empty); ignore missing-slot errors only if not locally staged.
+            try:
+                self._transport_destroy(
+                    self.cid, self._fallback_staging_slot(epoch, new_refresh_gen)
+                )
+            except Exception:
+                if had_stage:
+                    raise
 
     def destroy_epoch(self, epoch: int) -> None:
         if self._transport_destroy is not None:
@@ -1446,11 +1456,15 @@ class ResilientVault:
         rec_v = record["v"]
         if isinstance(rec_v, bool) or not isinstance(rec_v, int) or rec_v != 1:
             raise RecordAuthenticationError(f"Unsupported or invalid record version: {rec_v!r}")
-        epoch = int(record["epoch"])
+        raw_epoch = record["epoch"]
+        if isinstance(raw_epoch, bool) or not isinstance(raw_epoch, int):
+            raise RecordAuthenticationError(f"Invalid record epoch: {raw_epoch!r}")
+        epoch = raw_epoch
         ep = self._get_epoch(epoch)
         if ep.destroyed:
             raise EpochError(f"Epoch {epoch} secret key has been destroyed")
-        if int(record["kem_level"]) != ep.kem_level:
+        raw_kl = record["kem_level"]
+        if isinstance(raw_kl, bool) or not isinstance(raw_kl, int) or raw_kl != ep.kem_level:
             raise RecordAuthenticationError("Record kem_level does not match epoch policy")
 
         wid = str(record["writer_id"])

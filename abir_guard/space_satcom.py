@@ -72,14 +72,44 @@ def _hkdf_derive(secret: bytes, salt: bytes, info: bytes, kdf_hash: str = "sha25
 def _write_atomic_json(path: Path, data: Dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(data, sort_keys=True).encode("utf-8")
-    tmp_path = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
-    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    lock_fd: Optional[int] = None
+    lock_path = path.with_name(f".{path.name}.lock")
     try:
-        os.write(fd, payload)
-        os.fsync(fd)
+        try:
+            import fcntl
+
+            lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        except ImportError:
+            lock_fd = None
+        tmp_path = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            view = memoryview(payload)
+            written = 0
+            while written < len(payload):
+                written += os.write(fd, view[written:])
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp_path, path)
+        try:
+            dir_fd = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            pass
     finally:
-        os.close(fd)
-    os.replace(tmp_path, path)
+        if lock_fd is not None:
+            try:
+                import fcntl
+
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            os.close(lock_fd)
 
 
 def _gf_mul(a: int, b: int) -> int:
@@ -220,6 +250,14 @@ class Gf256ErasureCodec:
 
         shard_size = len(selected[0].payload)
         original_len = selected[0].original_len
+        if (
+            isinstance(original_len, bool)
+            or not isinstance(original_len, int)
+            or shard_size == 0
+            or original_len <= 0
+            or original_len > k * shard_size
+        ):
+            raise ValueError("Invalid erasure shard geometry or original_len")
         if any(len(s.payload) != shard_size or s.original_len != original_len for s in selected):
             raise ValueError("Inconsistent shard metadata")
 
@@ -353,8 +391,14 @@ class SdlsSpaceFrameSeal:
     ) -> None:
         if len(session_secret) < 16:
             raise ValueError("session_secret must be at least 16 bytes")
-        if spi < 0:
-            raise ValueError("spi must be non-negative")
+        if isinstance(spi, bool) or not isinstance(spi, int) or not (0 <= spi <= 0xFFFFFFFF):
+            raise ValueError("spi must fit in unsigned 32-bit integer")
+        if (
+            isinstance(replay_window_size, bool)
+            or not isinstance(replay_window_size, int)
+            or not (1 <= replay_window_size <= 128)
+        ):
+            raise ValueError("replay_window_size must be an integer in 1..128")
         self.spi = spi
         self.kdf_hash = kdf_hash.lower()
         self._tx_seq = 0
@@ -373,8 +417,13 @@ class SdlsSpaceFrameSeal:
         if len(new_session_secret) < 16:
             raise ValueError("new_session_secret must be at least 16 bytes")
         target_spi = (self.spi + 1) if new_spi is None else new_spi
-        if target_spi < 0 or target_spi == self.spi:
-            raise ValueError("new_spi must be non-negative and distinct from current spi")
+        if (
+            isinstance(target_spi, bool)
+            or not isinstance(target_spi, int)
+            or not (0 <= target_spi <= 0xFFFFFFFF)
+            or target_spi == self.spi
+        ):
+            raise ValueError("new_spi must be 32-bit unsigned integer distinct from current spi")
         with self._lock:
             self.spi = target_spi
             self._tx_seq = 0
@@ -521,7 +570,12 @@ class NatSatComBeamHandover:
     ) -> Tuple[BeamHandoverTicket, bytes]:
         if not satellite_id or not source_beam or not target_beam:
             raise ValueError("satellite_id and beam IDs must be non-empty")
-        if epoch <= 0 or epoch > 0xFFFFFFFFFFFFFFFF:
+        if (
+            isinstance(epoch, bool)
+            or not isinstance(epoch, int)
+            or epoch <= 0
+            or epoch > 0xFFFFFFFFFFFFFFFF
+        ):
             raise ValueError("epoch must be in unsigned 64-bit positive range")
         with self._lock:
             if satellite_id in self._revoked_satellites:
@@ -550,7 +604,12 @@ class NatSatComBeamHandover:
             return ticket, beam_key
 
     def derive_beam_key(self, ticket: BeamHandoverTicket) -> bytes:
-        if ticket.epoch <= 0 or ticket.epoch > 0xFFFFFFFFFFFFFFFF:
+        if (
+            isinstance(ticket.epoch, bool)
+            or not isinstance(ticket.epoch, int)
+            or ticket.epoch <= 0
+            or ticket.epoch > 0xFFFFFFFFFFFFFFFF
+        ):
             raise ValueError("Invalid beam handover epoch")
         with self._lock:
             if ticket.satellite_id in self._revoked_satellites:
@@ -825,7 +884,12 @@ class MerkleOtsSigner:
         node = hashlib.sha256(
             b"LEAF|" + struct.pack("!I", sig.leaf_index) + b"".join(recovered_pks)
         ).digest()
-        for level, (sibling_hex, sibling_is_right) in enumerate(sig.auth_path):
+        for level, entry in enumerate(sig.auth_path):
+            if not isinstance(entry, tuple) or len(entry) != 2:
+                return False
+            sibling_hex, sibling_is_right = entry
+            if not isinstance(sibling_hex, str) or not isinstance(sibling_is_right, bool):
+                return False
             expected_is_right = ((sig.leaf_index >> level) & 1) == 0
             if sibling_is_right is not expected_is_right:
                 return False
@@ -1307,21 +1371,27 @@ class HssSigner:
         self._state_key = hashlib.sha256(
             b"ABIR_HSS_STATE|" + self._seed + self.public_key_bytes
         ).digest()
-        if self._state_file is not None:
+        self._persisted_child_idx: Optional[int] = None
+        self._persisted_child_cert: Optional[bytes] = None
+        self._active_child_idx = -1
+        self._child_signer: Optional[LmsSigner] = None
+        self._child_cert_sig: Optional[LmsSignature] = None
+        loaded_existing = False
+        if self._state_file is not None and self._state_file.exists():
             self._load_or_init_state()
+            loaded_existing = True
         if self._counter_hook is not None:
             hook_val = int(self._counter_hook.get_counter(self.public_key_bytes.hex()))
             if hook_val < 0:
                 raise ValueError("Invalid negative counter returned by MonotonicCounterHook")
             self._global_index = max(self._global_index, hook_val)
 
-        self._active_child_idx = -1
-        self._child_signer: Optional[LmsSigner] = None
-        self._child_cert_sig: Optional[LmsSignature] = None
         if self._global_index < self.total_capacity:
             c_idx = self._global_index // self._child_cap
             c_leaf = self._global_index % self._child_cap
             self._activate_child(c_idx, initial_leaf=c_leaf)
+        if self._state_file is not None and not loaded_existing:
+            self._persist_state()
 
     @property
     def public_key_bytes(self) -> bytes:
@@ -1348,30 +1418,57 @@ class HssSigner:
         )
         child._next_leaf = initial_leaf
 
-        self._parent._next_leaf = child_idx
-        self._child_cert_sig = self._parent.sign(child.public_key_bytes)
+        if self._persisted_child_idx == child_idx and self._persisted_child_cert is not None:
+            # Reuse persisted parent LM-OTS certificate signature on reload so we NEVER
+            # re-sign child.public_key_bytes under the same parent leaf with a new c_nonce.
+            cert_sig = LmsSignature.from_bytes(self._persisted_child_cert)
+            if not LmsSigner.verify(
+                child.public_key_bytes, cert_sig, self._parent.public_key_bytes
+            ):
+                raise ValueError(
+                    "Persisted HSS child certificate signature invalid; refusing reload"
+                )
+            self._child_cert_sig = cert_sig
+        else:
+            self._parent._next_leaf = child_idx
+            self._child_cert_sig = self._parent.sign(child.public_key_bytes)
+            self._persisted_child_idx = child_idx
+            self._persisted_child_cert = self._child_cert_sig.to_bytes()
         self._active_child_idx = child_idx
         self._child_signer = child
 
-    def _state_msg(self, global_index: int) -> str:
-        return f"{self.public_key_bytes.hex()}:{global_index}:{self.total_capacity}"
+    def _state_msg(
+        self,
+        global_index: int,
+        child_idx: Optional[int] = None,
+        child_cert_hex: Optional[str] = None,
+    ) -> str:
+        base = f"{self.public_key_bytes.hex()}:{global_index}:{self.total_capacity}"
+        if child_idx is not None and child_cert_hex is not None:
+            return f"{base}:{child_idx}:{child_cert_hex}"
+        return base
 
     def _persist_state(self) -> None:
         if self._state_file is None:
             return
-        _write_atomic_json(
-            self._state_file,
-            {
-                "pk_hex": self.public_key_bytes.hex(),
-                "global_index": self._global_index,
-                "total_capacity": self.total_capacity,
-                "tag": hmac.new(
-                    self._state_key,
-                    self._state_msg(self._global_index).encode("utf-8"),
-                    hashlib.sha256,
-                ).hexdigest(),
-            },
+        cert_idx = self._active_child_idx if self._active_child_idx >= 0 else None
+        cert_hex = (
+            self._child_cert_sig.to_bytes().hex() if self._child_cert_sig is not None else None
         )
+        state_obj: Dict[str, Any] = {
+            "pk_hex": self.public_key_bytes.hex(),
+            "global_index": self._global_index,
+            "total_capacity": self.total_capacity,
+        }
+        if cert_idx is not None and cert_hex is not None:
+            state_obj["active_child_idx"] = cert_idx
+            state_obj["active_child_cert_hex"] = cert_hex
+        state_obj["tag"] = hmac.new(
+            self._state_key,
+            self._state_msg(self._global_index, cert_idx, cert_hex).encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        _write_atomic_json(self._state_file, state_obj)
 
     def _load_or_init_state(self) -> None:
         if self._state_file is None:
@@ -1386,31 +1483,51 @@ class HssSigner:
         if not isinstance(data, dict):
             raise ValueError("Invalid HSS state format")
         gi = data.get("global_index")
+        c_idx = data.get("active_child_idx")
+        c_cert_hex = data.get("active_child_cert_hex")
+        has_cert = c_idx is not None or c_cert_hex is not None
+        if has_cert:
+            if (
+                isinstance(c_idx, bool)
+                or not isinstance(c_idx, int)
+                or c_idx < 0
+                or not isinstance(c_cert_hex, str)
+                or not c_cert_hex
+            ):
+                raise ValueError("Invalid persisted HSS child certificate metadata")
+            expected_msg = self._state_msg(gi if isinstance(gi, int) else -1, c_idx, c_cert_hex)
+        else:
+            expected_msg = self._state_msg(gi if isinstance(gi, int) else -1)
         if (
             data.get("pk_hex") != self.public_key_bytes.hex()
             or data.get("total_capacity") != self.total_capacity
             or not isinstance(gi, int)
             or isinstance(gi, bool)
             or not (0 <= gi <= self.total_capacity)
-            or not _verify_state_tag(self._state_key, self._state_msg(gi), data.get("tag", ""))
+            or not _verify_state_tag(self._state_key, expected_msg, data.get("tag", ""))
         ):
             raise ValueError("Mismatched or tampered HSS state; refusing leaf reuse")
         self._global_index = gi
+        if has_cert and isinstance(c_cert_hex, str):
+            try:
+                self._persisted_child_idx = c_idx
+                self._persisted_child_cert = bytes.fromhex(c_cert_hex)
+            except ValueError as exc:
+                raise ValueError("Corrupted persisted HSS child cert hex") from exc
 
     def sign(self, message: bytes) -> HssSignature:
         with self._lock:
             if self._global_index >= self.total_capacity:
                 raise RuntimeError("HSS key hierarchy exhausted")
             curr = self._global_index
+            child_idx = curr // self._child_cap
+            if child_idx != self._active_child_idx or self._child_signer is None:
+                self._activate_child(child_idx, initial_leaf=0)
             next_val = curr + 1
             self._global_index = next_val
             if self._counter_hook is not None:
                 self._counter_hook.advance_counter(self.public_key_bytes.hex(), next_val)
             self._persist_state()
-
-            child_idx = curr // self._child_cap
-            if child_idx != self._active_child_idx or self._child_signer is None:
-                self._activate_child(child_idx, initial_leaf=0)
             if self._child_signer is None or self._child_cert_sig is None:
                 raise RuntimeError("HSS active child tree unavailable")
             bottom_sig = self._child_signer.sign(message)
@@ -1546,8 +1663,8 @@ class XmssSignature:
 
     @classmethod
     def from_bytes(cls, raw: bytes, oid: int = XMSS_SHA2_10_256) -> "XmssSignature":
-        if oid not in _XMSS_PARAMS:
-            raise ValueError(f"Unsupported XMSS OID: 0x{oid:08x}")
+        if isinstance(oid, bool) or not isinstance(oid, int) or oid not in _XMSS_PARAMS:
+            raise ValueError(f"Unsupported XMSS OID: {oid!r}")
         n, h = _XMSS_PARAMS[oid]
         expected = 4 + n + 67 * n + h * n
         if len(raw) != expected:
@@ -1570,6 +1687,8 @@ class XmssSigner:
         state_file: Optional[Union[str, Path]] = None,
         counter_hook: Optional[MonotonicCounterHook] = None,
     ) -> None:
+        if isinstance(oid, bool) or not isinstance(oid, int) or oid not in _XMSS_PARAMS:
+            raise ValueError(f"Unsupported XMSS OID: {oid!r}")
         if oid not in _XMSS_PARAMS:
             raise ValueError(f"Unsupported XMSS OID: 0x{oid:08x}")
         if master_seed is not None and state_file is None and counter_hook is None:

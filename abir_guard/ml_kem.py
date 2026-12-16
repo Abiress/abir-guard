@@ -159,23 +159,31 @@ class MLKEM1024:
             return True
 
         try:
-            from liboqs import Kem
+            import oqs
 
-            self._kem = Kem("ML-KEM-1024")
+            self._kem = oqs.KeyEncapsulation("ML-KEM-1024")
             self._backend = "liboqs"
             return True
         except ImportError:
-            self._kem = None
-            self._backend = "x25519"
-            if self._warn_on_fallback:
-                warnings.warn(
-                    "MLKEM1024: neither pqcrypto nor liboqs available — "
-                    "falling back to classical X25519. "
-                    "This is NOT quantum-safe. Install pqcrypto for production.",
-                    UserWarning,
-                    stacklevel=3,
-                )
-            return False
+            try:
+                from liboqs import Kem
+
+                self._kem = Kem("ML-KEM-1024")
+                self._backend = "liboqs"
+                return True
+            except ImportError:
+                pass
+        self._kem = None
+        self._backend = "x25519"
+        if self._warn_on_fallback:
+            warnings.warn(
+                "MLKEM1024: neither pqcrypto nor liboqs available — "
+                "falling back to classical X25519. "
+                "This is NOT quantum-safe. Install pqcrypto for production.",
+                UserWarning,
+                stacklevel=3,
+            )
+        return False
 
     def backend(self) -> str:
         return self._backend or "none"
@@ -229,8 +237,11 @@ class MLKEM1024:
                 if self._backend == "pqcrypto":
                     ct, ss = self._kem["encrypt"](public_key)
                 elif self._backend == "liboqs":
-                    ct = self._kem.encapsulate(public_key)
-                    ss = self._kem.export_shared_secret()
+                    if hasattr(self._kem, "encap_secret"):
+                        ct, ss = self._kem.encap_secret(public_key)
+                    else:
+                        ct = self._kem.encapsulate(public_key)
+                        ss = self._kem.export_shared_secret()
                 else:
                     ct, ss = self._x25519_encapsulate(public_key)
             except SecurityException:
@@ -277,7 +288,22 @@ class MLKEM1024:
                 if self._backend == "pqcrypto":
                     ss = cast(bytes, self._kem["decrypt"](secret_key, ciphertext))
                 elif self._backend == "liboqs":
-                    ss = cast(bytes, self._kem.decapsulate(ciphertext, secret_key))
+                    if hasattr(self._kem, "decap_secret"):
+                        lvl_oqs_name = f"ML-KEM-{lvl}"
+                        if hasattr(self._kem, "__class__") and hasattr(
+                            self._kem.__class__, "__module__"
+                        ):
+                            try:
+                                import oqs
+
+                                dec_kem = oqs.KeyEncapsulation(lvl_oqs_name, secret_key=secret_key)
+                                ss = cast(bytes, dec_kem.decap_secret(ciphertext))
+                            except Exception:
+                                ss = cast(bytes, self._kem.decap_secret(ciphertext))
+                        else:
+                            ss = cast(bytes, self._kem.decap_secret(ciphertext))
+                    else:
+                        ss = cast(bytes, self._kem.decapsulate(ciphertext, secret_key))
                 else:
                     ss = self._x25519_decapsulate(ciphertext, secret_key)
             except SecurityException:
@@ -420,6 +446,8 @@ class HybridKem:
         x_eph_sk = x25519.X25519PrivateKey.generate()
         x_eph_pk = x_eph_sk.public_key()
         x_raw_shared = x_eph_sk.exchange(x_recipient_pk)
+        if not any(x_raw_shared):
+            raise SecurityException("X25519 small-subgroup all-zero shared secret rejected")
         # Derive x_ss via HKDF so it's independent of ml_ss
         x_ss = HKDF(
             algorithm=hashes.SHA256(),
@@ -467,6 +495,8 @@ class HybridKem:
             x_pk_bytes = x_sk.public_key().public_bytes_raw()
             x_eph_pk = x25519.X25519PublicKey.from_public_bytes(x_eph_pk_bytes)
             x_raw_shared = x_sk.exchange(x_eph_pk)
+            if not any(x_raw_shared):
+                raise SecurityException("X25519 small-subgroup all-zero shared secret rejected")
             x_ss = HKDF(
                 algorithm=hashes.SHA256(),
                 length=32,
@@ -552,22 +582,30 @@ class MlKemParameterized(MLKEM1024):
             return True
 
         try:
-            from liboqs import Kem
+            import oqs
 
-            self._kem = Kem(oqs_name)
+            self._kem = oqs.KeyEncapsulation(oqs_name)
             self._backend = "liboqs"
             return True
         except ImportError:
-            self._kem = None
-            self._backend = "x25519"
-            if self._warn_on_fallback:
-                warnings.warn(
-                    f"{oqs_name}: neither pqcrypto nor liboqs available — "
-                    "falling back to classical X25519 (NOT quantum-safe).",
-                    UserWarning,
-                    stacklevel=3,
-                )
-            return False
+            try:
+                from liboqs import Kem
+
+                self._kem = Kem(oqs_name)
+                self._backend = "liboqs"
+                return True
+            except ImportError:
+                pass
+        self._kem = None
+        self._backend = "x25519"
+        if self._warn_on_fallback:
+            warnings.warn(
+                f"{oqs_name}: neither pqcrypto nor liboqs available — "
+                "falling back to classical X25519 (NOT quantum-safe).",
+                UserWarning,
+                stacklevel=3,
+            )
+        return False
 
 
 class MLKEM512(MlKemParameterized):

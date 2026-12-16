@@ -10,12 +10,12 @@ When FIPS mode is enabled:
 - Approved random number generators only
 - All operations logged for audit trail
 
-Approved Algorithms (FIPS 140-3):
+Approved Algorithms (FIPS 140-3 aligned):
 - Encryption: AES-256-GCM (FIPS 197)
-- Key Derivation: HKDF-SHA256 (SP 800-56C) or Argon2id
-- Hashing: SHA-256, SHA-384, SHA-512, SHA3-256, SHA3-512
-- Digital Signatures: ML-DSA-65 (FIPS 204)
-- Key Encapsulation: ML-KEM-1024 (FIPS 203) — Production via pqcrypto
+- Key Derivation: HKDF-SHA256 / HKDF-SHA384 / HKDF-SHA512 (SP 800-56C); Argon2id is non-FIPS
+- Hashing: SHA-256, SHA-384, SHA-512, SHA3-256, SHA3-384, SHA3-512
+- Digital Signatures: ML-DSA-65 / ML-DSA-87 (FIPS 204)
+- Key Encapsulation: ML-KEM-1024 (FIPS 203) — via pqcrypto
 - RNG: OS CSPRNG (/dev/urandom, CryptGenRandom)
 
 Blocked:
@@ -46,8 +46,22 @@ class FIPSConfig:
     MIN_AES_KEY_BITS = 256
     MIN_SHARED_SECRET_BITS = 256
     REQUIRED_NONCE_BITS = 96
-    APPROVED_HASH_ALGORITHMS = {"sha256", "sha384", "sha512", "sha3_256", "sha3_512"}
+    APPROVED_HASH_ALGORITHMS = {
+        "sha256",
+        "sha384",
+        "sha512",
+        "sha3_256",
+        "sha3_384",
+        "sha3_512",
+    }
     MIN_PASSWORD_LENGTH = 8  # for key derivation
+
+
+def _normalize_fips_hash(algorithm: str) -> str:
+    low = algorithm.strip().lower()
+    if low.startswith("sha-"):
+        return "sha" + low[4:]
+    return low.replace("-", "_")
 
 
 class FIPSValidator:
@@ -76,7 +90,8 @@ class FIPSValidator:
     @staticmethod
     def validate_hash_algorithm(algorithm: str) -> None:
         """Ensure hash algorithm is FIPS-approved."""
-        if algorithm.lower() not in FIPSConfig.APPROVED_HASH_ALGORITHMS:
+        alg_norm = _normalize_fips_hash(algorithm)
+        if alg_norm not in FIPSConfig.APPROVED_HASH_ALGORITHMS:
             raise FIPSModeError(
                 f"Non-FIPS hash algorithm: {algorithm}. "
                 f"Approved: {FIPSConfig.APPROVED_HASH_ALGORITHMS}"
@@ -158,15 +173,31 @@ class FIPSEncryptor:
         self._log_operation("decrypt", len(plaintext))
         return cast(bytes, plaintext)
 
-    def derive_key(self, secret: bytes, info: bytes = b"", salt: Optional[bytes] = None) -> bytes:
-        """FIPS-compliant key derivation using HKDF-SHA256."""
+    def derive_key(
+        self,
+        secret: bytes,
+        info: bytes = b"",
+        salt: Optional[bytes] = None,
+        hash_algorithm: str = "sha256",
+    ) -> bytes:
+        """FIPS-compliant key derivation using HKDF-SHA256/384/512."""
         self.validator.validate_shared_secret(secret)
-        self.validator.validate_hash_algorithm("sha256")
+        alg_norm = _normalize_fips_hash(hash_algorithm)
+        self.validator.validate_hash_algorithm(alg_norm)
+        hkdf_hashes = {
+            "sha256": hashes.SHA256,
+            "sha384": hashes.SHA384,
+            "sha512": hashes.SHA512,
+        }
+        if alg_norm not in hkdf_hashes:
+            raise FIPSModeError(
+                f"HKDF requires SHA-256, SHA-384, or SHA-512 (got {hash_algorithm!r})"
+            )
         if not info and salt is None:
             salt = b"Abir-Guard-FIPS-HKDF-2026"
 
         hkdf = HKDF(
-            algorithm=hashes.SHA256(),
+            algorithm=hkdf_hashes[alg_norm](),
             length=32,
             salt=salt,
             info=info,
@@ -178,19 +209,21 @@ class FIPSEncryptor:
 
     def hash_data(self, data: bytes, algorithm: str = "sha256") -> bytes:
         """FIPS-compliant hashing."""
-        self.validator.validate_hash_algorithm(algorithm)
+        alg_norm = _normalize_fips_hash(algorithm)
+        self.validator.validate_hash_algorithm(alg_norm)
 
         alg_map = {
             "sha256": hashlib.sha256,
             "sha384": hashlib.sha384,
             "sha512": hashlib.sha512,
             "sha3_256": hashlib.sha3_256,
+            "sha3_384": hashlib.sha3_384,
             "sha3_512": hashlib.sha3_512,
         }
-        h = alg_map[algorithm.lower()]()
+        h = alg_map[alg_norm]()
         h.update(data)
         digest = h.digest()
-        self._log_operation(f"hash:{algorithm.lower()}", len(data))
+        self._log_operation(f"hash:{alg_norm}", len(data))
         return digest
 
     def _log_operation(self, operation: str, data_size: int) -> None:

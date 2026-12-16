@@ -11,17 +11,6 @@
 /// Prime for GF(251) — largest prime < 256
 const PRIME: u16 = 251;
 
-fn sample_gf251_nonzero() -> u8 {
-    let mut b = [0u8; 1];
-    loop {
-        getrandom::fill(&mut b).expect("Failed to get random bytes");
-        // Rejection sampling over 1..=250 eliminates modulo bias
-        if b[0] >= 1 && b[0] < PRIME as u8 {
-            return b[0];
-        }
-    }
-}
-
 fn sample_gf251() -> u8 {
     let mut b = [0u8; 1];
     loop {
@@ -66,9 +55,9 @@ fn gf_inv(a: u8) -> u8 {
 /// producing constant-length shares (`2 * secret.len()`) for any `0..=255` binary input.
 ///
 /// # Panics
-/// - If `threshold < 2` or `num_shares < threshold`
-/// - If `num_shares > 250` (non-zero x-coordinate limit in `GF(251)`)
+/// - If `secret` is empty, `threshold < 2`, `num_shares < threshold`, or `num_shares > 250`
 pub fn split(secret: &[u8], threshold: usize, num_shares: usize) -> Vec<Share> {
+    assert!(!secret.is_empty(), "Secret cannot be empty");
     assert!(threshold >= 2, "Threshold must be >= 2");
     assert!(num_shares >= threshold, "Shares must be >= threshold");
     assert!(num_shares <= 250, "Shares must be <= 250 in GF(251)");
@@ -87,14 +76,13 @@ pub fn split(secret: &[u8], threshold: usize, num_shares: usize) -> Vec<Share> {
         for (sub_idx, &digit) in digits.iter().enumerate() {
             let elem_idx = byte_idx * 2 + sub_idx;
 
-            // Uniform random polynomial coefficients in GF(251).
-            // Highest-degree term is sampled non-zero so degree == threshold - 1.
+            // Sample all random coefficients c_1..c_{t-1} uniformly over GF(251)
+            // (including 0) to preserve Shamir information-theoretic secrecy.
             let mut coeffs = vec![0u8; threshold];
             coeffs[0] = digit;
-            for coeff in coeffs.iter_mut().take(threshold - 1).skip(1) {
+            for coeff in coeffs.iter_mut().take(threshold).skip(1) {
                 *coeff = sample_gf251();
             }
-            coeffs[threshold - 1] = sample_gf251_nonzero();
 
             // Evaluate polynomial at each x = 1, 2, ..., n
             for share in shares.iter_mut() {
@@ -125,9 +113,9 @@ pub fn try_reconstruct(shares: &[Share]) -> Result<Vec<u8>, String> {
     }
 
     let encoded_len = shares[0].data.len();
-    if encoded_len % 2 != 0 {
+    if encoded_len == 0 || encoded_len % 2 != 0 {
         return Err(format!(
-            "Invalid share data length {} (must be even base-251 pair count)",
+            "Invalid share data length {} (must be positive even base-251 pair count)",
             encoded_len
         ));
     }
@@ -376,5 +364,30 @@ mod tests {
             },
         ];
         assert!(try_reconstruct(&corrupted).is_err());
+    }
+
+    #[test]
+    #[should_panic(expected = "Secret cannot be empty")]
+    fn test_split_empty_secret_rejected() {
+        let _ = split(&[], 2, 3);
+    }
+
+    #[test]
+    fn test_t2_uniform_zero_slope_coefficient_allowed() {
+        // With threshold=2 over GF(251), uniform c_1 in 0..251 MUST allow c_1 == 0 (~1/251 per digit)
+        // so share y_0 can match the high base-251 digit without deterministic elimination leaks.
+        let secret = [252u8; 32]; // high digits are all 1, low digits are all 1
+        let mut saw_equal_digit = false;
+        for _ in 0..64 {
+            let shares = split(&secret, 2, 3);
+            if shares[0].data.contains(&1) {
+                saw_equal_digit = true;
+                break;
+            }
+        }
+        assert!(
+            saw_equal_digit,
+            "c_1=0 must be reachable in GF(251) uniform sampling"
+        );
     }
 }

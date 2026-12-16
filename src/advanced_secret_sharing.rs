@@ -288,15 +288,20 @@ impl ProactiveRefresher {
         threshold: usize,
         seed: &[u8],
     ) -> Result<(Vec<Share>, Vec<VssCommitment>), AdvancedSharingError> {
-        if threshold == 0 || threshold > shares.len() || shares.is_empty() {
+        if threshold < 2 || threshold > shares.len() || shares.is_empty() {
             return Err(AdvancedSharingError::InvalidThreshold);
         }
         let share_len = shares[0].data.len();
         if share_len == 0 || shares.iter().any(|s| s.data.len() != share_len) {
             return Err(AdvancedSharingError::InvalidShareLength);
         }
+        let mut seen_indices = std::collections::HashSet::with_capacity(shares.len());
         for s in shares {
-            if s.index == 0 || s.data.iter().any(|&b| b >= 251) {
+            if s.index == 0
+                || (s.index as u16) >= 251
+                || !seen_indices.insert(s.index)
+                || s.data.iter().any(|&b| b >= 251)
+            {
                 return Err(AdvancedSharingError::IndexOutOfBounds);
             }
         }

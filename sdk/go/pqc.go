@@ -124,11 +124,13 @@ func DeriveTranscriptKey(mlSS, xSS, mlPK, xPK, mlCT, xCT, context []byte) ([]byt
 	ikm := make([]byte, 0, len(mlSS)+len(xSS))
 	ikm = append(ikm, mlSS...)
 	ikm = append(ikm, xSS...)
+	defer clear(ikm)
 
 	// HKDF-SHA384 Extract: PRK = HMAC-SHA384(salt="Abir-Guard-Hybrid-KEM-v1", IKM=ml_ss||x_ss)
 	extract := hmac.New(sha512.New384, []byte("Abir-Guard-Hybrid-KEM-v1"))
 	extract.Write(ikm)
 	prk := extract.Sum(nil)
+	defer clear(prk)
 
 	// HKDF-SHA384 Expand (single 48-byte block truncated to 32 bytes)
 	expand := hmac.New(sha512.New384, prk)
@@ -169,6 +171,7 @@ func HybridEncapsulate(mlPK, xPK, context []byte) (*HybridCiphertext, []byte, er
 	if err != nil {
 		return nil, nil, err
 	}
+	defer clear(mlSS)
 	peerX, err := ecdh.X25519().NewPublicKey(xPK)
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid X25519 public key: %w", err)
@@ -181,6 +184,7 @@ func HybridEncapsulate(mlPK, xPK, context []byte) (*HybridCiphertext, []byte, er
 	if err != nil {
 		return nil, nil, fmt.Errorf("x25519 exchange: %w", err)
 	}
+	defer clear(xSS)
 	xCT := ephX.PublicKey().Bytes()
 
 	combined, err := DeriveTranscriptKey(mlSS, xSS, mlPK, xPK, mlCT, xCT, context)

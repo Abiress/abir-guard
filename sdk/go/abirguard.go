@@ -138,6 +138,9 @@ func (v *Vault) generateKeypairLocked(keyID string) (*KeyPair, error) {
 	if v.isRevoked(keyID) {
 		return nil, fmt.Errorf("key %s is revoked", keyID)
 	}
+	if meta := v.metadata[keyID]; meta != nil && meta.IsExpired {
+		return nil, fmt.Errorf("key %s is expired", keyID)
+	}
 
 	if v.usePQ {
 		hkp, err := GenerateHybridKeyPair()
@@ -208,6 +211,9 @@ func (v *Vault) Encrypt(keyID string, plaintext []byte) (*Ciphertext, error) {
 
 	if v.isRevoked(keyID) {
 		return nil, fmt.Errorf("key %s is revoked", keyID)
+	}
+	if meta := v.metadata[keyID]; meta != nil && meta.IsExpired {
+		return nil, fmt.Errorf("key %s is expired", keyID)
 	}
 
 	if _, ok := v.keypairs[keyID]; !ok {
@@ -329,19 +335,12 @@ func (v *Vault) Decrypt(keyID string, ct *Ciphertext) ([]byte, error) {
 			return nil, fmt.Errorf("invalid x25519_eph_pk: %w", err)
 		}
 		ver := ct.KeyVersion
-		var hkp *HybridKeyPair
 		if ver == 0 {
-			ver = v.activeVersion[keyID]
-			if vers, hasVers := v.hybridVersions[keyID]; hasVers {
-				hkp = vers[ver]
-			}
-			if hkp == nil {
-				hkp = v.hybridKeys[keyID]
-			}
-		} else {
-			if vers, hasVers := v.hybridVersions[keyID]; hasVers {
-				hkp = vers[ver]
-			}
+			return nil, fmt.Errorf("ciphertexts in PQC vault require non-zero key_version")
+		}
+		var hkp *HybridKeyPair
+		if vers, hasVers := v.hybridVersions[keyID]; hasVers {
+			hkp = vers[ver]
 		}
 		if hkp == nil {
 			return nil, fmt.Errorf("no hybrid key version %d for %s", ver, keyID)
@@ -403,6 +402,22 @@ func (v *Vault) RevokeKey(keyID, reason, revokedBy, details string) error {
 		RevokedBy: revokedBy,
 		Details:   details,
 	}
+	if kp := v.keypairs[keyID]; kp != nil {
+		clear(kp.SharedKey)
+	}
+	if hkp := v.hybridKeys[keyID]; hkp != nil {
+		clear(hkp.MLKemSeed)
+		clear(hkp.X25519SK)
+	}
+	for _, vhkp := range v.hybridVersions[keyID] {
+		if vhkp != nil {
+			clear(vhkp.MLKemSeed)
+			clear(vhkp.X25519SK)
+		}
+	}
+	delete(v.keypairs, keyID)
+	delete(v.hybridKeys, keyID)
+	delete(v.hybridVersions, keyID)
 
 	v.log("revoke", keyID, true, reason)
 	return nil

@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import secrets
+import threading
 import time
 from pathlib import Path
 from typing import Any, Optional, cast
@@ -151,6 +152,7 @@ class EncryptedVault:
         self._salt: Optional[bytes] = None
         self._master_key: Optional[bytes] = None
         self._canary_key: Optional[str] = None  # For breach detection
+        self._lock = threading.RLock()
 
     def _get_key(self) -> bytes:
         """Get or derive master encryption key"""
@@ -250,8 +252,19 @@ class EncryptedVault:
             "hash": hashlib.sha256(canary_id.encode()).hexdigest(),
         }
         try:
-            CANARY_FILE.write_text(json.dumps(canary_data))
-            os.chmod(CANARY_FILE, 0o600)
+            VAULT_DIR.mkdir(parents=True, exist_ok=True)
+            tmp_canary = CANARY_FILE.with_name(f".{CANARY_FILE.name}.{secrets.token_hex(6)}.tmp")
+            fd = os.open(
+                tmp_canary,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+            )
+            try:
+                os.write(fd, json.dumps(canary_data).encode("utf-8"))
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.replace(tmp_canary, CANARY_FILE)
         except OSError:
             pass
 
@@ -288,17 +301,29 @@ class EncryptedVault:
             "ok": success,
         }
 
-        # Append to file (no encryption for audit, but hash-chained)
-        try:
-            if AUDIT_FILE.exists():
-                prev = AUDIT_FILE.read_text().strip().split("\n")[-1]
-                entry["prev_hash"] = hashlib.sha256(prev.encode()).hexdigest()
-            entry["hash"] = hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()
+        # Append to file (no encryption for audit, hash-chained with O_NOFOLLOW + 0o600)
+        with self._lock:
+            try:
+                if AUDIT_FILE.exists():
+                    prev_lines = [ln for ln in AUDIT_FILE.read_text().strip().split("\n") if ln]
+                    if prev_lines:
+                        entry["prev_hash"] = hashlib.sha256(prev_lines[-1].encode()).hexdigest()
+                entry["hash"] = hashlib.sha256(
+                    json.dumps(entry, sort_keys=True).encode()
+                ).hexdigest()
 
-            with open(AUDIT_FILE, "a") as f:
-                f.write(json.dumps(entry) + "\n")
-        except OSError:
-            pass
+                fd = os.open(
+                    AUDIT_FILE,
+                    os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0),
+                    0o600,
+                )
+                try:
+                    os.write(fd, (json.dumps(entry, sort_keys=True) + "\n").encode("utf-8"))
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            except OSError:
+                pass
 
 
 def migrate_plaintext_vault(passphrase: str) -> bool:
@@ -315,7 +340,12 @@ def migrate_plaintext_vault(passphrase: str) -> bool:
         old_data = json.loads(old_file.read_text())
         vault = EncryptedVault(passphrase)
 
-        for entry in old_data:
+        entries = (
+            [{"key_id": k, **v} for k, v in old_data.items()]
+            if isinstance(old_data, dict)
+            else list(old_data)
+        )
+        for entry in entries:
             vault.store_key(
                 entry["key_id"],
                 entry["public_key"],

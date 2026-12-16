@@ -142,6 +142,8 @@ pub fn validate_negotiation(
     if off.security_tier < req.security_tier
         || (req.require_pq && !off.require_pq)
         || (req.cnsa_2_0_aligned && !off.cnsa_2_0_aligned)
+        || (req.require_hardware_backing && !off.require_hardware_backing)
+        || (!req.allow_silent_fallback && off.allow_silent_fallback)
     {
         return Err(ProfileError::DowngradeRejected {
             required: req.profile_id.to_owned(),

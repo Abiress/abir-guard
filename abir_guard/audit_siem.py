@@ -156,9 +156,16 @@ class SignedAuditLog:
             line = (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode(
                 "utf-8"
             )
-            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            fd = os.open(
+                self.path,
+                os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+            )
             try:
-                os.write(fd, line)
+                view = memoryview(line)
+                written = 0
+                while written < len(line):
+                    written += os.write(fd, view[written:])
                 os.fsync(fd)
             finally:
                 os.close(fd)
@@ -183,9 +190,13 @@ class SignedAuditLog:
         *,
         vendor: str = "AQDI",
         product: str = "AbirGuard",
-        version: str = "4.3.2",
+        version: Optional[str] = None,
     ) -> str:
         """Export log records in ArcSight Common Event Format (CEF) with safe field escaping."""
+        if version is None:
+            from . import VERSION
+
+            version = VERSION
         lines: List[str] = []
         v_clean = _cef_escape_header(vendor)
         p_clean = _cef_escape_header(product)
@@ -264,6 +275,21 @@ def verify_signed_audit_file(
         if rec.get("prev_hash") != expected_prev:
             return False, idx - 1, f"Hash chain break at line {idx}"
 
+        expected_keys = {
+            "action",
+            "actor",
+            "alg",
+            "details",
+            "entry_hash",
+            "prev_hash",
+            "signature_b64",
+            "success",
+            "target",
+            "ts",
+        }
+        if not isinstance(rec, dict) or set(rec.keys()) != expected_keys:
+            return False, idx - 1, f"Unexpected or missing JSON keys at line {idx}"
+
         core = {
             "action": rec["action"],
             "actor": rec["actor"],
@@ -280,7 +306,7 @@ def verify_signed_audit_file(
             return False, idx - 1, f"Entry hash mismatch at line {idx}"
 
         try:
-            sig = base64.b64decode(sig_b64)
+            sig = base64.b64decode(sig_b64, validate=True)
         except Exception:
             return False, idx - 1, f"Invalid base64 signature at line {idx}"
 

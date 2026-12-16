@@ -71,6 +71,15 @@ SIGNATURE_SPECS: Dict[str, SignatureSpec] = {
         True,
         "pqcrypto.sign.slh_dsa_sha2_192f",
     ),
+    "SLH-DSA-SHA2-192S": SignatureSpec(
+        "SLH-DSA-SHA2-192s",
+        "NIST FIPS 205",
+        "pqcrypto.sign.sphincs_sha2_192s_simple",
+        3,
+        False,
+        True,
+        "pqcrypto.sign.slh_dsa_sha2_192s",
+    ),
     "SLH-DSA-SHA2-256F": SignatureSpec(
         "SLH-DSA-SHA2-256f",
         "NIST FIPS 205",
@@ -79,6 +88,15 @@ SIGNATURE_SPECS: Dict[str, SignatureSpec] = {
         False,
         True,
         "pqcrypto.sign.slh_dsa_sha2_256f",
+    ),
+    "SLH-DSA-SHA2-256S": SignatureSpec(
+        "SLH-DSA-SHA2-256s",
+        "NIST FIPS 205",
+        "pqcrypto.sign.sphincs_sha2_256s_simple",
+        5,
+        False,
+        True,
+        "pqcrypto.sign.slh_dsa_sha2_256s",
     ),
     "SLH-DSA-SHAKE-128F": SignatureSpec(
         "SLH-DSA-SHAKE-128f",
@@ -89,6 +107,33 @@ SIGNATURE_SPECS: Dict[str, SignatureSpec] = {
         True,
         "pqcrypto.sign.slh_dsa_shake_128f",
     ),
+    "SLH-DSA-SHAKE-128S": SignatureSpec(
+        "SLH-DSA-SHAKE-128s",
+        "NIST FIPS 205",
+        "pqcrypto.sign.sphincs_shake_128s_simple",
+        1,
+        False,
+        True,
+        "pqcrypto.sign.slh_dsa_shake_128s",
+    ),
+    "SLH-DSA-SHAKE-192F": SignatureSpec(
+        "SLH-DSA-SHAKE-192f",
+        "NIST FIPS 205",
+        "pqcrypto.sign.sphincs_shake_192f_simple",
+        3,
+        False,
+        True,
+        "pqcrypto.sign.slh_dsa_shake_192f",
+    ),
+    "SLH-DSA-SHAKE-192S": SignatureSpec(
+        "SLH-DSA-SHAKE-192s",
+        "NIST FIPS 205",
+        "pqcrypto.sign.sphincs_shake_192s_simple",
+        3,
+        False,
+        True,
+        "pqcrypto.sign.slh_dsa_shake_192s",
+    ),
     "SLH-DSA-SHAKE-256F": SignatureSpec(
         "SLH-DSA-SHAKE-256f",
         "NIST FIPS 205",
@@ -97,6 +142,15 @@ SIGNATURE_SPECS: Dict[str, SignatureSpec] = {
         False,
         True,
         "pqcrypto.sign.slh_dsa_shake_256f",
+    ),
+    "SLH-DSA-SHAKE-256S": SignatureSpec(
+        "SLH-DSA-SHAKE-256s",
+        "NIST FIPS 205",
+        "pqcrypto.sign.sphincs_shake_256s_simple",
+        5,
+        False,
+        True,
+        "pqcrypto.sign.slh_dsa_shake_256s",
     ),
 }
 
@@ -114,9 +168,11 @@ class PqcSigner:
 
     def __init__(self, algorithm: str = "ML-DSA-87") -> None:
         self.spec = get_signature_spec(algorithm)
-        candidates = [self.spec.pqcrypto_module]
+        # Prefer final FIPS 205 module (`slh_dsa_*`) before pre-final SPHINCS+ module
+        candidates: list[str] = []
         if self.spec.pqcrypto_v1_module:
             candidates.append(self.spec.pqcrypto_v1_module)
+        candidates.append(self.spec.pqcrypto_module)
 
         loaded: Any = None
         loaded_name = ""

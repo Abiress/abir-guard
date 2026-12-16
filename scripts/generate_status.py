@@ -41,7 +41,7 @@ def _parse_rust(log_text: str) -> str:
 
 
 def _parse_go(log_text: str) -> str:
-    passes = len(re.findall(r"^--- PASS:\s+Test", log_text, re.MULTILINE))
+    passes = len(re.findall(r"^--- PASS:\s+(?:Test|Fuzz)[^\s/]+", log_text, re.MULTILINE))
     fails = len(re.findall(r"^--- FAIL:\s+", log_text, re.MULTILINE))
     fuzz_m = re.findall(r"execs:\s+(\d+)", log_text)
     if passes == 0 and not fuzz_m:
@@ -60,7 +60,7 @@ def _parse_js(log_text: str) -> str:
 
 
 def _parse_advisories(cargo_log: str, pip_log: str, js_log: str) -> int | None:
-    if not cargo_log and not pip_log:
+    if not cargo_log and not pip_log and not js_log:
         return None
     advisories = 0
     if "vulnerability found" in cargo_log or "vulnerabilities found" in cargo_log:
@@ -307,6 +307,11 @@ def main() -> None:
     py_short = py_status.split(",")[0]
     rs_short = f"{rs_status.split()[0]} Rust" if rs_status != "PENDING" else "PENDING"
     go_short = f"{go_status.split()[0]} Go" if go_status != "PENDING" else "PENDING"
+    js_short = (
+        "JS ok"
+        if js_status.startswith("passed")
+        else ("JS PENDING" if js_status == "PENDING" else "JS check")
+    )
 
     mlkem_keys = (
         "js_mlkem_keyGen",
@@ -315,25 +320,34 @@ def main() -> None:
         "python_mlkem_encapsulationKeyCheck",
         "python_mlkem_decapsulationKeyCheck",
     )
+    mlkem_avail = (
+        lock["ML-KEM-keyGen-FIPS203.json"]["total_vectors"]
+        + lock["ML-KEM-encapDecap-FIPS203.json"]["total_vectors"]
+    )
     mlkem_run = sum(
         (mlkem_stats.get(k, [0, 0, 0])[0] + mlkem_stats.get(k, [0, 0, 0])[1]) for k in mlkem_keys
     )
     mlkem_fail = sum(mlkem_stats.get(k, [0, 0, 0])[1] for k in mlkem_stats)
+    all_green = (
+        "PENDING" not in (py_status, rs_status, go_status, js_status)
+        and ("failed" not in py_status or " 0 failed" in py_status)
+        and " 0 failed" in rs_status
+        and " 0 failed" in go_status
+        and js_status.startswith("passed")
+    )
 
     badge_payloads = {
         "tests.json": {
             "schemaVersion": 1,
             "label": "tests",
-            "message": f"{py_short} | {rs_short} | {go_short} | JS ok",
-            "color": "brightgreen"
-            if "PENDING" not in (py_status, rs_status, go_status)
-            else "yellow",
+            "message": f"{py_short} | {rs_short} | {go_short} | {js_short}",
+            "color": "brightgreen" if all_green else "yellow",
         },
         "acvp_mlkem.json": {
             "schemaVersion": 1,
             "label": "ACVP ML-KEM (self-test)",
             "message": (
-                f"{mlkem_run}/240 run (0 fail, not CAVP)"
+                f"{mlkem_run}/{mlkem_avail} run (0 fail, not CAVP)"
                 if mlkem_fail == 0 and mlkem_run > 0
                 else "PENDING"
             ),

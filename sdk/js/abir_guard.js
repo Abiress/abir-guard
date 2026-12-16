@@ -250,8 +250,8 @@ class NoblePQCProvider {
     if (!Object.prototype.hasOwnProperty.call(slhMod, slhDsaLevel)) {
       throw new Error(`Unsupported Noble SLH-DSA parameter: slhDsa=${slhDsaLevel}`);
     }
-    this.kemAlg = kemLevel.toUpperCase().replace('_', '-');
-    this.dsaAlg = dsaLevel.toUpperCase().replace('_', '-');
+    this.kemAlg = kemLevel.toUpperCase().replace(/^ML_KEM(\d+)$/, 'ML-KEM-$1');
+    this.dsaAlg = dsaLevel.toUpperCase().replace(/^ML_DSA(\d+)$/, 'ML-DSA-$1');
     this.slhDsaAlg = slhDsaLevel.toUpperCase().replace(/_/g, '-');
     this._kem = kemMod[kemLevel];
     this._dsa = dsaMod[dsaLevel];
@@ -370,6 +370,11 @@ class AbirGuard {
    */
   async generateKeyPair(keyId) {
     validateKeyId(keyId);
+    const old = this.keys.get(keyId);
+    if (old) {
+      if (Buffer.isBuffer(old.secret)) old.secret.fill(0);
+      if (Buffer.isBuffer(old.privateKey)) old.privateKey.fill(0);
+    }
     const { publicKey: xPub, privateKey: xPriv } = crypto.generateKeyPairSync('x25519');
     const secret = crypto.randomBytes(KEY_LENGTH);
     const publicKey = xPub.export({ type: 'spki', format: 'der' });
@@ -455,6 +460,9 @@ class AbirGuard {
    */
   async decrypt(keyId, encrypted) {
     validateKeyId(keyId);
+    if (encrypted && encrypted.keyId && encrypted.keyId !== keyId) {
+      throw new Error(`Ciphertext keyId mismatch: expected ${keyId}, got ${encrypted.keyId}`);
+    }
     const keyData = this.keys.get(keyId);
     if (!keyData) {
       throw new Error(`No key found for ${keyId}`);
@@ -713,6 +721,7 @@ function _gf251Inv(a) {
  */
 function shamirSplit(secret, threshold, numShares) {
   const buf = Buffer.isBuffer(secret) ? secret : Buffer.from(secret);
+  if (buf.length === 0) throw new Error('Secret cannot be empty');
   if (threshold < 2) throw new Error('Threshold must be >= 2');
   if (numShares < threshold) throw new Error('Shares must be >= threshold');
   if (numShares > 250) throw new Error('Shares must be <= 250 in GF(251)');
@@ -730,8 +739,7 @@ function shamirSplit(secret, threshold, numShares) {
       const elemIdx = byteIdx * 2 + sub;
       const coeffs = new Array(threshold);
       coeffs[0] = digits[sub];
-      for (let c = 1; c < threshold - 1; c += 1) coeffs[c] = _sampleGf251(false);
-      coeffs[threshold - 1] = _sampleGf251(true);
+      for (let c = 1; c < threshold; c += 1) coeffs[c] = _sampleGf251(false);
 
       for (const share of shares) {
         let y = 0;

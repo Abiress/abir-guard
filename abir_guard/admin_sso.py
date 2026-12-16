@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import math
+import threading
+import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
@@ -40,25 +43,39 @@ class AdminSsoGuard:
         self.per_tenant_rpm = per_tenant_rpm
         self._tenant_limiters: Dict[str, RateLimiter] = {}
         self._assigned_roles: Dict[tuple[str, str], Role] = {}
+        self._lock = threading.RLock()
 
     def assign_role(self, tenant_id: str, subject: str, role: Role) -> None:
-        """Bind an RBAC Role to a subject strictly within `tenant_id`."""
+        """Bind an RBAC Role to a subject in `tenant_id` without altering other users."""
         if not tenant_id or not subject:
             raise ValueError("tenant_id and subject must be non-empty")
-        self.rbac.create_role(tenant_id, role)
-        principal = Principal(user_id=subject, organization_id=tenant_id, workspace_id=tenant_id)
-        prev_role = self._assigned_roles.get((tenant_id, subject))
-        if prev_role is not None and prev_role.name != role.name:
-            self.rbac.unbind_role(principal, prev_role.name)
-        self.rbac.bind_role(principal, role.name)
-        self._assigned_roles[(tenant_id, subject)] = role
+        with self._lock:
+            scoped_role_name = (
+                f"{role.name}@{hashlib.sha256(subject.encode('utf-8')).hexdigest()[:12]}"
+            )
+            scoped_role = Role(name=scoped_role_name, permissions=set(role.permissions))
+            self.rbac.create_role(tenant_id, scoped_role)
+            principal = Principal(
+                user_id=subject, organization_id=tenant_id, workspace_id=tenant_id
+            )
+            prev_scoped = self._assigned_roles.get((tenant_id, subject))
+            if prev_scoped is not None:
+                prev_internal = (
+                    f"{prev_scoped.name}@{hashlib.sha256(subject.encode('utf-8')).hexdigest()[:12]}"
+                )
+                self.rbac.unbind_role(principal, prev_internal)
+            self.rbac.bind_role(principal, scoped_role_name)
+            self._assigned_roles[(tenant_id, subject)] = Role(
+                name=role.name, permissions=set(role.permissions)
+            )
 
     def _limiter_for(self, tenant_id: str) -> RateLimiter:
-        lim = self._tenant_limiters.get(tenant_id)
-        if lim is None:
-            lim = RateLimiter(max_requests=self.per_tenant_rpm, window=60)
-            self._tenant_limiters[tenant_id] = lim
-        return lim
+        with self._lock:
+            lim = self._tenant_limiters.get(tenant_id)
+            if lim is None:
+                lim = RateLimiter(max_requests=self.per_tenant_rpm, window=60)
+                self._tenant_limiters[tenant_id] = lim
+            return lim
 
     def authenticate_oidc(self, token: str) -> Dict[str, Any]:
         if self.oidc_validator is None:
@@ -101,6 +118,25 @@ class AdminSsoGuard:
             raise AdminAccessDenied("Missing or invalid tenant_id claim")
         if not isinstance(raw_subject, str) or not raw_subject:
             raise AdminAccessDenied("Missing or invalid sub claim")
+        now_ts = time.time()
+        if "exp" in claims:
+            exp = claims["exp"]
+            if (
+                isinstance(exp, bool)
+                or not isinstance(exp, (int, float))
+                or not math.isfinite(exp)
+                or exp < now_ts - 30
+            ):
+                raise AdminAccessDenied("Expired or invalid admin claims")
+        if "nbf" in claims:
+            nbf = claims["nbf"]
+            if (
+                isinstance(nbf, bool)
+                or not isinstance(nbf, (int, float))
+                or not math.isfinite(nbf)
+                or nbf > now_ts + 30
+            ):
+                raise AdminAccessDenied("Admin claims not yet valid")
         token_tenant = raw_tenant
         subject = raw_subject
         if token_tenant != target_tenant_id:
@@ -108,7 +144,8 @@ class AdminSsoGuard:
                 f"Cross-tenant admin access blocked: token tenant={token_tenant!r}, "
                 f"target={target_tenant_id!r}"
             )
-        role = self._assigned_roles.get((token_tenant, subject))
+        with self._lock:
+            role = self._assigned_roles.get((token_tenant, subject))
         if role is None:
             raise AdminAccessDenied(f"No RBAC role assigned for {subject!r} in {token_tenant!r}")
 
