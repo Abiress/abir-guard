@@ -47,22 +47,22 @@ type Ciphertext struct {
 
 // KeyPair holds the public and secret key material.
 type KeyPair struct {
-	PublicKey  string `json:"public_key"`
-	SecretKey  string `json:"secret_key"`
-	SharedKey  []byte `json:"-"`
+	PublicKey string `json:"public_key"`
+	SecretKey string `json:"secret_key"`
+	SharedKey []byte `json:"-"`
 }
 
 // KeyMetadata tracks key lifecycle information.
 type KeyMetadata struct {
-	KeyID             string    `json:"key_id"`
-	CreatedAt         time.Time `json:"created_at"`
-	LastUsedAt        time.Time `json:"last_used_at"`
-	EncryptCount      int       `json:"encrypt_count"`
-	DecryptCount      int       `json:"decrypt_count"`
-	MaxLifetime       time.Duration `json:"max_lifetime"`
-	MaxOperations     int       `json:"max_operations"`
-	IsExpired         bool      `json:"is_expired"`
-	RotatedTo         string    `json:"rotated_to"`
+	KeyID         string        `json:"key_id"`
+	CreatedAt     time.Time     `json:"created_at"`
+	LastUsedAt    time.Time     `json:"last_used_at"`
+	EncryptCount  int           `json:"encrypt_count"`
+	DecryptCount  int           `json:"decrypt_count"`
+	MaxLifetime   time.Duration `json:"max_lifetime"`
+	MaxOperations int           `json:"max_operations"`
+	IsExpired     bool          `json:"is_expired"`
+	RotatedTo     string        `json:"rotated_to"`
 }
 
 // RevocationEntry represents a revoked key in the CRL.
@@ -287,6 +287,32 @@ func (v *Vault) Decrypt(keyID string, ct *Ciphertext) ([]byte, error) {
 	if ct == nil {
 		return nil, fmt.Errorf("ciphertext cannot be nil")
 	}
+	if len(ct.Nonce) > 32 {
+		return nil, fmt.Errorf("invalid nonce length")
+	}
+	nonce, err := base64.StdEncoding.DecodeString(ct.Nonce)
+	if err != nil {
+		return nil, fmt.Errorf("invalid nonce: %w", err)
+	}
+	if len(nonce) != 12 {
+		return nil, fmt.Errorf("invalid nonce length: got %d, want 12", len(nonce))
+	}
+
+	if len(ct.AuthTag) > 32 {
+		return nil, fmt.Errorf("invalid auth tag length")
+	}
+	authTag, err := base64.StdEncoding.DecodeString(ct.AuthTag)
+	if err != nil {
+		return nil, fmt.Errorf("invalid auth tag: %w", err)
+	}
+	if len(authTag) != 16 {
+		return nil, fmt.Errorf("invalid auth tag length: got %d, want 16", len(authTag))
+	}
+
+	ciphertext, err := base64.StdEncoding.DecodeString(ct.Ciphertext)
+	if err != nil {
+		return nil, fmt.Errorf("invalid ciphertext: %w", err)
+	}
 
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -298,27 +324,6 @@ func (v *Vault) Decrypt(keyID string, ct *Ciphertext) ([]byte, error) {
 
 	if v.isRevoked(keyID) {
 		return nil, fmt.Errorf("key %s is revoked", keyID)
-	}
-
-	nonce, err := base64.StdEncoding.DecodeString(ct.Nonce)
-	if err != nil {
-		return nil, fmt.Errorf("invalid nonce: %w", err)
-	}
-	if len(nonce) != 12 {
-		return nil, fmt.Errorf("invalid nonce length: got %d, want 12", len(nonce))
-	}
-
-	ciphertext, err := base64.StdEncoding.DecodeString(ct.Ciphertext)
-	if err != nil {
-		return nil, fmt.Errorf("invalid ciphertext: %w", err)
-	}
-
-	authTag, err := base64.StdEncoding.DecodeString(ct.AuthTag)
-	if err != nil {
-		return nil, fmt.Errorf("invalid auth tag: %w", err)
-	}
-	if len(authTag) != 16 {
-		return nil, fmt.Errorf("invalid auth tag length: got %d, want 16", len(authTag))
 	}
 
 	var aesKey []byte

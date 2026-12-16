@@ -49,10 +49,9 @@
 --- PASS: FuzzDecryptDoesNotPanic (0.00s)
     --- PASS: FuzzDecryptDoesNotPanic/seed#0 (0.00s)
 PASS
-ok  	github.com/Abiress/abir-guard/sdk/go	1.058s
+ok  	github.com/Abiress/abir-guard/sdk/go	1.052s
 fuzz: elapsed: 0s, gathering baseline coverage: 0/84 completed
 fuzz: elapsed: 0s, gathering baseline coverage: 84/84 completed, now fuzzing with 20 workers
-fuzz: elapsed: 3s, execs: 426226 (142041/sec), new interesting: 0 (total: 84)
-fuzz: elapsed: 3s, execs: 426226 (0/sec), new interesting: 0 (total: 84)
+fuzz: elapsed: 0s, execs: 25000 (200072/sec), new interesting: 0 (total: 84)
 PASS
-ok  	github.com/Abiress/abir-guard/sdk/go	3.039s
+ok  	github.com/Abiress/abir-guard/sdk/go	0.150s
