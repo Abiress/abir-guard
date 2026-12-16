@@ -39,7 +39,7 @@ from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-VERSION = "4.3.2"
+VERSION = "4.3.3"
 DOMAIN = b"Abir-Guard-Hybrid-2026"
 
 # Input validation constants

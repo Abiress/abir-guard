@@ -24,7 +24,7 @@ abir-guard info
 Expected output when `pqcrypto` is active:
 
 ```text
-Abir-Guard v4.3.2
+Abir-Guard v4.3.3
 Agent Memory Vault
 ML-KEM-1024 + X25519 + AES-256-GCM
 ```

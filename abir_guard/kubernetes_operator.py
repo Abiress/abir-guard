@@ -25,7 +25,7 @@ def _split_image_ref(image: str) -> Tuple[str, str]:
     last_colon = ref.rfind(":")
     if last_colon > last_slash:
         return ref[:last_colon], ref[last_colon + 1 :]
-    return ref, "4.3.2"
+    return ref, "4.3.3"
 
 
 def _hardened_security_context() -> Dict:
@@ -40,7 +40,7 @@ def _hardened_security_context() -> Dict:
 
 @dataclass
 class SidecarConfig:
-    image: str = "ghcr.io/abiress/abir-guard:4.3.2"
+    image: str = "ghcr.io/abiress/abir-guard:4.3.3"
     container_name: str = "abir-guard-sidecar"
     port: int = 9090
     cpu_request: str = "100m"

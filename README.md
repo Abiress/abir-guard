@@ -1,4 +1,4 @@
-# Abir-Guard v4.3.2 — Pre-Audit Open-Source Post-Quantum Security Vault for AI Agents & Infrastructure
+# Abir-Guard v4.3.3 — Pre-Audit Open-Source Post-Quantum Security Vault for AI Agents & Infrastructure
 
 <p align="center">
   <strong>Abir Guard — Pre-audit open-source post-quantum cryptographic security toolkit for AI agents, encrypted memory, MCP tool gateways, and infrastructure.</strong>
@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml"><img src="https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml/badge.svg?branch=master" alt="CI/CD Status"></a>
-  <a href="https://github.com/Abiress/abir-guard/releases"><img src="https://img.shields.io/badge/version-4.3.2-blue?style=for-the-badge&logo=github" alt="Version 4.3.2"></a>
+  <a href="https://github.com/Abiress/abir-guard/releases"><img src="https://img.shields.io/badge/version-4.3.3-blue?style=for-the-badge&logo=github" alt="Version 4.3.3"></a>
   <a href="https://pypi.org/project/abir-guard/"><img src="https://img.shields.io/pypi/v/abir-guard?style=for-the-badge&logo=pypi&logoColor=white&label=PyPI" alt="PyPI"></a>
   <a href="https://crates.io/crates/abir_guard"><img src="https://img.shields.io/crates/v/abir_guard?style=for-the-badge&logo=rust&logoColor=white&label=crates.io" alt="crates.io"></a>
   <a href="https://github.com/Abiress/abir-guard"><img src="https://img.shields.io/badge/Python-3.10%2B-green?style=for-the-badge&logo=python" alt="Python 3.10+"></a>
@@ -55,7 +55,7 @@
 ## Status at a Glance
 
 > [!NOTE]
-> **Plain `pip install` & Fail-Closed Default:** On `v4.3.2` (PyPI), plain `pip install abir-guard` without a PQ backend (`abir-guard[pqcrypto]`) fell back to classical X25519 unless strict mode (`require_pq=True`) was enabled. On `master` (next release), `pqcrypto` is now a core dependency in `pyproject.toml` **and** default `Vault()` fails closed if no PQ backend is installed unless `allow_classical_fallback=True` is explicitly passed.
+> **Plain `pip install` & Fail-Closed Default:** On `v4.3.2` (PyPI), plain `pip install abir-guard` without a PQ backend (`abir-guard[pqcrypto]`) fell back to classical X25519 unless strict mode (`require_pq=True`) was enabled. On `v4.3.3+` / `master`, `pqcrypto` is now a core dependency in `pyproject.toml` **and** default `Vault()` fails closed if no PQ backend is installed unless `allow_classical_fallback=True` is explicitly passed.
 
 | Area | Honest Status (Backed by Evidence) | Verification Source |
 |---|---|---|
@@ -669,9 +669,9 @@ docker run -d --name abir-guard -p 9090:9090 \
 
 | Indicator | Current Verified State |
 |---|---|
-| **Latest Release / Validation Baseline** | `v4.3.2` shipped · `v4.4` Internal Security Validation hardening in `docs/v4.4/` (`v4.4.0` tag gated on external Type C sign-off) |
+| **Latest Release / Validation Baseline** | `v4.3.3` shipped · `v4.4` Internal Security Validation hardening in `docs/v4.4/` (`v4.4.0` tag gated on external Type C sign-off) |
 | **Live CI Status (`master`)** | [![CI/CD (master)](https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml/badge.svg?branch=master)](https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml) ([Workflow Runs](https://github.com/Abiress/abir-guard/actions/workflows/ci-cd.yml)) |
-| **Prior Verified Release (`v4.3.1`) / Pre-Launch CI (`1c20e66`)** | [Tag Run 49193795158](https://github.com/Abiress/abir-guard/actions/runs/49193795158) · [Release Assets](https://github.com/Abiress/abir-guard/releases/tag/v4.3.1) · [Verified CI Run 49230191705](https://github.com/Abiress/abir-guard/actions/runs/49230191705) (all 11 jobs) |
+| **Verified CI Runs (`v4.3.1` / `1c20e66` / `253206e`)** | [Tag Run 49193795158](https://github.com/Abiress/abir-guard/actions/runs/49193795158) · [Release Assets](https://github.com/Abiress/abir-guard/releases/tag/v4.3.1) · [Verified CI Run 49230191705](https://github.com/Abiress/abir-guard/actions/runs/49230191705) · [CI Run 49898239238](https://github.com/Abiress/abir-guard/actions/runs/49898239238) (all 11 jobs) |
 | **Supported Languages** | Python `3.10+`, Rust `1.85+`, Go `1.25+` (`crypto/mlkem` + `circl` ML-DSA-44/65/87 + `NewPQCVault`), JavaScript / TypeScript (`NoblePQCProvider`, `abir_guard.d.ts`, Node.js `20.19+`) |
 | **Cryptographic Profiles** | `ABIR-GUARD-STANDARD`, `ABIR-GUARD-HYBRID`, `ABIR-GUARD-POST-QUANTUM`, `ABIR-GUARD-HIGH-ASSURANCE`, `ABIR-GUARD-CNSA-2.0-INTEROP` + `PluggableKemProvider` (`profiles.py`, `profiles.rs`) |
 | **NIST Standardized PQC Active** | `ML-KEM-512/768/1024` (FIPS 203), `ML-DSA-44/65/87` (FIPS 204), `SLH-DSA` (FIPS 205), `SHA-2`, `SHA-3`, `SHAKE` (`hashing.py`, `hashing.rs`, `pqc_signatures.py`, `pqc_signatures.rs`, `sdk/go/pqc.go`, `sdk/go/mldsa.go`, `sdk/js/abir_guard.js`) |

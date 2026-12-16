@@ -74,6 +74,14 @@ All notable changes to Abir-Guard are documented in this file. The format is bas
 
 ---
 
+## [4.3.3] - 2026-12-17
+
+### Added & Hardened (Maintenance Patch Release; `v4.4.0` Remains Gated on External Type C Audit)
+- **Version Alignment & Supply Chain:** Synchronized package versions to `4.3.3` across Python (`pyproject.toml`, `abir_guard/__init__.py`, `abir_guard/kubernetes_operator.py`), Rust (`Cargo.toml`, `Cargo.lock`), JS/TS (`sdk/js/package.json`, `package-lock.json`, `abir_guard.js`, `abir_guard.d.ts`), Go (`sdk/go/abirguard.go`), and operational guides (`README.md`, `ROADMAP.md`, `docs/USER_GUIDE.md`, `docs/DEPLOYMENT_AIRGAPPED.md`), bundling `Batch 1–4`, `Batch B` addon, `Batch C` Rust, Deployment Console GUI (`abir_guard/deploy_ui.py`), fail-closed `Vault()` default + core `pqcrypto`, `fips204 >= 0.5.1` (`RUSTSEC-2026-0682`), Space/Energy/Telecom PQC upgrades, and Go lock-free `Decrypt` fuzzing into a `v4.3.3` release tag (`v4.4.0` remains held for independent external Type C review).
+- **Documentation corrections (`v4.3.2 -> v4.3.3`):** Updated top banner/badge, `Plain pip install` note (`master (next release)` -> `v4.3.3+ / master`), `docs/USER_GUIDE.md`, `docs/DEPLOYMENT_AIRGAPPED.md`, and `docs/v4.4/RELEASE_READINESS_ASSESSMENT.md` CI run pointer (`49874576032` -> `49898239238`).
+
+---
+
 ## [4.3.2] - 2026-12-14
 
 ### Security Fixes & Hardening (Internal Red-Team Assessment)

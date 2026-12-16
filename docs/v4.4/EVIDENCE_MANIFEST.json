@@ -2,9 +2,9 @@
   "programme": "ABIR GUARD v4.4 Security Validation & Pre-Launch Evidence Manifest",
   "organization": "Artificial Quantum Dyson Intelligence Private Limited (AQDI)",
   "assessment_type": "Type A (Automated) + Type B (Internal Adversarial); Type C external assessment NOT YET PERFORMED; Type D certifications NOT PERFORMED",
-  "git_commit_baseline": "0c393abaf13bdbc0cb8a3c49526c59db1b28c04d",
+  "git_commit_baseline": "253206e6f60b4202ef433bf33921a013cd070a87",
   "working_tree_dirty_before_commit": true,
-  "utc_timestamp": "2026-12-16T20:26:54Z",
+  "utc_timestamp": "2026-12-16T20:43:54Z",
   "toolchain": {
     "python": "3.14.4",
     "cryptography": "51.0.1",
@@ -17,7 +17,7 @@
     "npm": "11.19.1"
   },
   "signature_algorithm": "ML-DSA-87 (NIST FIPS 204)",
-  "public_key_b64": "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",
+  "public_key_b64": "lt5/G9pl0/07V8S6sjf2rmXPJ9esUdaCiVnO4cyzGAZzjCHbCnG6MiphD12TuYHcMIJxyIACbqv7L4QIrLsG2U8eJ677po57mJPwMnhmVIjCUbvVM8Hlfx6aV5JNh3L08+QsODnhkbbVtpqX2K/znexfMg00TUVYTZ1CLsz0NG8L41IuwtoTMOdV7/v8hTiRoRX821psriGUm7SdTRhRuboZesOizyON54UPNqsNbd3Y3O25gXNQplmkspWjWKuPkLO0XhjaE9n2AaavT28fH6fXsnoNwpy+sMj4zpG0NSVadC0fWzolsD7USPrc8nx/C8ISYfHKaMMN60QgxZOSmUjOlwVbCQ7+xHNiXmZO5x2Zvq1OEBOgdKkY//5sG5ezIM+1uC7rKec3bMWTz5FV1zSQouaqGyp4pY2d3wCGQ0wo/yM8m16AqLq1dz1Vs8Xql+LY+epo2OgmEp/aS7zjJlC/WAv/EF+Va5RNWP1CouT49XVQ74KLya6L3vE44AKnfrGv+YVgFwgkf5m1UhsT820EdHrp7Ex8AHqOnjLAntHX4vhWAtoSVlTnHYl7N2CKMzZeq6k4dJ5dhKXK60MOvQ/MBybyHj3/hg/NON7CBuwipwlPbNpxnQrwXibQg1L2PfAcuFYr4ZRjRp2PN4bkF99yiq5YLVtisI9kwVcTtyJYrUjhduesP98ke9ouVvXurJrgnSvAfCSCGe6rrKPix3cka9i0G85Z3sHh/5Wk8OlrgGjqvYauKAUpcxx7kcmZ5gjFVRcmm8mmcUxJZlMa6NNBU1E41UrmoF6dd/CvxaX7oZFGr+JjJtnTfO4CxSKxrtVq+m1dyVBfx5x4Tl1QjbYblT5a2yDcUI6i0UPDu2mStc2tGOyx1YS/jtNpYZuowBRMet2D1itLEb3O2OL2Jw7c12klvm4RiK6Exq1GYPjdp0YCRpedrO/GdbYisIMrb62jVuCoiTl3mJPPhLrbhJx9GDgTC66oFiupjRPqTtVLg9NM6VgcAiUHiD6ENfNb6LfmyoLJgFcWyWFfHVEPVXs4xW3FqePGLbA3Gq2pB1D67QP1SZD99e72IFMOv3/G9AEQ0RVQojDeQQtwPTXv4QrzSNKBu6aCFEMPFqmuvt7sDpm7Cj45L4626NP7hkYEcsjVtMxd2TD6h2dH2cHolV+Pz0NeDMiPJLSmZtEPsAD5y9AJELFT6AZI9b+XeXZKGIE27tEwUwxWMdZQskrzSQ+sPiejuRr7uUFehfYs1nlivoFIY1Nz3vrk+5pNSuzZGaNo7+lEvO9nco++4RJxMVl0+qavq0CGaNQRRx20I0ZJxgRq427UqaTxKpPLZcadPrbBUDS+scSvljGpQFSAEQh7Cq0C6IMnqFLYMTxpAiA3DtTTtShitJnJn4n3se9WSvk3nPmeqnSozHk3ZPD9X+3nZg/NVIlrKEyFdJd24+2pYpvRdhnpqplMiYw+9CerL6KBJtZkRapJPg3+Ez3yRDsboy1WjTeQe7e2Z7e0Jm3zhC9Pm0jpzWO985vaOjg/0oXRtsi3GlbKqENq/cOL1qJqvkhrGriABOaKj6gBNyekUleXuvPmrmesY9ZQi8FN6fMqL5ftphXGTQNSADTcOyMnAfS8deCH05W8RaV4pecE4160Ns1plJKOuTkJrcNFg4Ubi4cWLcw15dCywN5dc3T/hWG5PxqAbz6b0Gd7lftdozlBKXzHtsGXlZfsV1HK/ZfLW1RgeDqbaiIi5xT6d5BHI/QDsFJs2MNZT8CkrfIcfuhKOyNyM00hgFT53vLx34BiJnqdq6HzIx0IdOI0z6RgVsUpr52UcfMzT4KQlSEvDVhSNgsP3yYe04ujt8KWSGBFkx0H0EhW+Rip298TP+whK/e2fyxpqR8JE+hKKqZr+7HC2nQDOvjcHTenLCHwOxaoJGW92ptVyuLnIAkQ7pKp+9WKfGreNFTGK9ZMw7K8zEKZZxxlZEKOD/9c6jTLPLC0f63dBFDq1cLhUbW6rwxyZgq6eGXhLlmfGIz7F5pjT+NV5gBHwwffwCkVOToORZ3VGAjsRbd/ZEU5C0a4kGlPQUoRbULrU4KataHylunTzw8LrqiL6flD0ssoHuLuXhAa5o0sey0/ZTbh9d7jsqP4T2j1UXlzM/no5L/Kv/AwQkr3a/pYD4nzG2kZsZ9tRKBgUO9u8jOGU2UUx2X1kGNWW6ypFczbTlVoYlTVNotMOmLe1Syhv3ivPqwECnuQqRKZg5FGJAgyRXP6JxWR/kx3LeWB9mSUYEiqkH4Lm2bhffUNN2769jps2cHmFaA2RhOdGXVZzQ8xM/XVnmPYG4pUSxPKzf9hRLMpU78UJZ0F9BIXi5zr+u21oy4MN7ovut8IUwca2+U/HT8vSuxtW+G4YRTpq7bExyT4/rPVt0N4ZfB7v1gFnLUFT8chr0PVXdNG3Fg95CF5TaiJ1ZfUoxTNjry+eRHQFX9ks2u2HlBvL0aW1upgU6+2+wt4uxts+iLB73Lbdm6jDT/0WZ1I0Rp12+YUnYcSGZ7GWfoCXGX8VOrbyDBLGyXksy0MIPlxBDq//WrzjynnQk6kJ2wl8Ei4hwkEDryV4+NPV3jdRxG0F0G884BHYuqbNC5f+MYG8B9SYkGtWzonmdKngupIolpNGY9LxkHOB4i4oYx8gLt40uOKNNldyPcQ8JgqrIPhB/6MlG2KbPytjRjlK2n98WuYxg82PgmiTo7ETzPtL6bD3/vZLlXqlHdEx8rTmI3CDLOeu3uqgebSEolNFDgp8je5eb+WfWK/DTc5C+CC3NAfY9Gw6kzCNSDd6hfM1arc72EsQ3GbPMTETk6opNjhtpwnvYCXv2k6v6MrDCeQGN5BB1SkRdkX7s+/9ogcmb2wN+mlv5qAIB/jyliMWkt2OKzeNjozWevJCkc5ip92xekCDrxRK6tSDGIhEQH/cB1ZN7iMpmeAgn9pJLsmDyb9moVvfkIlZSrxj7HI+rDBpIKIoAZhxWO468FBwmJqDovPG5V3ZUidEMrOuzofkIXfowB3PnvGqQrOovSg5zv5BvDyCCBLuP+CouCEbVzLvwHyepJ9DEJtAk5ADdF/N7MlwcvCYT9YEDf5zMdN18EPGZUgl/SU7D8ed6FES3I+SJL2aJJejRYbf/Mj1Axc//zmKVnpbN/FbRdIQAvvP2PLJX7Ak6cuhbe5ZO3+PvkJErasMDv1paUbA0UHFbOWylF8Wxp6lEF3nSRONVpvsUvtdPmCkSJyMyIiZLR0PLQtZy3Vstj51uqspfdgu1HfIR684KgBRu88puUolKpwT1ACd9nb/DcKCLRj9IzCifFEUGuk1uVW1LswR8XsT776XIj1MLEYTKHUDLk3yJZk2toeDZgIxj3iFHsHnQBTrESSASzq7seq2qCMEycPXYXqyOxtwfZsb41DAVmGGUAT9EwIRTB5wcbSFV9lj6t3xR0VqO9Y",
   "artifacts": {
     "SECURITY_AUDIT_REPORT.md": {
       "sha256": "dad488aef071ec39a601e2ce6f858f21790861e4fbb0b58115061a7ad7b50db7",
@@ -104,7 +104,7 @@
       "bytes": 26443
     },
     "abir_guard/__init__.py": {
-      "sha256": "bf0d8159673f42fe336f2335a3881743aa20e661c8b2595009f4bdb3cf15aa09",
+      "sha256": "9696e5e8c275df07a3f14f6387176e79b2cb8f3dde7b65c8c6c8ff2436aba331",
       "bytes": 84600
     },
     "abir_guard/abir_hsm.py": {
@@ -200,7 +200,7 @@
       "bytes": 3634
     },
     "abir_guard/kubernetes_operator.py": {
-      "sha256": "6d238342ef68fcfe96f89218f73e1239bca4a6f20aed4b51ce60ee3e3d238257",
+      "sha256": "67c31f832611792b1de493c0de1d66a7a73fa27d67e620e14d53ed07c7953fab",
       "bytes": 6392
     },
     "abir_guard/langchain.py": {
@@ -368,15 +368,15 @@
       "bytes": 4414
     },
     "docs/v4.4/RELEASE_READINESS_ASSESSMENT.md": {
-      "sha256": "dd5deed4b90facf44b820e1a74de11d3def864f85be91594ff264887307bbedf",
-      "bytes": 2808
+      "sha256": "f3bb27e8b6c1c7c7f0763105e11172fafd787ff1e460cabc03f2842f7d65338b",
+      "bytes": 2817
     },
     "docs/v4.4/VULNERABILITY_REGISTER.md": {
       "sha256": "319b72544f4edec45be09c2e3c756fbd615b4d03758c4ce95f1945618464aa18",
       "bytes": 12466
     },
     "sdk/go/abirguard.go": {
-      "sha256": "5e0dad7642e7349708f8806ce23e979926e49a5d3f204c472bca9566050b7750",
+      "sha256": "83f3f0dd1c2e4e8567e7aee0977b98e5955b3f25e7e99bd97dd2b85ab6e4828d",
       "bytes": 16942
     },
     "sdk/go/abirguard_interop_test.go": {
@@ -408,7 +408,7 @@
       "bytes": 1702
     },
     "sdk/js/abir_guard.js": {
-      "sha256": "fdc2d7a17c2bc163b1054b22a0d637a3952569b4ad785344865b27b50ad30b88",
+      "sha256": "170b41e5fe0d5a49db1a3decbc3cdee2f2cd05c75afeab4d2c9409f988255a97",
       "bytes": 26963
     },
     "src/advanced_secret_sharing.rs": {
