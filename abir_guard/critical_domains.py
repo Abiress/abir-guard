@@ -296,6 +296,12 @@ class TelecomSuciPq:
     def reveal_supi(self, suci: ConcealedSuci, home_secret_key: bytes) -> str:
         if suci.home_network_id != self.home_network_id:
             raise ValueError("Home network ID mismatch")
+        if (
+            isinstance(suci.hn_key_id, bool)
+            or not isinstance(suci.hn_key_id, int)
+            or not (0 <= suci.hn_key_id <= 255)
+        ):
+            raise ValueError("Invalid Home Network Key ID (hn_key_id)")
         if self.require_pq:
             if (
                 self._kem is None
@@ -542,11 +548,18 @@ class TelecomCoreNetworkGuard:
         now: Optional[int] = None,
     ) -> bool:
         cur = int(time.time()) if now is None else now
-        if token.plmn_id != self.home_plmn_id or token.target_nf != expected_target_nf:
+        if (
+            token.issuer_nf != "NRF"
+            or not token.subject_nf
+            or not token.jti
+            or token.plmn_id != self.home_plmn_id
+            or token.target_nf != expected_target_nf
+        ):
             return False
         if token.exp <= cur:
             return False
-        if set(required_scope.split()) - set(token.scope.split()):
+        needed = set(required_scope.split())
+        if not needed or needed - set(token.scope.split()):
             return False
         msg = self._sba_claims_bytes(
             token.issuer_nf,

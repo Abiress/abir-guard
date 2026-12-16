@@ -344,15 +344,15 @@ tests/test_resilient_vault.py::test_no_ground_truth_master_key_stored_in_vault
     rv = ResilientVault(n=5, t=3, approval_hook=ALLOW_ALL)
 
 tests/test_v35_domains.py::test_merkle_ots_firmware_signatures
-  <REPO_ROOT>/tests/test_v35_domains.py:117: DeprecationWarning: MerkleOtsSigner is deprecated for new deployments; prefer NIST SP 800-208 LmsSigner, HssSigner, or XmssSigner for space/firmware assets.
+  <REPO_ROOT>/tests/test_v35_domains.py:118: DeprecationWarning: MerkleOtsSigner is deprecated for new deployments; prefer NIST SP 800-208 LmsSigner, HssSigner, or XmssSigner for space/firmware assets.
     signer = MerkleOtsSigner(height=2)
 
 tests/test_v35_domains.py::test_telecom_suci_pq_tesla_and_cipher_agility
-  <REPO_ROOT>/tests/test_v35_domains.py:197: UserWarning: TelecomSuciPq(require_pq=False) uses classical X25519 Profile B (NOT quantum-safe); use default require_pq=True for Hybrid ML-KEM-1024 + X25519.
+  <REPO_ROOT>/tests/test_v35_domains.py:198: UserWarning: TelecomSuciPq(require_pq=False) uses classical X25519 Profile B (NOT quantum-safe); use default require_pq=True for Hybrid ML-KEM-1024 + X25519.
     suci_mgr = TelecomSuciPq("mcc404.mnc10.3gppnetwork.org", require_pq=False)
 
 tests/test_v35_domains.py::test_telecom_pq_suci_downgrade_block_and_sba_mldsa87
-  <REPO_ROOT>/tests/test_v35_domains.py:409: UserWarning: TelecomSuciPq(require_pq=False) uses classical X25519 Profile B (NOT quantum-safe); use default require_pq=True for Hybrid ML-KEM-1024 + X25519.
+  <REPO_ROOT>/tests/test_v35_domains.py:432: UserWarning: TelecomSuciPq(require_pq=False) uses classical X25519 Profile B (NOT quantum-safe); use default require_pq=True for Hybrid ML-KEM-1024 + X25519.
     classical_ue = TelecomSuciPq("mcc404.mnc10.3gppnetwork.org", require_pq=False)
 
 tests/test_vuln_fixes.py::test_sdls_sequence_overflow_and_merkle_ots_validation
@@ -360,4 +360,4 @@ tests/test_vuln_fixes.py::test_sdls_sequence_overflow_and_merkle_ots_validation
     signer = MerkleOtsSigner(height=2)
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-================= 283 passed, 1 skipped, 17 warnings in 11.69s =================
+================= 283 passed, 1 skipped, 17 warnings in 11.26s =================

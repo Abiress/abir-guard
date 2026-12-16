@@ -15,6 +15,7 @@ from abir_guard import (
     CipherAgilityEngine,
     DerPrivateAggregator,
     Gf256ErasureCodec,
+    GooseSvFrame,
     GooseSvFrameGuard,
     HssSigner,
     Iec62351SubstationGuard,
@@ -309,6 +310,28 @@ def test_energy_goose_sv_pqc_quorum_and_substation_rekey_reflection() -> None:
     with pytest.raises(ValueError, match="replay"):
         goose_rx.verify_frame(g2, now_ms=now + 30)
 
+    # 1b. GOOSE session key rotation + tuple reset + non-bool simulation rejection
+    new_goose_secret = secrets.token_bytes(32)
+    assert goose_tx.rotate_session_key(new_goose_secret) == 2
+    assert goose_rx.rotate_session_key(new_goose_secret) == 2
+    with pytest.raises(ValueError, match="key_epoch mismatch"):
+        goose_rx.verify_frame(g3, now_ms=now + 35)
+    g_ep2 = goose_tx.authenticate_frame(1, 0, b"REKEY_OK", timestamp_ms=now + 40)
+    assert goose_rx.verify_frame(g_ep2, now_ms=now + 45) == b"REKEY_OK"
+    bad_sim_frame = GooseSvFrame(
+        gocb_ref="SUB01/LLN0$GO$gcb01",
+        app_id=0x0001,
+        st_num=2,
+        sq_num=0,
+        timestamp_ms=now + 50,
+        simulation="false",  # type: ignore[arg-type]
+        key_epoch=2,
+        payload_b64=g_ep2.payload_b64,
+        mac_hex=g_ep2.mac_hex,
+    )
+    with pytest.raises(ValueError, match="simulation flag type"):
+        goose_rx.verify_frame(bad_sim_frame, now_ms=now + 55)
+
     # 2. Directional reflection guard + AES-256-GCM + SHA-384 + key_epoch rotation
     sec = secrets.token_bytes(32)
     master = Iec62351SubstationGuard(
@@ -423,4 +446,8 @@ def test_telecom_pq_suci_downgrade_block_and_sba_mldsa87() -> None:
     assert (
         home_core.verify_sba_token(tok, expected_target_nf="namf", required_scope="nudm-ueau")
         is False
+    )
+    assert home_core.verify_sba_token(tok, expected_target_nf="nausf", required_scope="") is False
+    assert (
+        home_core.verify_sba_token(tok, expected_target_nf="nausf", required_scope="   ") is False
     )

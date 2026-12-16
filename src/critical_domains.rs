@@ -628,17 +628,20 @@ impl TelecomCoreNetworkGuard {
         required_scope: &str,
         now_epoch: u64,
     ) -> bool {
-        if token.plmn_id != self.home_plmn_id
+        if token.issuer_nf != "NRF"
+            || token.subject_nf.is_empty()
+            || token.plmn_id != self.home_plmn_id
             || token.target_nf != expected_target_nf
             || token.exp <= now_epoch
         {
             return false;
         }
+        let mut needed = required_scope.split_whitespace().peekable();
+        if needed.peek().is_none() {
+            return false;
+        }
         let granted: std::collections::HashSet<&str> = token.scope.split_whitespace().collect();
-        if !required_scope
-            .split_whitespace()
-            .all(|s| granted.contains(s))
-        {
+        if !needed.all(|s| granted.contains(s)) {
             return false;
         }
         let Ok(pk) = ml_dsa_87::PublicKey::try_from_bytes(self.nrf_pk) else {
@@ -1136,6 +1139,8 @@ mod tests {
             .unwrap();
         assert!(home.verify_sba_token(&tok, "nausf", "nudm-ueau", 1500));
         assert!(!home.verify_sba_token(&tok, "namf", "nudm-ueau", 1500));
+        assert!(!home.verify_sba_token(&tok, "nausf", "", 1500));
+        assert!(!home.verify_sba_token(&tok, "nausf", "   ", 1500));
 
         let mut visited =
             TelecomCoreNetworkGuard::new("mcc310.mnc410.3gppnetwork.org", 1024).unwrap();

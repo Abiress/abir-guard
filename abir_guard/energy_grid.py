@@ -302,35 +302,57 @@ class GooseSvFrameGuard:
         if simulation and not self.allow_simulation:
             raise ValueError("Refusing to emit simulation=True GOOSE frame on production guard")
         ts = int(time.time() * 1000) if timestamp_ms is None else timestamp_ms
-        frame = GooseSvFrame(
-            gocb_ref=self.gocb_ref,
-            app_id=self.app_id,
-            st_num=st_num,
-            sq_num=sq_num,
-            timestamp_ms=ts,
-            simulation=simulation,
-            key_epoch=self.key_epoch,
-            payload_b64=base64.b64encode(payload).decode("ascii"),
-            mac_hex="",
-        )
-        frame.mac_hex = hmac.new(self._mac_key, frame.canonical_bytes(), hashlib.sha384).hexdigest()
+        with self._lock:
+            frame = GooseSvFrame(
+                gocb_ref=self.gocb_ref,
+                app_id=self.app_id,
+                st_num=st_num,
+                sq_num=sq_num,
+                timestamp_ms=ts,
+                simulation=simulation,
+                key_epoch=self.key_epoch,
+                payload_b64=base64.b64encode(payload).decode("ascii"),
+                mac_hex="",
+            )
+            frame.mac_hex = hmac.new(
+                self._mac_key, frame.canonical_bytes(), hashlib.sha384
+            ).hexdigest()
         return frame
+
+    def rotate_session_key(self, new_shared_secret: bytes) -> int:
+        """Rotate IEC 62351-6 GOOSE/SV session key, increment key_epoch, and reset tuple state."""
+        if len(new_shared_secret) < 16:
+            raise ValueError("new_shared_secret must be at least 16 bytes")
+        with self._lock:
+            self.key_epoch += 1
+            self._last_rx_tuple = (0, 0)
+            self._mac_key = _grid_hkdf(
+                new_shared_secret,
+                b"Abir-Guard-IEC62351-6-GOOSE",
+                f"{self.gocb_ref}|{self.app_id}|ep={self.key_epoch}".encode("utf-8"),
+                "sha384",
+            )
+            return self.key_epoch
 
     def verify_frame(self, frame: GooseSvFrame, now_ms: Optional[int] = None) -> bytes:
         if frame.gocb_ref != self.gocb_ref or frame.app_id != self.app_id:
             raise ValueError("GOOSE Control Block / APPID mismatch")
+        if not isinstance(frame.simulation, bool):
+            raise ValueError("Invalid GOOSE simulation flag type")
+        if frame.st_num < 1 or frame.sq_num < 0:
+            raise ValueError("Invalid GOOSE st_num or sq_num")
         if frame.simulation and not self.allow_simulation:
             raise ValueError("Rejected spoofed simulation=True GOOSE/SV frame")
-        if frame.key_epoch != self.key_epoch:
-            raise ValueError("GOOSE key_epoch mismatch")
         cur_ms = int(time.time() * 1000) if now_ms is None else now_ms
         if abs(cur_ms - frame.timestamp_ms) > self.max_age_ms:
             raise ValueError("GOOSE frame expired outside sub-second freshness window")
-        expected = hmac.new(self._mac_key, frame.canonical_bytes(), hashlib.sha384).hexdigest()
-        if not hmac.compare_digest(frame.mac_hex.encode("utf-8"), expected.encode("utf-8")):
-            raise ValueError("GOOSE HMAC-SHA384 verification failed")
         candidate = (frame.st_num, frame.sq_num)
         with self._lock:
+            if frame.key_epoch != self.key_epoch:
+                raise ValueError("GOOSE key_epoch mismatch")
+            expected = hmac.new(self._mac_key, frame.canonical_bytes(), hashlib.sha384).hexdigest()
+            if not hmac.compare_digest(frame.mac_hex.encode("utf-8"), expected.encode("utf-8")):
+                raise ValueError("GOOSE HMAC-SHA384 verification failed")
             if candidate <= self._last_rx_tuple:
                 raise ValueError(
                     f"GOOSE replay detected: ({frame.st_num}, {frame.sq_num}) "
