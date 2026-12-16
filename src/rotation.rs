@@ -22,7 +22,7 @@ pub struct KeyMetadata {
 
 impl KeyMetadata {
     pub fn total_operations(&self) -> u64 {
-        self.encrypt_count + self.decrypt_count
+        self.encrypt_count.saturating_add(self.decrypt_count)
     }
 
     pub fn age_seconds(&self) -> u64 {
@@ -34,6 +34,9 @@ impl KeyMetadata {
     }
 
     pub fn should_expire(&self) -> bool {
+        if self.is_expired {
+            return true;
+        }
         if self.max_lifetime_seconds > 0 && self.age_seconds() > self.max_lifetime_seconds {
             return true;
         }
@@ -44,7 +47,7 @@ impl KeyMetadata {
     }
 
     pub fn record_encrypt(&mut self) {
-        self.encrypt_count += 1;
+        self.encrypt_count = self.encrypt_count.saturating_add(1);
         self.last_used_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -52,7 +55,7 @@ impl KeyMetadata {
     }
 
     pub fn record_decrypt(&mut self) {
-        self.decrypt_count += 1;
+        self.decrypt_count = self.decrypt_count.saturating_add(1);
         self.last_used_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()

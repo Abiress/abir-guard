@@ -8,6 +8,7 @@ use serde::Serialize;
 use sha2::Sha256;
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -42,9 +43,12 @@ pub struct RevocationEntry {
 }
 
 /// Tamper-evident Certificate Revocation List
+#[derive(Zeroize, ZeroizeOnDrop)]
 pub struct RevocationList {
     revocation_key: Vec<u8>,
+    #[zeroize(skip)]
     entries: Vec<RevocationEntry>,
+    #[zeroize(skip)]
     revoked_ids: HashMap<String, usize>,
     signature: Vec<u8>,
 }
@@ -83,9 +87,26 @@ impl RevocationList {
         list
     }
 
+    /// Fallible constructor from a specific revocation key (>= 16 bytes)
+    pub fn try_with_key(key: Vec<u8>) -> Result<Self, String> {
+        if key.len() < 16 {
+            return Err("Revocation key must be at least 16 bytes".to_string());
+        }
+        let mut list = Self {
+            revocation_key: key,
+            entries: Vec::new(),
+            revoked_ids: HashMap::new(),
+            signature: Vec::new(),
+        };
+        list.signature = list.compute_signature();
+        Ok(list)
+    }
+
     fn compute_signature(&self) -> Vec<u8> {
         let mut mac =
             HmacSha256::new_from_slice(&self.revocation_key).expect("HMAC accepts any key length");
+        mac.update(b"Abir-Guard-CRL-v1|");
+        mac.update(&(self.entries.len() as u64).to_le_bytes());
         for entry in &self.entries {
             for field in [
                 entry.key_id.as_bytes(),
@@ -150,6 +171,8 @@ impl RevocationList {
         }
         let mut mac =
             HmacSha256::new_from_slice(&self.revocation_key).expect("HMAC accepts any key length");
+        mac.update(b"Abir-Guard-CRL-v1|");
+        mac.update(&(self.entries.len() as u64).to_le_bytes());
         for entry in &self.entries {
             for field in [
                 entry.key_id.as_bytes(),

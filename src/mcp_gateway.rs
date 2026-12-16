@@ -37,6 +37,14 @@ impl std::fmt::Display for McpError {
 }
 
 impl McpError {
+    pub fn parse_error(msg: &str) -> Self {
+        Self {
+            code: -32700,
+            message: msg.to_string(),
+            data: None,
+        }
+    }
+
     pub fn invalid_request(msg: &str) -> Self {
         Self {
             code: -32600,
@@ -84,7 +92,10 @@ impl McpServer {
     }
 
     pub fn handle(&self, request: McpRequest) -> McpResponse {
-        *self.request_count.lock().unwrap() += 1;
+        {
+            let mut count = self.request_count.lock().unwrap_or_else(|e| e.into_inner());
+            *count = count.saturating_add(1);
+        }
 
         if request.jsonrpc != "2.0" {
             return McpResponse {
@@ -255,6 +266,36 @@ pub fn parse_request(line: &str) -> Result<McpRequest, McpError> {
     serde_json::from_str(line).map_err(|e| McpError::invalid_request(&e.to_string()))
 }
 
+/// Process a JSON-RPC 2.0 request line, honoring notifications (`id: None` -> `None`)
+/// and returning standard `-32700` parse errors on malformed JSON.
+pub fn handle_json_line(server: &McpServer, line: &str) -> Option<McpResponse> {
+    match serde_json::from_str::<serde_json::Value>(line) {
+        Err(e) => Some(McpResponse {
+            jsonrpc: "2.0".to_string(),
+            id: None,
+            result: None,
+            error: Some(McpError::parse_error(&format!("Parse error: {}", e))),
+        }),
+        Ok(val) => match serde_json::from_value::<McpRequest>(val) {
+            Err(e) => Some(McpResponse {
+                jsonrpc: "2.0".to_string(),
+                id: None,
+                result: None,
+                error: Some(McpError::invalid_request(&e.to_string())),
+            }),
+            Ok(req) => {
+                let is_notification = req.id.is_none();
+                let resp = server.handle(req);
+                if is_notification {
+                    None
+                } else {
+                    Some(resp)
+                }
+            }
+        },
+    }
+}
+
 fn validate_mcp_key_id(key_id: &str) -> Result<(), McpError> {
     if key_id.is_empty() || key_id.len() > 64 {
         return Err(McpError::invalid_params("key_id must be 1..=64 chars"));
@@ -328,5 +369,15 @@ mod tests {
             params: serde_json::json!({"key_id": "__system_reserved"}),
         });
         assert!(del_resp.error.is_some());
+    }
+
+    #[test]
+    fn test_handle_json_line_parse_error_and_notification() {
+        let server = McpServer::new();
+        let bad = handle_json_line(&server, "{not json").expect("parse error response");
+        assert_eq!(bad.error.unwrap().code, -32700);
+
+        let notif = handle_json_line(&server, r#"{"jsonrpc":"2.0","method":"info"}"#);
+        assert!(notif.is_none());
     }
 }

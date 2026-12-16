@@ -25,6 +25,7 @@ import math
 import os
 import secrets
 import sys
+import threading
 import time
 from typing import Any, Dict, List, Optional
 
@@ -135,7 +136,7 @@ class IntegrityProof:
             binary_path = __file__
 
         if not os.path.exists(binary_path):
-            return "unavailable"
+            raise AttestationError(f"Runtime binary missing: {binary_path}")
 
         h = hashlib.sha256()
         try:
@@ -143,8 +144,8 @@ class IntegrityProof:
                 for chunk in iter(lambda: f.read(8192), b""):
                     h.update(chunk)
             return h.hexdigest()
-        except (IOError, PermissionError):
-            return "unavailable"
+        except OSError as exc:
+            raise AttestationError(f"Unable to hash runtime binary: {exc}") from exc
 
     @staticmethod
     def _hash_environment() -> str:
@@ -176,26 +177,36 @@ class AttestationVerifier:
     validates incoming proofs against them.
     """
 
-    def __init__(self, hmac_key: Optional[bytes] = None) -> None:
+    def __init__(self, hmac_key: Optional[bytes] = None, *, production_mode: bool = False) -> None:
         if hmac_key is not None and len(hmac_key) < 16:
             raise ValueError("hmac_key must be at least 16 bytes")
+        if production_mode and hmac_key is None:
+            raise AttestationError(
+                "AttestationVerifier requires a >=16-byte hmac_key in production"
+            )
         self._known_hashes: Dict[str, str] = {}
         self._challenges: Dict[str, float] = {}
+        self._lock = threading.RLock()
         self._hmac_key: Optional[bytes] = hmac_key
 
     def register_binary(self, name: str, sha256_hash: str) -> None:
         """Register a known-good binary hash."""
-        self._known_hashes[name] = sha256_hash
+        with self._lock:
+            self._known_hashes[name] = sha256_hash
 
     def generate_challenge(self) -> str:
         """Generate a fresh attestation challenge and prune expired (>300s) entries."""
-        now = time.time()
-        stale = [c for c, ts in self._challenges.items() if now - ts > 300]
-        for c in stale:
-            self._challenges.pop(c, None)
-        challenge = secrets.token_hex(32)
-        self._challenges[challenge] = now
-        return challenge
+        with self._lock:
+            now = time.time()
+            stale = [c for c, ts in self._challenges.items() if now - ts > 300]
+            for c in stale:
+                self._challenges.pop(c, None)
+            if len(self._challenges) >= 4096:
+                oldest = min(self._challenges.items(), key=lambda kv: kv[1])[0]
+                self._challenges.pop(oldest, None)
+            challenge = secrets.token_hex(32)
+            self._challenges[challenge] = now
+            return challenge
 
     _ALLOWED_PROOF_FIELDS = frozenset(
         {
@@ -222,37 +233,53 @@ class AttestationVerifier:
             if key in self._ALLOWED_PROOF_FIELDS:
                 setattr(proof, key, value)
 
-        # Reject non-numeric, bool, NaN, or Inf timestamps before arithmetic
+        # Reject non-numeric, bool, NaN, or Inf timestamps and mistyped fields
         if (
             isinstance(proof.timestamp, bool)
             or not isinstance(proof.timestamp, (int, float))
             or not math.isfinite(proof.timestamp)
         ):
             return False
+        if not all(
+            isinstance(getattr(proof, fld), str)
+            for fld in (
+                "challenge",
+                "binary_hash",
+                "environment_hash",
+                "memory_canary",
+                "signature",
+            )
+        ):
+            return False
+        if isinstance(proof.process_id, bool) or not isinstance(proof.process_id, int):
+            return False
+        if self.check_environment_sanity():
+            return False
 
         # Verify signature (keyed HMAC when verifier is keyed)
         if not proof.verify(hmac_key=self._hmac_key):
             return False
 
-        # Verify binary hash (fail closed if expected_binary is unregistered)
-        if expected_binary:
-            expected_hash = self._known_hashes.get(expected_binary)
-            if not expected_hash or proof.binary_hash != expected_hash:
+        with self._lock:
+            # Verify binary hash (fail closed if expected_binary is unregistered)
+            if expected_binary:
+                expected_hash = self._known_hashes.get(expected_binary)
+                if not expected_hash or proof.binary_hash != expected_hash:
+                    return False
+
+            # Verify timestamp freshness (reject future-dated >5s skew or expired >5 minutes)
+            now = time.time()
+            if proof.timestamp - now > 5.0 or now - proof.timestamp > 300:
                 return False
 
-        # Verify timestamp freshness (reject future-dated or expired proofs > 5 minutes)
-        now = time.time()
-        if abs(now - proof.timestamp) > 300:
-            return False
+            # Fail closed on missing or reused challenge (single-use consumption)
+            if not self._challenges or not isinstance(proof.challenge, str):
+                return False
+            challenge_time = self._challenges.pop(proof.challenge, None)
+            if challenge_time is None or (now - challenge_time > 300):
+                return False
 
-        # Fail closed on missing or reused challenge (single-use consumption)
-        if not self._challenges or not isinstance(proof.challenge, str):
-            return False
-        challenge_time = self._challenges.pop(proof.challenge, None)
-        if challenge_time is None or (now - challenge_time > 300):
-            return False
-
-        return True
+            return True
 
     def check_environment_sanity(self) -> List[str]:
         """
@@ -261,27 +288,25 @@ class AttestationVerifier:
         """
         warnings = []
 
-        # Check for LD_PRELOAD (classic injection vector)
-        if os.environ.get("LD_PRELOAD"):
-            warnings.append("LD_PRELOAD is set — potential library injection")
+        if os.environ.get("LD_PRELOAD") or os.environ.get("DYLD_INSERT_LIBRARIES"):
+            warnings.append("LD_PRELOAD/DYLD_INSERT_LIBRARIES is set — potential library injection")
 
-        # Check for PYTHONPATH pointing to suspicious locations
         pythonpath = os.environ.get("PYTHONPATH", "")
         if pythonpath and "/tmp" in pythonpath:  # nosec B108
             warnings.append("PYTHONPATH includes /tmp — potential module injection")
 
-        # Check for PYTHONINSPECT (debugging backdoor)
-        if os.environ.get("PYTHONINSPECT"):
-            warnings.append("PYTHONINSPECT is set — interactive debugging enabled")
+        if os.environ.get("PYTHONINSPECT") or os.environ.get("PYTHONSTARTUP"):
+            warnings.append("PYTHONINSPECT/PYTHONSTARTUP is set — interactive execution enabled")
 
         return warnings
 
     def get_security_report(self) -> Dict[str, Any]:
         """Generate a comprehensive security report."""
-        env_warnings = self.check_environment_sanity()
-        return {
-            "environment_clean": len(env_warnings) == 0,
-            "warnings": env_warnings,
-            "registered_binaries": list(self._known_hashes.keys()),
-            "active_challenges": len(self._challenges),
-        }
+        with self._lock:
+            env_warnings = self.check_environment_sanity()
+            return {
+                "environment_clean": len(env_warnings) == 0,
+                "warnings": env_warnings,
+                "registered_binaries": list(self._known_hashes.keys()),
+                "active_challenges": len(self._challenges),
+            }

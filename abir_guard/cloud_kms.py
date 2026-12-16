@@ -10,11 +10,14 @@ cloud-managed key encryption keys (KEKs). It supports:
 from __future__ import annotations
 
 import base64
-import hashlib
+import binascii
+import json
+import os
 import secrets
 from dataclasses import dataclass
 from typing import Optional, Protocol, cast
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
@@ -58,33 +61,44 @@ class EnvelopeCiphertext:
 
     @classmethod
     def from_dict(cls, data: dict) -> "EnvelopeCiphertext":
-        return cls(
-            wrapped_key=data["wrapped_key"],
-            nonce=data["nonce"],
-            ciphertext=data["ciphertext"],
-            provider=data["provider"],
-            key_id=data["key_id"],
-        )
+        if not isinstance(data, dict):
+            raise KmsError("Invalid EnvelopeCiphertext payload")
+        required = ("wrapped_key", "nonce", "ciphertext", "provider", "key_id")
+        values = {}
+        for k in required:
+            v = data.get(k)
+            if not isinstance(v, str) or not v:
+                raise KmsError(f"Missing or invalid EnvelopeCiphertext field '{k}'")
+            values[k] = v
+        return cls(**values)
 
 
 class LocalMockKmsBackend:
-    """Offline mock backend for local development.
+    """Ephemeral AES-256-GCM simulated KMS backend for offline testing ONLY."""
 
-    This backend deterministically derives a wrapping key from `key_id` and is
-    intended only for local testing when cloud credentials are unavailable.
-    """
+    is_simulated: bool = True
 
     def __init__(self, key_id: str):
+        if not isinstance(key_id, str) or not key_id.strip():
+            raise KmsError("key_id must be a non-empty string")
         self.key_id = key_id
-        self._wrapping_key = hashlib.sha256(key_id.encode("utf-8")).digest()
+        self._wrapping_key = secrets.token_bytes(32)
 
     def wrap_key(self, plaintext_key: bytes) -> bytes:
-        return bytes(
-            b ^ self._wrapping_key[i % len(self._wrapping_key)] for i, b in enumerate(plaintext_key)
-        )
+        nonce = secrets.token_bytes(12)
+        aad = f"abir-mock-kms:{self.key_id}".encode("utf-8")
+        return cast(bytes, nonce + AESGCM(self._wrapping_key).encrypt(nonce, plaintext_key, aad))
 
     def unwrap_key(self, wrapped_key: bytes) -> bytes:
-        return self.wrap_key(wrapped_key)
+        if len(wrapped_key) < 28:
+            raise KmsError("Invalid wrapped DEK length")
+        nonce = wrapped_key[:12]
+        ct = wrapped_key[12:]
+        aad = f"abir-mock-kms:{self.key_id}".encode("utf-8")
+        try:
+            return cast(bytes, AESGCM(self._wrapping_key).decrypt(nonce, ct, aad))
+        except InvalidTag as exc:
+            raise KmsError("Mock KMS DEK authentication failed") from exc
 
 
 class AwsKmsBackend:
@@ -147,27 +161,71 @@ class GcpKmsBackend:
 class CloudKmsEnvelope:
     """Envelope encryption/decryption through a pluggable KMS backend."""
 
-    def __init__(self, provider: str, key_id: str, backend: Optional[KmsBackend] = None):
-        self.provider = provider.lower()
-        self.key_id = key_id
+    @classmethod
+    def production_factory(
+        cls,
+        provider: str,
+        key_id: str,
+        backend: Optional[KmsBackend] = None,
+        *,
+        region: Optional[str] = None,
+        allow_simulated: bool = False,
+    ) -> "CloudKmsEnvelope":
+        """Fail-closed factory rejecting mock KMS in production unless explicitly permitted."""
+        norm = provider.strip().lower()
+        if (norm == "mock" or isinstance(backend, LocalMockKmsBackend)) and not allow_simulated:
+            raise KmsError(
+                "LocalMockKmsBackend is simulated/ephemeral; pass allow_simulated=True for tests"
+            )
+        return cls(
+            provider=provider,
+            key_id=key_id,
+            backend=backend,
+            region=region,
+            allow_insecure_mock=allow_simulated,
+        )
+
+    def __init__(
+        self,
+        provider: str,
+        key_id: str,
+        backend: Optional[KmsBackend] = None,
+        *,
+        region: Optional[str] = None,
+        allow_insecure_mock: Optional[bool] = None,
+    ):
+        if not isinstance(provider, str) or not provider.strip():
+            raise KmsError("KMS provider must be a non-empty string")
+        if not isinstance(key_id, str) or not key_id.strip():
+            raise KmsError("KMS key_id must be a non-empty string")
+        self.provider = provider.strip().lower()
+        self.key_id = key_id.strip()
         self._backend: KmsBackend
+
+        in_prod = os.environ.get("ABIR_GUARD_ENV", "").strip().lower() == "production"
+        is_mock = self.provider == "mock" or isinstance(backend, LocalMockKmsBackend)
+        if is_mock and (allow_insecure_mock is False or (in_prod and not allow_insecure_mock)):
+            raise KmsError("Simulated LocalMockKmsBackend disallowed without allow_insecure_mock")
 
         if backend is not None:
             self._backend = backend
             return
 
         if self.provider == "aws":
-            self._backend = AwsKmsBackend(key_id)
+            self._backend = AwsKmsBackend(self.key_id, region=region)
         elif self.provider == "gcp":
-            self._backend = GcpKmsBackend(key_id)
+            self._backend = GcpKmsBackend(self.key_id)
         elif self.provider == "mock":
-            self._backend = LocalMockKmsBackend(key_id)
+            self._backend = LocalMockKmsBackend(self.key_id)
         else:
             raise KmsError(f"Unsupported KMS provider: {provider}")
 
     def _effective_aad(self, aad: Optional[bytes]) -> bytes:
-        prefix = f"abir-kms|{self.provider}|{self.key_id}|".encode("utf-8")
-        return prefix + (aad or b"")
+        header = json.dumps(
+            ["abir-kms-v1", self.provider, self.key_id], separators=(",", ":")
+        ).encode("utf-8")
+        user_aad = aad or b""
+        return len(header).to_bytes(4, "big") + header + user_aad
 
     def encrypt(self, plaintext: bytes, aad: Optional[bytes] = None) -> EnvelopeCiphertext:
         dek = secrets.token_bytes(32)
@@ -193,10 +251,21 @@ class CloudKmsEnvelope:
         if payload.key_id != self.key_id:
             raise KmsError(f"Key ID mismatch: payload={payload.key_id}, configured={self.key_id}")
 
-        wrapped = base64.b64decode(payload.wrapped_key)
-        nonce = base64.b64decode(payload.nonce)
-        ct = base64.b64decode(payload.ciphertext)
+        try:
+            wrapped = base64.b64decode(payload.wrapped_key, validate=True)
+            nonce = base64.b64decode(payload.nonce, validate=True)
+            ct = base64.b64decode(payload.ciphertext, validate=True)
+        except (binascii.Error, ValueError, TypeError) as exc:
+            raise KmsError("Malformed base64 field in EnvelopeCiphertext") from exc
+
+        if len(nonce) != 12:
+            raise KmsError("Invalid EnvelopeCiphertext nonce length")
 
         dek = self._backend.unwrap_key(wrapped)
+        if len(dek) not in (16, 24, 32):
+            raise KmsError("Invalid unwrapped DEK length")
         cipher = AESGCM(dek)
-        return cast(bytes, cipher.decrypt(nonce, ct, self._effective_aad(aad)))
+        try:
+            return cast(bytes, cipher.decrypt(nonce, ct, self._effective_aad(aad)))
+        except (InvalidTag, ValueError) as exc:
+            raise KmsError("EnvelopeCiphertext authentication failed") from exc

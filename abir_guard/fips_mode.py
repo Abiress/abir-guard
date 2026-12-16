@@ -184,10 +184,10 @@ class FIPSEncryptor:
         self.validator.validate_shared_secret(secret)
         alg_norm = _normalize_fips_hash(hash_algorithm)
         self.validator.validate_hash_algorithm(alg_norm)
-        hkdf_hashes = {
-            "sha256": hashes.SHA256,
-            "sha384": hashes.SHA384,
-            "sha512": hashes.SHA512,
+        hkdf_hashes: Dict[str, hashes.HashAlgorithm] = {
+            "sha256": hashes.SHA256(),
+            "sha384": hashes.SHA384(),
+            "sha512": hashes.SHA512(),
         }
         if alg_norm not in hkdf_hashes:
             raise FIPSModeError(
@@ -197,7 +197,7 @@ class FIPSEncryptor:
             salt = b"Abir-Guard-FIPS-HKDF-2026"
 
         hkdf = HKDF(
-            algorithm=hkdf_hashes[alg_norm](),
+            algorithm=hkdf_hashes[alg_norm],
             length=32,
             salt=salt,
             info=info,

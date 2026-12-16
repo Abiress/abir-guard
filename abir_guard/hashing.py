@@ -63,8 +63,12 @@ def get_hash_spec(algorithm: str) -> HashSpec:
 
 def digest(algorithm: str, data: bytes, xof_length: int = 32) -> bytes:
     """Compute a standard cryptographic digest or XOF output."""
+    if isinstance(xof_length, bool) or not isinstance(xof_length, int):
+        raise ValueError("xof_length must be an integer")
     spec = get_hash_spec(algorithm)
     name = spec.name
+    if not spec.is_xof and xof_length != 32:
+        raise ValueError(f"{name} is fixed-width; custom xof_length is only supported for XOFs")
     if name == "SHA-256":
         return hashlib.sha256(data).digest()
     if name == "SHA-384":
@@ -171,6 +175,8 @@ def pbkdf2_derive(
     hash_algorithm: str = "SHA-256",
 ) -> bytes:
     """FIPS-aligned password-based KDF (PBKDF2-HMAC) separate from non-FIPS Argon2id."""
+    if not password:
+        raise ValueError("PBKDF2 password cannot be empty")
     if len(salt) < 16:
         raise ValueError("PBKDF2 salt must be at least 16 bytes")
     if iterations < 100_000:
@@ -190,11 +196,18 @@ def pbkdf2_derive(
     )
 
 
-def explain_grover_margin(algorithm: str) -> str:
+def explain_grover_margin(algorithm: str, xof_length: int = 32) -> str:
     """Return an accurate technical explanation of Grover's impact on hash strength."""
     spec = get_hash_spec(algorithm)
+    if spec.name in ("SHAKE-128", "SHAKE-256"):
+        if isinstance(xof_length, bool) or not isinstance(xof_length, int) or xof_length < 16:
+            raise ValueError("xof_length must be an integer >= 16 bytes")
+        cap = 128 if spec.name == "SHAKE-128" else 256
+        preimage_bits = min(xof_length * 4, cap)
+    else:
+        preimage_bits = spec.quantum_preimage_bits
     return (
         f"{spec.name} ({spec.standard}): collision ~{spec.classical_collision_bits}-bit; "
         f"Grover reduces generic preimage strength from 2^n to ~2^(n/2) "
-        f"(~{spec.quantum_preimage_bits}-bit margin); does not replace hashes with ML-KEM."
+        f"(~{preimage_bits}-bit margin); does not replace hashes with ML-KEM."
     )

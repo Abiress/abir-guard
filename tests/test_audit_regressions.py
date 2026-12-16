@@ -455,3 +455,219 @@ def test_enterprise_multitenant_sso_clifiles_and_telemetry(tmp_path: Path) -> No
     tel = VaultTelemetry(enable_otel=False)
     tel.track("encrypt", True, time.perf_counter() - 0.005)
     assert tel.latency_totals_ms()["encrypt:ok"] >= 1.0
+
+
+def test_batch_b_addon_security_regressions(tmp_path: Path, monkeypatch: Any) -> None:
+    import importlib.util
+    import math
+
+    from abir_guard.abir_hsm import HSMKeyStore
+    from abir_guard.ai_red_team import AIRedTeamRunner
+    from abir_guard.attestation import AttestationVerifier
+    from abir_guard.cloud_kms import CloudKmsEnvelope, KmsError, LocalMockKmsBackend
+    from abir_guard.federated_vault import FederatedVaultNode
+    from abir_guard.hardware_enclave import HardwareEnclave
+    from abir_guard.hashicorp_vault import (
+        VaultTransitClient,
+        VaultTransitConfig,
+        VaultTransitError,
+    )
+    from abir_guard.hsm_cluster import ClusterProvider, HsmCluster
+    from abir_guard.kubernetes_operator import KubernetesOperator, SidecarConfig
+    from abir_guard.model_weight_encryption import ModelWeightEncryptor
+    from abir_guard.native_enclave import (
+        AppleSecureEnclaveNative,
+        IntelSgxNative,
+        NativeEnclaveError,
+    )
+    from abir_guard.prompt_injection_shield import PromptInjectionShield
+    from abir_guard.qkd_network import Bb84Network, QkdNetworkError
+    from abir_guard.revocation import RevocationList, RevocationReason
+    from abir_guard.rotation import KeyRotationManager
+    from abir_guard.secure_enclave_llm import SecureEnclaveLLM
+    from abir_guard.tpm2_seal import TPM2NotAvailable, TPM2Sealer
+    from abir_guard.wasm_edge import WasmEdgeBuilder
+    from abir_guard.yubikey_integration import YubiKeyManager
+    from abir_guard.zk_compliance import (
+        CommitmentComplianceDemo,
+        CommitmentComplianceVerifier,
+        _framed_commitment,
+    )
+
+    # 1. Production factories reject simulated hardware/KMS/HSM backends cleanly
+    with pytest.raises(RuntimeError):
+        HardwareEnclave.production_factory()
+    with pytest.raises(NativeEnclaveError):
+        AppleSecureEnclaveNative.production_factory()
+    with pytest.raises(NativeEnclaveError):
+        IntelSgxNative.production_factory()
+    with pytest.raises(KmsError):
+        CloudKmsEnvelope.production_factory("mock", "k-prod")
+    with pytest.raises(RuntimeError):
+        HSMKeyStore.production_factory("file")
+    with pytest.raises(TPM2NotAvailable):
+        monkeypatch.setattr(TPM2Sealer, "is_available", lambda self: False)
+        TPM2Sealer.production_factory()
+
+    # 2. LocalMockKmsBackend uses unique random ephemeral keys (no hardcoded key)
+    m1 = LocalMockKmsBackend("k1")
+    m2 = LocalMockKmsBackend("k1")
+    assert m1.is_simulated is True
+    assert m1._wrapping_key != m2._wrapping_key
+
+    # 3. SecureEnclaveLLM rejects NaN issued_at & replay nonces
+    llm = SecureEnclaveLLM()
+    ev = llm.create_evidence("intel-tdx", "sha256:abc", "n-1")
+    assert llm.verify_evidence(ev, "sha256:abc") is True
+    assert llm.verify_evidence(ev, "sha256:abc") is False  # replay blocked
+    ev_nan = dataclasses.replace(ev, issued_at=math.nan)
+    assert llm.verify_evidence(ev_nan, "sha256:abc") is False
+
+    # 4. CommitmentComplianceDemo framing prevents delimiter collision
+    c_a = _framed_commitment("a:b", "c", "p1", "00" * 16)
+    c_b = _framed_commitment("a", "b:c", "p1", "00" * 16)
+    assert c_a != c_b
+    proof = CommitmentComplianceDemo().create_proof(b"pt", b"ct", "pol-1")
+    assert (
+        CommitmentComplianceVerifier().verify(
+            proof, hashlib.sha256(b"pt").hexdigest(), b"ct", "pol-1"
+        )
+        is True
+    )
+
+    # 5. ModelWeightEncryptor rejects symlink, metadata swap, and non-matching backend
+    with pytest.raises(KmsError):
+        ModelWeightEncryptor("mock", "model-k1")
+    weights = tmp_path / "w.bin"
+    enc_w = tmp_path / "w.enc"
+    dec_w = tmp_path / "w.dec"
+    weights.write_bytes(b"MODEL-WEIGHTS-V1")
+    enc = ModelWeightEncryptor("mock", "model-k1", allow_insecure_mock=True)
+    enc.encrypt_file(str(weights), str(enc_w), metadata={"model": "mA"})
+    with pytest.raises(KmsError, match="metadata mismatch"):
+        enc.decrypt_file(str(enc_w), str(dec_w), expected_metadata={"model": "mB"})
+    sym_w = tmp_path / "sym.bin"
+    sym_w.symlink_to(weights)
+    with pytest.raises(KmsError, match="symlink"):
+        enc.encrypt_file(str(sym_w), str(enc_w))
+
+    # 6. Attestation future skew & env sanity + RevocationList rollback guard
+    att = AttestationVerifier()
+    monkeypatch.setenv("LD_PRELOAD", "/tmp/evil.so")
+    warnings_list = att.check_environment_sanity()
+    assert warnings_list and "LD_PRELOAD" in warnings_list[0]
+    rev_key = b"r" * 32
+    crl = RevocationList(revocation_key=rev_key)
+    crl.revoke("k1", RevocationReason.COMPROMISED)
+    exported_json = crl.export()
+    with pytest.raises(ValueError, match="rollback"):
+        RevocationList.load(exported_json, rev_key, min_crl_seq=2)
+
+    # 7. KeyRotationManager tracks is_expired and rejects unknown op
+    krm = KeyRotationManager(default_max_operations=5)
+    krm.register_key("k1")
+    krm.expire_key("k1")
+    assert krm.needs_rotation("k1") is True
+    with pytest.raises(ValueError):
+        krm.record_usage("k1", "invalid")
+
+    # 8. FederatedVaultNode CRDT tombstone & delta HMAC verification
+    ckey = b"c" * 32
+    n1 = FederatedVaultNode("n1", ckey)
+    n2 = FederatedVaultNode("n2", ckey)
+    n1.put("s1", "aGVsbG8=")
+    n2.apply_delta(n1.export_delta("s1"))
+    assert n2.get("s1") is not None
+    n1.delete("s1")
+    n2.apply_delta(n1.export_delta("s1"))
+    assert n2.get("s1") is None
+
+    # 9. LangChain / CrewAI v2 roundtrip & default plaintext redaction (when extras installed)
+    if (
+        importlib.util.find_spec("pydantic") is not None
+        and importlib.util.find_spec("langchain_core") is not None
+    ):
+        import warnings
+
+        from abir_guard import Vault
+        from abir_guard.crewai import SecureCrewMemory
+        from abir_guard.langchain import SecureAgentMemory
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            v = Vault(use_pq=False, allow_classical_fallback=True)
+        v.generate_keypair("agent-k")
+        lc_mem = SecureAgentMemory(vault=v, key_id="agent-k")
+        stored_token = lc_mem.tools["store_secure_memory"]("hello-agent")
+        assert "[REDACTED len=" in lc_mem.tools["retrieve_secure_memory"](stored_token)
+        lc_plain = SecureAgentMemory(vault=v, key_id="agent-k", allow_plaintext_output=True)
+        assert lc_plain.tools["retrieve_secure_memory"](stored_token) == "hello-agent"
+
+        cw_mem = SecureCrewMemory(vault=v, key_id="agent-k", allow_plaintext_output=True)
+        c_tok = cw_mem.store("crew-secret")
+        assert cw_mem.retrieve(c_tok) == "crew-secret"
+
+    # 10. HashiCorp / HsmCluster failover / Kubernetes / QKD / YubiKey / Wasm / Shield
+    with pytest.raises(VaultTransitError):
+        VaultTransitClient(VaultTransitConfig("http://127.0.0.1:8200", "tok"))
+    with pytest.raises(VaultTransitError):
+        VaultTransitClient(
+            VaultTransitConfig("https://127.0.0.1:8200", "tok", mount_path="transit\nX")
+        )
+    client = VaultTransitClient(VaultTransitConfig("https://127.0.0.1:8200", "tok"))
+    with pytest.raises(VaultTransitError):
+        client.encrypt("../bad", b"secret")
+
+    class _FailHsm:
+        def is_healthy(self) -> bool:
+            return True
+
+        def sign(self, key_id: str, data: bytes) -> bytes:
+            raise RuntimeError("hsm down")
+
+    class _OkHsm:
+        def is_healthy(self) -> bool:
+            return True
+
+        def sign(self, key_id: str, data: bytes) -> bytes:
+            return b"ok:" + data
+
+    cluster = HsmCluster(
+        [
+            ClusterProvider("a", "ap-south-1", 10, _FailHsm()),
+            ClusterProvider("b", "eu-west-1", 1, _OkHsm()),
+        ]
+    )
+    assert cluster.sign("k", b"data") == b"ok:data"
+
+    sidecar = KubernetesOperator.build_sidecar_container(
+        SidecarConfig(image="ghcr.io/abiress/abir-guard:4.4.0")
+    )
+    assert sidecar["securityContext"]["runAsNonRoot"] is True
+    with pytest.raises(ValueError):
+        KubernetesOperator.build_rotation_cronjob(
+            "Bad_NS",
+            type("RP", (), {"schedule": "* * * * *", "max_keys_per_run": 1})(),
+            "img:1",
+        )
+
+    qkd = Bb84Network(noise_rate=0.5, acceptance_qber=0.05)
+    bad_sess = qkd.run_session(rounds=128)
+    assert bad_sess.accepted is False and bad_sess.sifted_key == b""
+    good_qkd = Bb84Network(noise_rate=0.0, acceptance_qber=0.11)
+    good_sess = good_qkd.run_session(rounds=256)
+    assert good_sess.accepted is True and len(good_sess.sifted_key) == 32
+    with pytest.raises(QkdNetworkError):
+        Bb84Network.production_factory()
+
+    yk = YubiKeyManager()
+    with monkeypatch.context() as mp:
+        mp.setattr(yk, "is_available", lambda: True)
+        with pytest.raises(NotImplementedError):
+            yk.change_pin("123456", "654321")
+        with pytest.raises(NotImplementedError):
+            yk.reset()
+
+    wasm_spec = WasmEdgeBuilder().target_spec(" Browser ")
+    assert wasm_spec["is_simulated_manifest"] == "true"
+    assert AIRedTeamRunner().score(AIRedTeamRunner().run(PromptInjectionShield())) >= 0.8

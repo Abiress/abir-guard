@@ -128,6 +128,33 @@ class CryptoFinding:
     recommendation: str
 
 
+def scan_text(source_text: str, *, filename: str = "snippet.py") -> List[CryptoFinding]:
+    """Scan an in-memory source/config snippet for classical or weak cryptographic patterns."""
+    if not isinstance(source_text, str):
+        raise ValueError("source_text must be a string")
+    if len(source_text.encode("utf-8", errors="ignore")) > MAX_SCAN_FILE_BYTES:
+        raise ValueError("Snippet exceeds maximum scan size")
+    findings: List[CryptoFinding] = []
+    for lineno, raw_line in enumerate(source_text.splitlines(), start=1):
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#") or stripped.startswith("//"):
+            continue
+        for rule in CRYPTO_RULES:
+            if rule.pattern.search(stripped):
+                findings.append(
+                    CryptoFinding(
+                        file=filename,
+                        line=lineno,
+                        algorithm=rule.algorithm,
+                        severity=rule.severity,
+                        primitive=rule.primitive,
+                        snippet=stripped[:140],
+                        recommendation=rule.recommendation,
+                    )
+                )
+    return findings
+
+
 def scan_path(root: str | Path) -> List[CryptoFinding]:
     """Scan source and config files under `root` for classical/weak cryptographic primitives."""
     base = Path(root)
@@ -150,28 +177,11 @@ def scan_path(root: str | Path) -> List[CryptoFinding]:
             raw_bytes = path.read_bytes()
             if b"\x00" in raw_bytes[:4096]:
                 continue
-            lines = raw_bytes.decode("utf-8", errors="ignore").splitlines()
+            text = raw_bytes.decode("utf-8", errors="ignore")
         except OSError:
             continue
 
-        rel = str(rel_path)
-        for lineno, raw_line in enumerate(lines, start=1):
-            stripped = raw_line.strip()
-            if not stripped or stripped.startswith("#") or stripped.startswith("//"):
-                continue
-            for rule in CRYPTO_RULES:
-                if rule.pattern.search(stripped):
-                    findings.append(
-                        CryptoFinding(
-                            file=rel,
-                            line=lineno,
-                            algorithm=rule.algorithm,
-                            severity=rule.severity,
-                            primitive=rule.primitive,
-                            snippet=stripped[:140],
-                            recommendation=rule.recommendation,
-                        )
-                    )
+        findings.extend(scan_text(text, filename=str(rel_path)))
     return findings
 
 

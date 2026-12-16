@@ -62,6 +62,17 @@ impl ComplianceReport {
             return Err(ComplianceError::EmptyLog);
         }
 
+        if let Err(e) = log.verify_chain() {
+            return Ok(ComplianceReport {
+                total_entries: log.entries().len(),
+                violations: vec![ComplianceViolation {
+                    description: format!("Audit log hash chain integrity failure: {e}"),
+                    entry_indices: vec![],
+                }],
+                passed: false,
+            });
+        }
+
         let entries = log.entries();
         let mut violations = Vec::new();
 
@@ -147,6 +158,13 @@ fn check_revocation_rotation_ratio(
     max_ratio: f64,
     violations: &mut Vec<ComplianceViolation>,
 ) {
+    if !max_ratio.is_finite() || max_ratio < 0.0 {
+        violations.push(ComplianceViolation {
+            description: format!("Invalid MaxRevocationToRotationRatio bound: {max_ratio}"),
+            entry_indices: vec![],
+        });
+        return;
+    }
     let revocations = entries.iter().filter(|e| e.action == "key.revoke").count();
     let rotations = entries
         .iter()

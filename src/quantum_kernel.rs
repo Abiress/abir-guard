@@ -20,7 +20,7 @@
 //! Security Watchdog: 200ms latency threshold detects side-channel timing attacks.
 
 use aes_gcm::{
-    aead::{Aead, KeyInit as AeadKeyInit},
+    aead::{Aead, KeyInit as AeadKeyInit, Payload},
     Aes256Gcm, Nonce,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -327,6 +327,10 @@ impl HybridEncryptor {
     }
 
     pub fn encrypt(&self, plaintext: &[u8], secret: &[u8]) -> Ciphertext {
+        self.encrypt_with_aad(plaintext, secret, b"")
+    }
+
+    pub fn encrypt_with_aad(&self, plaintext: &[u8], secret: &[u8], aad: &[u8]) -> Ciphertext {
         let start = std::time::Instant::now();
 
         let hkdf = Hkdf::<Sha256>::new(Some(DOMAIN), secret);
@@ -338,7 +342,15 @@ impl HybridEncryptor {
         getrandom::fill(&mut nonce_bytes).expect("Failed to get random nonce");
         let nonce = Nonce::from_slice(&nonce_bytes);
 
-        let ciphertext = cipher.encrypt(nonce, plaintext).expect("Encrypt");
+        let ciphertext = cipher
+            .encrypt(
+                nonce,
+                Payload {
+                    msg: plaintext,
+                    aad,
+                },
+            )
+            .expect("Encrypt");
 
         // Security Watchdog: log anomaly rather than panicking and poisoning Vault Mutex
         let elapsed = start.elapsed().as_millis();
@@ -357,6 +369,15 @@ impl HybridEncryptor {
     }
 
     pub fn decrypt(&self, ct: &Ciphertext, secret: &[u8]) -> Result<Vec<u8>, String> {
+        self.decrypt_with_aad(ct, secret, b"")
+    }
+
+    pub fn decrypt_with_aad(
+        &self,
+        ct: &Ciphertext,
+        secret: &[u8],
+        aad: &[u8],
+    ) -> Result<Vec<u8>, String> {
         let start = std::time::Instant::now();
 
         let hkdf = Hkdf::<Sha256>::new(Some(DOMAIN), secret);
@@ -378,7 +399,13 @@ impl HybridEncryptor {
         }
 
         let plaintext = cipher
-            .decrypt(nonce, ciphertext.as_ref())
+            .decrypt(
+                nonce,
+                Payload {
+                    msg: ciphertext.as_ref(),
+                    aad,
+                },
+            )
             .map_err(|e| e.to_string())?;
 
         // Security Watchdog: detect side-channel timing attacks
@@ -433,6 +460,9 @@ impl Vault {
     }
 
     pub fn store(&self, key_id: &[u8], plaintext: &[u8]) -> Result<Ciphertext, String> {
+        if key_id.is_empty() {
+            return Err("key_id cannot be empty".to_string());
+        }
         let key_id_str = String::from_utf8(key_id.to_vec()).map_err(|e| e.to_string())?;
 
         let mut sk;
@@ -449,14 +479,17 @@ impl Vault {
             }
         }
 
-        let mut ct = self.encryptor.encrypt(plaintext, &sk);
+        let mut ct = self.encryptor.encrypt_with_aad(plaintext, &sk, key_id);
         ct.key_id = key_id_str;
         sk.zeroize();
         Ok(ct)
     }
 
     pub fn retrieve(&self, key_id: &[u8], ct: &Ciphertext) -> Result<Vec<u8>, String> {
-        if !ct.key_id.is_empty() && ct.key_id.as_bytes() != key_id {
+        if key_id.is_empty() {
+            return Err("key_id cannot be empty".to_string());
+        }
+        if ct.key_id.is_empty() || ct.key_id.as_bytes() != key_id {
             return Err(format!(
                 "Ciphertext key_id mismatch: expected {:?}, got {:?}",
                 String::from_utf8_lossy(key_id),
@@ -469,7 +502,7 @@ impl Vault {
             .find(|(id, _, _)| id.as_bytes() == key_id)
             .ok_or("Key not found")?;
 
-        self.encryptor.decrypt(ct, sk)
+        self.encryptor.decrypt_with_aad(ct, sk, key_id)
     }
 
     pub fn list_keypairs(&self) -> Vec<String> {
@@ -535,6 +568,18 @@ impl Vault {
 fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
     use base64::Engine;
     BASE64.decode(s).map_err(|e| e.to_string())
+}
+
+impl Drop for Vault {
+    fn drop(&mut self) {
+        let mut keys = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+        for (_, kp, sk) in keys.iter_mut() {
+            kp.public_key.zeroize();
+            kp.secret_key.zeroize();
+            sk.zeroize();
+        }
+        keys.clear();
+    }
 }
 
 impl Default for Vault {
@@ -716,5 +761,14 @@ mod tests {
         let mut key = [0u8; 32];
         hkdf.expand(b"aes-key", &mut key).unwrap();
         assert_eq!(key.as_slice(), expected_aes_key.as_slice());
+    }
+
+    #[test]
+    fn test_vault_aad_blocks_stripped_key_id() {
+        let vault = Vault::new();
+        let mut ct = vault.store(b"agent-aad", b"top-secret").unwrap();
+        ct.key_id.clear();
+        assert!(vault.retrieve(b"agent-aad", &ct).is_err());
+        assert!(vault.store(b"", b"top-secret").is_err());
     }
 }

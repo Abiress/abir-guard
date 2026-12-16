@@ -22,35 +22,60 @@ class EnclaveReport:
 
 
 class AppleSecureEnclaveNative:
-    """Native macOS Secure Enclave checks and attestation metadata."""
+    """Simulated macOS Secure Enclave capability check & report surface."""
+
+    is_simulated: bool = True
+
+    @classmethod
+    def production_factory(cls, *, allow_simulated: bool = False) -> "AppleSecureEnclaveNative":
+        if not allow_simulated:
+            raise NativeEnclaveError(
+                "AppleSecureEnclaveNative provides simulated attestation metadata only; "
+                "pass allow_simulated=True only for non-production tests."
+            )
+        return cls()
 
     def is_available(self) -> bool:
         if platform.system() != "Darwin":
             return False
         try:
-            out = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True)
-            return bool(out.strip())
+            out = subprocess.check_output(
+                ["sysctl", "-n", "machdep.cpu.brand_string"], text=True, timeout=5
+            )
+            return "Apple" in out
         except Exception:
             return False
 
     def attest(self, nonce: bytes) -> EnclaveReport:
-        if not nonce:
-            raise ValueError("nonce cannot be empty")
+        if not isinstance(nonce, bytes) or not nonce:
+            raise ValueError("nonce must be non-empty bytes")
         available = self.is_available()
         return EnclaveReport(
             platform="apple_secure_enclave",
             available=available,
-            attestation_type="apple-se-attestation",
+            attestation_type="apple-se-simulated",
             details={
                 "nonce_len": str(len(nonce)),
                 "os": platform.platform(),
                 "native": "true" if available else "false",
+                "is_simulated": "true",
             },
         )
 
 
 class IntelSgxNative:
-    """Native SGX availability and quote-path checks."""
+    """Simulated SGX device-node check & report surface."""
+
+    is_simulated: bool = True
+
+    @classmethod
+    def production_factory(cls, *, allow_simulated: bool = False) -> "IntelSgxNative":
+        if not allow_simulated:
+            raise NativeEnclaveError(
+                "IntelSgxNative provides simulated attestation metadata only; "
+                "pass allow_simulated=True only for non-production tests."
+            )
+        return cls()
 
     def is_available(self) -> bool:
         return (
@@ -60,17 +85,19 @@ class IntelSgxNative:
         )
 
     def attest(self, nonce: bytes) -> EnclaveReport:
-        if not nonce:
-            raise ValueError("nonce cannot be empty")
+        if not isinstance(nonce, bytes) or not nonce:
+            raise ValueError("nonce must be non-empty bytes")
         available = self.is_available()
         quote_path = "/dev/attestation/quote"
+        quote_ok = os.path.exists(quote_path)
         return EnclaveReport(
             platform="intel_sgx",
             available=available,
-            attestation_type="sgx_quote",
+            attestation_type="sgx_quote_simulated",
             details={
                 "nonce_len": str(len(nonce)),
-                "quote_device": quote_path if os.path.exists(quote_path) else "unavailable",
-                "native": "true" if available else "false",
+                "quote_device": quote_path if quote_ok else "unavailable",
+                "native": "true" if (available and quote_ok) else "false",
+                "is_simulated": "true",
             },
         )

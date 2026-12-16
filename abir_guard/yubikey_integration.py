@@ -32,6 +32,7 @@ Usage:
 """
 
 import importlib.util
+import re
 import secrets
 import subprocess
 import time
@@ -185,44 +186,47 @@ class YubiKeyManager:
             from ykman.device import connect_to_device
             from ykman.piv import SLOT, PivController
 
-            # Connect to YubiKey
             device = connect_to_device()
-            piv = PivController(device)
+            try:
+                piv = PivController(device)
 
-            # Map algorithm to slot and key type
-            slot_map = {
-                "ed25519": (SLOT.AUTHENTICATION, "ed25519"),
-                "eccp256": (SLOT.AUTHENTICATION, "ecdsa-p256"),
-                "rsa2048": (SLOT.AUTHENTICATION, "rsa2048"),
-            }
+                # Map algorithm to slot and key type
+                slot_map = {
+                    "ed25519": (SLOT.AUTHENTICATION, "ed25519"),
+                    "eccp256": (SLOT.AUTHENTICATION, "ecdsa-p256"),
+                    "rsa2048": (SLOT.AUTHENTICATION, "rsa2048"),
+                }
 
-            if algorithm not in slot_map:
-                raise YubiKeyError(f"Unsupported algorithm: {algorithm}")
+                if algorithm not in slot_map:
+                    raise YubiKeyError(f"Unsupported algorithm: {algorithm}")
 
-            slot, key_type = slot_map[algorithm]
+                slot, key_type = slot_map[algorithm]
 
-            # Generate key in PIV slot (requires explicit PIN)
-            if not self.pin:
-                raise YubiKeyNotConfiguredError(
-                    "YubiKey PIN must be explicitly provided for PIV operations"
+                # Generate key in PIV slot (requires explicit PIN)
+                if not self.pin:
+                    raise YubiKeyNotConfiguredError(
+                        "YubiKey PIN must be explicitly provided for PIV operations"
+                    )
+                piv.authenticate(self.pin)
+                piv.generate_key(slot, key_type, pin_policy="once")
+
+                # Validate that the certificate/public key can be retrieved.
+                piv.get_certificate(slot)
+                credential_id = secrets.token_hex(32)
+
+                self._credentials[key_id] = YubiKeyCredential(
+                    credential_id=credential_id,
+                    key_id=key_id,
+                    algorithm=algorithm,
+                    created_at=time.time(),
+                    pin_protected=True,
                 )
-            piv.authenticate(self.pin)
-            piv.generate_key(slot, key_type, pin_policy="once")
 
-            # Validate that the certificate/public key can be retrieved.
-            piv.get_certificate(slot)
-            credential_id = secrets.token_hex(32)
-
-            self._credentials[key_id] = YubiKeyCredential(
-                credential_id=credential_id,
-                key_id=key_id,
-                algorithm=algorithm,
-                created_at=time.time(),
-                pin_protected=True,
-            )
-
-            device.close()
-            return credential_id
+                return credential_id
+            finally:
+                close_fn = getattr(device, "close", None)
+                if callable(close_fn):
+                    close_fn()
 
         except ImportError:
             raise YubiKeyNotConfiguredError(
@@ -287,24 +291,28 @@ class YubiKeyManager:
             from ykman.piv import SLOT, PivController
 
             device = connect_to_device()
-            piv = PivController(device)
+            try:
+                piv = PivController(device)
 
-            slot_map = {
-                "9a": getattr(SLOT, "AUTHENTICATION", None),
-                "9c": getattr(SLOT, "SIGNATURE", None),
-                "9d": getattr(SLOT, "KEY_MANAGEMENT", None),
-                "9e": getattr(SLOT, "CARD_AUTH", None),
-            }
-            for slot_name, slot_obj in slot_map.items():
-                if slot_obj is None:
-                    continue
-                try:
-                    piv.get_certificate(slot_obj)
-                    slot_state[slot_name] = True
-                except Exception:
-                    slot_state[slot_name] = False
+                slot_map = {
+                    "9a": getattr(SLOT, "AUTHENTICATION", None),
+                    "9c": getattr(SLOT, "SIGNATURE", None),
+                    "9d": getattr(SLOT, "KEY_MANAGEMENT", None),
+                    "9e": getattr(SLOT, "CARD_AUTH", None),
+                }
+                for slot_name, slot_obj in slot_map.items():
+                    if slot_obj is None:
+                        continue
+                    try:
+                        cert = piv.get_certificate(slot_obj)
+                        slot_state[slot_name] = cert is not None
+                    except Exception:
+                        slot_state[slot_name] = False
+            finally:
+                close_fn = getattr(device, "close", None)
+                if callable(close_fn):
+                    close_fn()
 
-            device.close()
             return slot_state
         except ImportError:
             raise YubiKeyNotConfiguredError(
@@ -319,9 +327,10 @@ class YubiKeyManager:
                     text=True,
                     timeout=5,
                 )
-                lowered = out.lower()
                 for slot_name in slot_state.keys():
-                    slot_state[slot_name] = slot_name in lowered
+                    slot_state[slot_name] = bool(
+                        re.search(rf"(?im)^\s*Slot\s+{re.escape(slot_name)}\b", out)
+                    )
                 return slot_state
             except Exception as e:
                 raise YubiKeyError(f"Failed to list PIV slots: {e}")
@@ -450,6 +459,7 @@ class YubiKeyManager:
 
         cipher = Cipher(algorithms.AES(key_material), modes.GCM(nonce))
         encryptor = cipher.encryptor()
+        encryptor.authenticate_additional_data(key_id.encode("utf-8"))
         ciphertext = encryptor.update(plaintext) + encryptor.finalize()
 
         return ciphertext + encryptor.tag, nonce
@@ -468,6 +478,10 @@ class YubiKeyManager:
         """
         if key_id not in self._key_store:
             raise KeyError(f"Key '{key_id}' not found")
+        if not isinstance(nonce, (bytes, bytearray)) or len(nonce) != 12:
+            raise YubiKeyError("YubiKey AES-GCM decryption requires a 12-byte nonce")
+        if not isinstance(ciphertext, (bytes, bytearray)) or len(ciphertext) < 16:
+            raise YubiKeyError("YubiKey ciphertext must include at least a 16-byte GCM tag")
 
         from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -477,8 +491,9 @@ class YubiKeyManager:
         ct = ciphertext[:-16]
         tag = ciphertext[-16:]
 
-        cipher = Cipher(algorithms.AES(key_material), modes.GCM(nonce, tag))
+        cipher = Cipher(algorithms.AES(key_material), modes.GCM(bytes(nonce), bytes(tag)))
         decryptor = cipher.decryptor()
+        decryptor.authenticate_additional_data(key_id.encode("utf-8"))
         plaintext = cast(bytes, decryptor.update(ct) + decryptor.finalize())
 
         return plaintext
@@ -501,9 +516,7 @@ class YubiKeyManager:
         """
         Change YubiKey PIN.
 
-        Args:
-            old_pin: Current PIN
-            new_pin: New PIN (6-8 digits)
+        Fails closed with NotImplementedError unless hardware PIV PIN management is wired.
         """
         if not self.is_available():
             raise YubiKeyNotFoundError("No YubiKey device found")
@@ -514,18 +527,22 @@ class YubiKeyManager:
         if not new_pin.isdigit():
             raise ValueError("PIN must contain only digits")
 
-        # In real implementation, this would communicate with YubiKey PIV
-        self.pin = new_pin
+        raise NotImplementedError(
+            "Hardware YubiKey PIV change_pin requires ykman PIV APDU wiring and is not simulated"
+        )
 
     def reset(self) -> None:
-        """Reset YubiKey to factory defaults (destructive!)."""
+        """
+        Reset YubiKey to factory defaults (destructive!).
+
+        Fails closed with NotImplementedError unless hardware PIV reset is wired.
+        """
         if not self.is_available():
             raise YubiKeyNotFoundError("No YubiKey device found")
 
-        # This would require physical confirmation on YubiKey
-        # In real implementation, sends reset command
-        self._credentials.clear()
-        self._key_store.clear()
+        raise NotImplementedError(
+            "Hardware YubiKey PIV reset requires ykman PIV APDU wiring and is not simulated"
+        )
 
     def _generate_software_fallback(self, key_id: str, algorithm: str) -> str:
         """Generate key in software when YubiKey is not available."""

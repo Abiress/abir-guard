@@ -7,6 +7,7 @@ target called out in the Phase 4 roadmap.
 """
 
 import asyncio
+import concurrent.futures
 import os
 import time
 from dataclasses import dataclass
@@ -29,8 +30,9 @@ class BenchmarkResult:
 class Phase4Benchmark:
     """Benchmark runner for Phase 4 performance objectives."""
 
-    def __init__(self) -> None:
-        self._encryptor = HybridEncryptor()
+    def __init__(self, *, use_pq: bool = False) -> None:
+        # Microbenchmark AES-256-GCM vs optional PQ-hybrid roundtrips cleanly
+        self._encryptor = HybridEncryptor(use_pq=use_pq, require_pq=use_pq)
 
     async def run_vault_roundtrip(
         self,
@@ -38,11 +40,7 @@ class Phase4Benchmark:
         concurrency: int = 64,
         payload_size: int = 128,
     ) -> BenchmarkResult:
-        """
-        Benchmark in-memory encrypt+decrypt roundtrips.
-
-        Each iteration performs one encrypt + one decrypt cycle.
-        """
+        """Benchmark in-memory encrypt+decrypt roundtrips via bounded worker pool."""
         if iterations <= 0:
             raise ValueError("iterations must be > 0")
         if concurrency <= 0:
@@ -51,18 +49,24 @@ class Phase4Benchmark:
             raise ValueError("payload_size must be > 0")
 
         keypair, shared = self._encryptor.generate_keypair()
-        sem = asyncio.Semaphore(concurrency)
+        remaining = iterations
+        lock = asyncio.Lock()
 
-        async def one_roundtrip() -> None:
+        async def worker() -> None:
+            nonlocal remaining
             payload = os.urandom(payload_size)
-            async with sem:
+            while True:
+                async with lock:
+                    if remaining <= 0:
+                        return
+                    remaining -= 1
                 ct = self._encryptor.encrypt(payload, keypair)
                 pt = self._encryptor.decrypt(ct, shared)
                 if pt != payload:
                     raise RuntimeError("roundtrip verification failed")
 
         started = time.perf_counter()
-        await asyncio.gather(*(one_roundtrip() for _ in range(iterations)))
+        await asyncio.gather(*(worker() for _ in range(min(concurrency, iterations))))
         elapsed = time.perf_counter() - started
 
         return BenchmarkResult(
@@ -87,19 +91,30 @@ class Phase4Benchmark:
             raise ValueError("payload_size must be > 0")
 
         backend = LocalMockKmsBackend("phase4-benchmark-key")
-        envelope = CloudKmsEnvelope(provider="mock", key_id="phase4-benchmark-key", backend=backend)
-        sem = asyncio.Semaphore(concurrency)
+        envelope = CloudKmsEnvelope(
+            provider="mock",
+            key_id="phase4-benchmark-key",
+            backend=backend,
+            allow_insecure_mock=True,
+        )
+        remaining = iterations
+        lock = asyncio.Lock()
 
-        async def one_roundtrip() -> None:
+        async def worker() -> None:
+            nonlocal remaining
             payload = os.urandom(payload_size)
-            async with sem:
+            while True:
+                async with lock:
+                    if remaining <= 0:
+                        return
+                    remaining -= 1
                 ct = envelope.encrypt(payload)
                 pt = envelope.decrypt(ct)
                 if pt != payload:
                     raise RuntimeError("envelope roundtrip verification failed")
 
         started = time.perf_counter()
-        await asyncio.gather(*(one_roundtrip() for _ in range(iterations)))
+        await asyncio.gather(*(worker() for _ in range(min(concurrency, iterations))))
         elapsed = time.perf_counter() - started
 
         return BenchmarkResult(
@@ -118,5 +133,10 @@ class Phase4Benchmark:
 
 
 def run_sync(coro_factory: Callable[[], Coroutine[Any, Any, BenchmarkResult]]) -> BenchmarkResult:
-    """Synchronous helper for CLI/scripts."""
-    return asyncio.run(coro_factory())
+    """Synchronous helper for CLI/scripts (safe even inside active event loops)."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro_factory())
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro_factory()).result()

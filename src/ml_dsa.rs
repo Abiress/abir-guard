@@ -10,7 +10,9 @@ use fips204::ml_dsa_65;
 use fips204::traits::{SerDes, Signer, Verifier};
 use sha3::{Digest, Sha3_512};
 use std::convert::TryInto;
+use std::fmt;
 use thiserror::Error;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// ML-DSA signature errors
 #[derive(Debug, Error)]
@@ -25,11 +27,20 @@ pub enum MldsaError {
     DeserializationFailed(String),
 }
 
-/// ML-DSA keypair container
-#[derive(Debug, Clone)]
+/// ML-DSA keypair container (zeroizes secret key on drop; redacted in Debug).
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct MldsaKeypair {
     pub signing_key: Vec<u8>,
     pub verifying_key: Vec<u8>,
+}
+
+impl fmt::Debug for MldsaKeypair {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MldsaKeypair")
+            .field("signing_key", &"[REDACTED]")
+            .field("verifying_key_len", &self.verifying_key.len())
+            .finish()
+    }
 }
 
 /// Generate a new ML-DSA-65 keypair (security category 3).
@@ -47,8 +58,11 @@ pub fn sign(data: &[u8], signing_key: &[u8]) -> Result<Vec<u8>, MldsaError> {
     let sk_bytes: [u8; 4032] = signing_key
         .try_into()
         .map_err(|_| MldsaError::DeserializationFailed("Invalid signing key length".into()))?;
-    let sk = ml_dsa_65::PrivateKey::try_from_bytes(sk_bytes)
-        .map_err(|e| MldsaError::DeserializationFailed(e.to_string()))?;
+    let mut sk_copy = sk_bytes;
+    let sk = ml_dsa_65::PrivateKey::try_from_bytes(sk_copy)
+        .map_err(|e| MldsaError::DeserializationFailed(e.to_string()));
+    sk_copy.zeroize();
+    let sk = sk?;
 
     let sig = sk
         .try_sign(data, &[])

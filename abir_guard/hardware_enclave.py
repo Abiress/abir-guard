@@ -17,18 +17,15 @@ Usage:
     from abir_guard.hardware_enclave import HardwareEnclave
 
     enclave = HardwareEnclave()
-    print(enclave.platform)  # "macos_se", "intel_sgx", "tpm", "software"
-
-    if enclave.is_available():
-        key_id = enclave.generate_key("agent-1")
-        sealed = enclave.seal(b"secret", key_id)
-        recovered = enclave.unseal(sealed, key_id)
+    print(enclave.platform)  # "apple_secure_enclave", "intel_sgx", "amd_sev", "tpm2", "software"
 """
 
 import hashlib
 import os
 import platform
+import re
 import secrets
+import time
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, cast
@@ -65,16 +62,24 @@ class SealedEnvelope:
 
 
 class HardwareEnclave:
-    """
-    Unified interface for hardware security enclaves.
+    """Simulated hardware enclave interface (keeps keys in process memory).
 
-    Automatically detects and uses the best available platform:
-    1. Apple Secure Enclave (macOS T2/M-series)
-    2. Intel SGX (Linux/Windows with SGX)
-    3. AMD SEV (Linux with AMD SEV)
-    4. TPM 2.0 (fallback)
-    5. Software encryption (last resort)
+    Note: ``is_simulated = True``. Production callers must use
+    ``HardwareEnclave.production_factory(allow_simulated=False)`` unless native
+    hardware enclave bindings are verified and deployed.
     """
+
+    is_simulated: bool = True
+
+    @classmethod
+    def production_factory(cls, *, allow_simulated: bool = False) -> "HardwareEnclave":
+        """Fail-closed factory rejecting simulated in-memory enclaves in production."""
+        if not allow_simulated:
+            raise RuntimeError(
+                "HardwareEnclave is a software simulation (keys held in process memory); "
+                "pass allow_simulated=True only for development or testing."
+            )
+        return cls()
 
     def __init__(self) -> None:
         self._platform = self._detect_platform()
@@ -164,43 +169,33 @@ class HardwareEnclave:
             platform=EnclavePlatform.APPLE_SECURE_ENCLAVE
             if available
             else EnclavePlatform.SOFTWARE,
-            available=available,
+            available=True,
             details=details,
             warnings=warnings,
         )
 
     def _check_linux_hardware(self) -> EnclaveInfo:
         """Check Linux for SGX, SEV, or TPM."""
-        # Check for Intel SGX
         try:
-            with open("/proc/cpuinfo", "r") as f:
+            with open("/proc/cpuinfo", "r", encoding="utf-8", errors="ignore") as f:
                 cpuinfo = f.read()
 
-            if "sgx" in cpuinfo.lower():
+            if re.search(r"(?m)^flags\b.*\bsgx\b", cpuinfo, re.IGNORECASE):
+                sgx_ok = self._check_sgx_available()
                 return EnclaveInfo(
                     platform=EnclavePlatform.INTEL_SGX,
-                    available=self._check_sgx_available(),
+                    available=sgx_ok,
                     details={"cpu_flags": "SGX detected"},
-                    warnings=[]
-                    if self._check_sgx_available()
-                    else ["SGX detected but not enabled"],
+                    warnings=[] if sgx_ok else ["SGX detected but not enabled"],
                 )
-        except Exception:
-            pass
 
-        # Check for AMD SEV
-        try:
-            with open("/proc/cpuinfo", "r") as f:
-                cpuinfo = f.read()
-
-            if "sev" in cpuinfo.lower():
+            if re.search(r"(?m)^flags\b.*\bsev\b", cpuinfo, re.IGNORECASE):
+                sev_ok = os.path.exists("/dev/sev")
                 return EnclaveInfo(
                     platform=EnclavePlatform.AMD_SEV,
-                    available=os.path.exists("/dev/sev"),
+                    available=sev_ok,
                     details={"cpu_flags": "SEV detected"},
-                    warnings=[]
-                    if os.path.exists("/dev/sev")
-                    else ["SEV detected but /dev/sev missing"],
+                    warnings=[] if sev_ok else ["SEV detected but /dev/sev missing"],
                 )
         except Exception:
             pass
@@ -292,7 +287,7 @@ class HardwareEnclave:
             ciphertext=nonce + ct + encryptor.tag,
             platform=self._platform.platform.value,
             key_id=key_id,
-            metadata={"sealed_at": os.times()[0]},
+            metadata={"sealed_at": time.time(), "is_simulated": True},
         )
 
     def unseal(self, sealed: SealedEnvelope, key_id: str) -> bytes:
@@ -338,25 +333,23 @@ class HardwareEnclave:
         Returns:
             Attestation report
         """
-        report = {
+        report: Dict[str, Any] = {
             "platform": self._platform.platform.value,
             "challenge_hash": hashlib.sha256(challenge).hexdigest(),
-            "timestamp": os.times()[0],
+            "timestamp": time.time(),
             "available": self.is_available(),
+            "is_simulated": True,
+            "warning": "Simulated in-process attestation only; not hardware-backed",
         }
 
         if self._platform.platform == EnclavePlatform.APPLE_SECURE_ENCLAVE:
-            report["attestation_type"] = "apple_se"
-            # Would include Secure Enclave attestation in real impl
+            report["attestation_type"] = "apple_se_simulated"
         elif self._platform.platform == EnclavePlatform.INTEL_SGX:
-            report["attestation_type"] = "sgx_quote"
-            # Would include SGX quote in real impl
+            report["attestation_type"] = "sgx_quote_simulated"
         elif self._platform.platform == EnclavePlatform.TPM2:
-            report["attestation_type"] = "tpm_quote"
-            # Would include TPM quote in real impl
+            report["attestation_type"] = "tpm_quote_simulated"
         else:
             report["attestation_type"] = "software"
-            report["warning"] = "No hardware attestation available"
 
         return report
 
@@ -398,6 +391,7 @@ class HardwareEnclave:
         return {
             "platform": self._platform.platform.value,
             "available": self.is_available(),
+            "is_simulated": self.is_simulated,
             "details": self._platform.details,
             "warnings": self._platform.warnings,
             "keys_loaded": len(self._keys),

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict
+from types import MappingProxyType
+from typing import Dict, Mapping
 
 
-@dataclass
+@dataclass(frozen=True)
 class WasmTarget:
     name: str
     runtime: str
@@ -14,25 +15,31 @@ class WasmTarget:
 
 
 class WasmEdgeBuilder:
-    """Generate deployment specs for browser and edge runtimes."""
+    """Generate deployment manifest templates for browser and edge runtimes."""
 
     def __init__(self) -> None:
-        self.targets = {
-            "browser": WasmTarget("browser", "web", "abir_guard_wasm.js"),
-            "deno": WasmTarget("deno", "deno", "mod.ts"),
-            "cloudflare": WasmTarget("cloudflare", "workers", "worker.js"),
-        }
+        self.targets: Mapping[str, WasmTarget] = MappingProxyType(
+            {
+                "browser": WasmTarget("browser", "web", "abir_guard_wasm.js"),
+                "deno": WasmTarget("deno", "deno", "mod.ts"),
+                "cloudflare": WasmTarget("cloudflare", "workers", "worker.js"),
+            }
+        )
 
     def target_spec(self, target: str) -> Dict[str, str]:
-        if target not in self.targets:
+        key = target.strip().lower() if isinstance(target, str) else ""
+        if key not in self.targets:
             raise ValueError(f"unsupported target: {target}")
-        t = self.targets[target]
+        t = self.targets[key]
         return {
             "target": t.name,
             "runtime": t.runtime,
             "entrypoint": t.entrypoint,
             "wasm_module": "abir_guard_bg.wasm",
             "memory_model": "zero-copy",
+            "pq_suite": "ML-KEM-1024+X25519+AES-256-GCM",
+            "status": "manifest-template-only",
+            "is_simulated_manifest": "true",
         }
 
     def all_specs(self) -> Dict[str, Dict[str, str]]:

@@ -3,25 +3,26 @@
 [main]	INFO	cli include tests: None
 [main]	INFO	cli exclude tests: None
 [main]	INFO	running on Python 3.14.4
-Run started:2026-12-16 07:25:27.563085+00:00
+Working... ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 100% 0:00:00
+Run started:2026-12-16 18:31:02.514672+00:00
 
 Test results:
 	No issues identified.
 
 Code scanned:
-	Total lines of code: 16524
+	Total lines of code: 19051
 	Total lines skipped (#nosec): 0
-	Total potential issues skipped due to specifically being disabled (e.g., #nosec BXXX): 5
+	Total potential issues skipped due to specifically being disabled (e.g., #nosec BXXX): 4
 
 Run metrics:
 	Total issues (by severity):
 		Undefined: 0
-		Low: 50
+		Low: 47
 		Medium: 0
 		High: 0
 	Total issues (by confidence):
 		Undefined: 0
 		Low: 0
 		Medium: 7
-		High: 43
+		High: 40
 Files skipped (0):

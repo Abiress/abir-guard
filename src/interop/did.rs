@@ -56,13 +56,13 @@ pub struct VerificationMethod {
 }
 
 impl VerificationMethod {
-    /// Build a `JsonWebKey2020` verification method.
+    /// Build a `JsonWebKey2020` verification method (strips any accidental private key `d`).
     pub fn new(id: impl Into<String>, controller: impl Into<String>, jwk: PqcJwk) -> Self {
         Self {
             id: id.into(),
             method_type: "JsonWebKey2020".to_owned(),
             controller: controller.into(),
-            public_key_jwk: jwk,
+            public_key_jwk: jwk.to_public_only(),
         }
     }
 }
@@ -135,7 +135,9 @@ impl DidDocument {
             return Err(DidError::DuplicateVerificationMethod(method.id.clone()));
         }
         let method_id = method.id.clone();
-        self.verification_methods.push(method);
+        let mut sanitized = method;
+        sanitized.public_key_jwk = sanitized.public_key_jwk.to_public_only();
+        self.verification_methods.push(sanitized);
 
         for rel in relationships {
             match rel {

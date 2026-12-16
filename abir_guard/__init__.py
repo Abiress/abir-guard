@@ -32,6 +32,7 @@ import warnings
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Tuple, cast
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import x25519
@@ -162,6 +163,10 @@ class AuditLogger:
             return True
 
     def get_entries(self, limit: int = 100) -> List[dict]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+            raise ValueError("limit must be a non-negative integer")
+        if limit == 0:
+            return []
         with self._lock:
             return list(self._entries[-limit:])
 
@@ -591,6 +596,7 @@ class Vault:
         require_pq: Optional[bool] = None,
         allow_classical_fallback: bool = False,
         profile: Optional[str] = None,
+        allow_software_keys: bool = False,
     ) -> None:
         """Initialize an agent memory vault (Hybrid ML-KEM-1024 + X25519 default).
 
@@ -618,6 +624,11 @@ class Vault:
                         f"Profile {prof.profile_id} forbids classical fallback (require_pq=False)"
                     )
                 resolved_require_pq = True
+            if prof.require_hardware_backing and not allow_software_keys:
+                raise ProfileDowngradeError(
+                    f"Profile {prof.profile_id} requires hardware-backed keys "
+                    "(pass allow_software_keys=True only for software evaluation)"
+                )
             if "384" in prof.kdf_algorithm.upper():
                 resolved_kdf_hash = "sha384"
             elif "512" in prof.kdf_algorithm.upper():
@@ -745,15 +756,16 @@ class Vault:
 
     def verify_runtime_integrity(self, challenge: Optional[str] = None) -> bool:
         """Verify runtime integrity using attestation"""
-        if not self._attestation_verifier:
-            return True  # No attestation configured
-        if challenge is None:
-            challenge = self._attestation_verifier.generate_challenge()
-        self._integrity_proof.compute(challenge)
-        ok = self._attestation_verifier.verify_proof(self._integrity_proof.to_dict())
-        if ok and hasattr(self._attestation_verifier, "generate_challenge"):
-            self._integrity_proof.compute(self._attestation_verifier.generate_challenge())
-        return ok
+        with self._lock:
+            if not self._attestation_verifier:
+                return True  # No attestation configured
+            if challenge is None:
+                challenge = self._attestation_verifier.generate_challenge()
+            self._integrity_proof.compute(challenge)
+            ok = self._attestation_verifier.verify_proof(self._integrity_proof.to_dict())
+            if ok and hasattr(self._attestation_verifier, "generate_challenge"):
+                self._integrity_proof.compute(self._attestation_verifier.generate_challenge())
+            return ok
 
     def revoke_key(
         self, key_id: str, reason: str = "compromised", revoked_by: str = "vault"
@@ -996,8 +1008,8 @@ class Vault:
             self._active_version.pop(key_id, None)
             if key_id in self.cache:
                 del self.cache[key_id]
-            if self._rotation_mgr and hasattr(self._rotation_mgr, "_metadata"):
-                self._rotation_mgr._metadata.pop(key_id, None)
+            if self._rotation_mgr is not None:
+                self._rotation_mgr.remove_key(key_id)
             self.audit.log("delete_key", key_id, True)
 
     def clear_cache(self) -> None:
@@ -1023,6 +1035,13 @@ class Vault:
                 from .profiles import validate_negotiation
 
                 validate_negotiation(self.profile.profile_id, target_vault.profile.profile_id)
+            elif self.profile is not None and target_vault.profile is None:
+                from .profiles import ProfileDowngradeError
+
+                raise ProfileDowngradeError(
+                    f"Refusing migration from profiled vault '{self.profile.profile_id}' "
+                    "to unprofiled vault"
+                )
             elif self.encryptor.use_pq and not target_vault.encryptor.use_pq:
                 from .profiles import ProfileDowngradeError
 
@@ -1065,7 +1084,12 @@ class McpServer:
         self._key_owners: Dict[str, str] = {}
 
     def _authorize_key_owner(
-        self, key_id: str, tenant_id: Optional[str], *, create: bool = False
+        self,
+        key_id: str,
+        tenant_id: Optional[str],
+        *,
+        create: bool = False,
+        commit: bool = True,
     ) -> None:
         if tenant_id is None:
             return
@@ -1082,11 +1106,18 @@ class McpServer:
                     raise PermissionError(
                         f"Access denied: key_id '{key_id}' belongs to another tenant"
                     )
-                self._key_owners[key_id] = tenant_id
+                if commit:
+                    self._key_owners[key_id] = tenant_id
                 return
             if key_id in self.vault.list_keypairs():
                 raise PermissionError(f"Access denied: key_id '{key_id}' belongs to another tenant")
             raise KeyError(f"Key '{key_id}' not found")
+
+    def _commit_key_owner(self, key_id: str, tenant_id: Optional[str]) -> None:
+        if tenant_id is None:
+            return
+        with self._owners_lock:
+            self._key_owners.setdefault(key_id, tenant_id)
 
     def rest_vault_list(self, tenant_id: Optional[str] = None) -> Dict[str, Any]:
         """Return active key IDs scoped to caller tenant_id (when multi-tenant auth active)."""
@@ -1103,9 +1134,22 @@ class McpServer:
         """Store data under key_id with tenant ownership enforcement."""
         clean_id = validate_key_id(key_id)
         validate_data_size(data)
-        self._authorize_key_owner(clean_id, tenant_id, create=True)
+        self._authorize_key_owner(clean_id, tenant_id, create=True, commit=False)
         ct = self.vault.store(clean_id, data)
+        self._commit_key_owner(clean_id, tenant_id)
         return {"key_id": clean_id, "ciphertext": asdict(ct)}
+
+    def rest_vault_delete(self, key_id: str, tenant_id: Optional[str] = None) -> Dict[str, Any]:
+        """Delete key_id with tenant ownership enforcement."""
+        clean_id = validate_key_id(key_id)
+        if tenant_id is not None:
+            self._authorize_key_owner(clean_id, tenant_id, create=False)
+        elif clean_id not in self.vault.list_keypairs():
+            raise KeyError(f"Key '{clean_id}' not found")
+        self.vault.remove_keypair(clean_id)
+        with self._owners_lock:
+            self._key_owners.pop(clean_id, None)
+        return {"deleted": True, "key_id": clean_id}
 
     def rest_vault_get(self, key_id: str, tenant_id: Optional[str] = None) -> Dict[str, Any]:
         """Return tenant-authorized key metadata (never raw key material)."""
@@ -1141,6 +1185,13 @@ class McpServer:
                 "id": request.get("id"),
                 "error": {"code": -32603, "message": "Access denied"},
             }
+        except InvalidTag:
+            self.vault.audit.log("mcp", method, False, "authentication failed")
+            return {
+                "jsonrpc": "2.0",
+                "id": request.get("id"),
+                "error": {"code": -32602, "message": "Decryption authentication failed"},
+            }
         except (ValueError, KeyError, TypeError):
             self.vault.audit.log("mcp", method, False, "invalid request")
             return {
@@ -1160,26 +1211,48 @@ class McpServer:
 
     def _dispatch(self, method: str, params: dict, *, tenant_id: Optional[str] = None) -> Any:
         """Dispatch to handler"""
+        if not isinstance(params, dict):
+            raise ValueError("JSON-RPC params must be a JSON object")
         if method == "generate_key":
             key_id = validate_key_id(params["key_id"])
-            self._authorize_key_owner(key_id, tenant_id, create=True)
+            self._authorize_key_owner(key_id, tenant_id, create=True, commit=False)
             self.vault.generate_keypair(key_id)
+            self._commit_key_owner(key_id, tenant_id)
             return {"key_id": key_id, "generated": True}
 
         elif method == "encrypt":
             key_id = validate_key_id(params["key_id"])
-            data = params["data"].encode()
+            raw_data = params.get("data")
+            if not isinstance(raw_data, str):
+                raise ValueError("encrypt params['data'] must be a string")
+            data = raw_data.encode("utf-8")
             validate_data_size(data)
-            self._authorize_key_owner(key_id, tenant_id, create=True)
+            self._authorize_key_owner(key_id, tenant_id, create=True, commit=False)
             ct = self.vault.store(key_id, data)
+            self._commit_key_owner(key_id, tenant_id)
             return asdict(ct)
 
         elif method == "decrypt":
             key_id = validate_key_id(params["key_id"])
             self._authorize_key_owner(key_id, tenant_id, create=False)
-            ct = Ciphertext(**params["ciphertext"])
+            raw_ct = params.get("ciphertext")
+            if not isinstance(raw_ct, dict):
+                raise ValueError("decrypt params['ciphertext'] must be an object")
+            allowed_ct = {
+                "nonce",
+                "ciphertext",
+                "auth_tag",
+                "ephemeral_kem",
+                "kem_ciphertext",
+                "key_id",
+                "key_version",
+                "envelope_version",
+            }
+            if not set(raw_ct.keys()).issubset(allowed_ct):
+                raise ValueError("Unknown Ciphertext fields")
+            ct = Ciphertext(**raw_ct)
             data = self.vault.retrieve(key_id, ct)
-            return {"plaintext": data.decode()}
+            return {"plaintext": data.decode("utf-8")}
 
         elif method == "list_keys":
             if tenant_id is None:
@@ -1220,14 +1293,24 @@ class McpServer:
             if tenant_id is not None:
                 raise PermissionError("Global audit log disallowed in multi-tenant context")
             limit = params.get("limit", 100)
+            if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+                raise ValueError("limit must be a non-negative integer")
             return {"entries": self.vault.audit.get_entries(limit)}
 
         elif method == "info":
+            kem = getattr(self.vault.encryptor, "_kem", None)
+            is_pq_active = bool(self.vault.encryptor.is_quantum_safe)
             return {
                 "name": "Abir-Guard",
                 "version": VERSION,
                 "mcp_version": "1.0",
                 "fips_mode": self.vault.fips_mode,
+                "pq_active": is_pq_active,
+                "require_pq": bool(getattr(self.vault.encryptor, "require_pq", True)),
+                "kem": "ML-KEM-1024+X25519" if kem is not None and is_pq_active else "X25519",
+                "profile": self.vault.profile.profile_id
+                if self.vault.profile
+                else "default-hybrid",
             }
 
         elif method == "rotate_key":
@@ -1245,6 +1328,86 @@ class McpServer:
                 "fips_mode cannot be mutated dynamically via untrusted MCP JSON-RPC"
             )
 
+        elif method == "screen_prompt":
+            from .prompt_injection_shield import KeywordPromptScreen
+
+            prompt = params.get("prompt")
+            if not isinstance(prompt, str) or len(prompt) > 8192:
+                raise ValueError("prompt must be a string <= 8192 characters")
+            return asdict(KeywordPromptScreen().analyze(prompt))
+
+        elif method == "screen_tool":
+            from .mcp_security import screen_tool_metadata
+
+            name = params.get("name", "")
+            desc = params.get("description", "")
+            schema = params.get("input_schema", {})
+            if (
+                not isinstance(name, str)
+                or not isinstance(desc, str)
+                or not isinstance(schema, dict)
+            ):
+                raise ValueError(
+                    "screen_tool expects string name/description and dict input_schema"
+                )
+            finding = screen_tool_metadata(name, desc, schema)
+            return asdict(finding)
+
+        elif method == "scan_snippet":
+            from .crypto_scanner import generate_cbom, scan_text
+
+            code = params.get("code")
+            filename = params.get("filename", "snippet.py")
+            if not isinstance(code, str) or len(code) > 32768 or not isinstance(filename, str):
+                raise ValueError("scan_snippet expects code <= 32768 chars and filename string")
+            safe_name = os.path.basename(filename) or "snippet.py"
+            hits = scan_text(code, filename=safe_name)
+            return {
+                "findings": [asdict(h) for h in hits],
+                "cbom": generate_cbom(hits, target_name=safe_name),
+            }
+
+        elif method == "abiratics_model":
+            from .abiratics import aex, aqh, asl, optimal_rotation
+
+            action = params.get("action")
+            if action == "aqh":
+                return {
+                    "action": "aqh",
+                    "breach_probability": aqh(
+                        params["n"], params["t"], params["h"], params["T_years"], params["rho"]
+                    ),
+                }
+            if action == "aex":
+                return {
+                    "action": "aex",
+                    "expected_records": aex(params["w"], params["T_years"], params["delta_years"]),
+                }
+            if action == "asl":
+                res = asl(
+                    params["k"],
+                    params["t"],
+                    params["kem_pq"],
+                    params["kem_classical"],
+                    params["aead"],
+                    params["kdf"],
+                    params["wrap"],
+                )
+                return asdict(res)
+            if action == "rotate":
+                res_rot = optimal_rotation(
+                    params["n"],
+                    params["t"],
+                    params["h"],
+                    params["rho"],
+                    params["w"],
+                    params["v"],
+                    params["delta_years"],
+                    params["c_rot"],
+                )
+                return asdict(res_rot)
+            raise ValueError("abiratics_model action must be one of: aqh, aex, asl, rotate")
+
         else:
             raise ValueError(f"Unknown method: {method}")
 
@@ -1259,7 +1422,7 @@ def main() -> None:
     if len(sys.argv) < 2:
         print("Usage: abir-guard [command]")
         print(
-            "Commands: demo, info, verify-audit, scan, init, "
+            "Commands: demo, info, gui, verify-audit, scan, init, "
             "protect-file, unprotect-file, scan-secrets, abiratics"
         )
         return
@@ -1356,6 +1519,49 @@ def main() -> None:
         from .abiratics import cli_main as abiratics_cli_main
 
         sys.exit(abiratics_cli_main(sys.argv[2:]))
+    elif command in {"gui", "ui"}:
+        from .mcp_http import McpHttpServer
+
+        parser = argparse.ArgumentParser(prog=f"abir-guard {command}")
+        parser.add_argument("--host", default="127.0.0.1", help="Bind address (default 127.0.0.1)")
+        parser.add_argument("--port", type=int, default=9090, help="Listen port (default 9090)")
+        parser.add_argument(
+            "--api-key", help="Bearer API key (ephemeral token generated if omitted)"
+        )
+        parser.add_argument(
+            "--allow-unauthenticated",
+            action="store_true",
+            help="Allow localhost access without API key (dev only)",
+        )
+        parser.add_argument("--public", action="store_true", help="Bind 0.0.0.0 (requires auth)")
+        parser.add_argument("--ssl-cert", help="Path to TLS certificate PEM")
+        parser.add_argument("--ssl-key", help="Path to TLS private key PEM")
+        parser.add_argument("--ssl-ca-cert", help="Path to client mTLS CA PEM")
+        args = parser.parse_args(sys.argv[2:])
+        if bool(args.ssl_cert) != bool(args.ssl_key):
+            parser.error("--ssl-cert and --ssl-key must both be provided together")
+        if args.ssl_ca_cert and not (args.ssl_cert and args.ssl_key):
+            parser.error("--ssl-ca-cert requires both --ssl-cert and --ssl-key")
+        api_key = args.api_key or os.environ.get("ABIR_GUARD_API_KEY")
+        if (
+            not api_key
+            and not args.allow_unauthenticated
+            and not (args.ssl_cert and args.ssl_key and args.ssl_ca_cert)
+        ):
+            api_key = secrets.token_urlsafe(32)
+            print(f"Generated ephemeral operator Bearer token: {api_key}", flush=True)
+        srv = McpHttpServer(
+            port=args.port,
+            host=args.host,
+            public=args.public,
+            api_key=api_key,
+            allow_unauthenticated=args.allow_unauthenticated,
+            ssl_cert=args.ssl_cert,
+            ssl_key=args.ssl_key,
+            ssl_ca_cert=args.ssl_ca_cert,
+            enable_ui=True,
+        )
+        srv.start(blocking=True)
     else:
         print(f"Unknown command: {command}")
 

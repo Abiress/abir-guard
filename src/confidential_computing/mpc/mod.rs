@@ -269,10 +269,12 @@ impl MpcSession {
         self.round
     }
 
-    /// Advance protocol round up to max_rounds.
+    /// Advance protocol round up to max_rounds and reset per-round commitments/shares.
     pub fn advance_round(&mut self) {
         if self.round < self.policy.max_rounds {
             self.round += 1;
+            self.commitments.clear();
+            self.shares.clear();
         }
     }
 
@@ -304,14 +306,17 @@ impl MpcSession {
             return Err(MpcError::InsufficientShares);
         }
 
-        // Hash shares in lexicographic party order for deterministic output.
+        // Hash shares in lexicographic party order with domain + length framing for deterministic output.
         let mut parties: Vec<&str> = self.shares.keys().map(String::as_str).collect();
         parties.sort_unstable();
 
         let mut hasher = Sha256::new();
+        hasher.update(b"Abir-Guard-MPC-Digest-v1|");
         for party in parties {
+            hasher.update((party.len() as u64).to_le_bytes());
             hasher.update(party.as_bytes());
             if let Some(share) = self.shares.get(party) {
+                hasher.update((share.len() as u64).to_le_bytes());
                 hasher.update(share);
             }
         }
@@ -340,6 +345,8 @@ impl MpcSession {
 
 fn commitment_for(share: &[u8]) -> Vec<u8> {
     let mut hasher = Sha256::new();
+    hasher.update(b"Abir-Guard-MPC-Commit-v1|");
+    hasher.update((share.len() as u64).to_le_bytes());
     hasher.update(share);
     hasher.finalize().to_vec()
 }
@@ -490,5 +497,29 @@ mod tests {
             MpcError::ReplayDetected(99) => {}
             _ => panic!("unexpected error variant"),
         }
+    }
+
+    #[test]
+    fn test_advance_round_clears_prior_round_and_framing_prevents_collision() {
+        let policy = MpcPolicy::new(2, 2, 3).expect("policy");
+        let mut s1 = MpcSession::new(policy.clone());
+        let mut s2 = MpcSession::new(policy);
+        s1.register_party("ab").unwrap();
+        s1.register_party("c").unwrap();
+        s2.register_party("a").unwrap();
+        s2.register_party("bc").unwrap();
+        s1.submit_share(ShareSubmission::new("ab", b"c".to_vec()))
+            .unwrap();
+        s1.submit_share(ShareSubmission::new("c", b"de".to_vec()))
+            .unwrap();
+        s2.submit_share(ShareSubmission::new("a", b"bc".to_vec()))
+            .unwrap();
+        s2.submit_share(ShareSubmission::new("bc", b"de".to_vec()))
+            .unwrap();
+        assert_ne!(s1.finalize_digest().unwrap(), s2.finalize_digest().unwrap());
+
+        s1.advance_round();
+        assert_eq!(s1.round(), 2);
+        assert_eq!(s1.submitted_shares(), 0);
     }
 }

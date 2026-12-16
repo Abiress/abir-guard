@@ -62,6 +62,8 @@ class FederatedVaultNode:
             return record
 
     def delete(self, key_id: str) -> CrdtRecord:
+        if not isinstance(key_id, str) or not key_id.strip():
+            raise ValueError("key_id cannot be empty")
         with self._lock:
             ts = self._tick()
             record = CrdtRecord(
@@ -103,8 +105,11 @@ class FederatedVaultNode:
 
     def apply_delta(self, payload: Dict[str, str]) -> bool:
         required = {"key_id", "value_b64", "logical_ts", "node_id", "tombstone", "mac"}
-        if not required.issubset(payload.keys()):
+        if not isinstance(payload, dict) or not required.issubset(payload.keys()):
             raise FederationError("delta missing required fields")
+        for req_k in required:
+            if not isinstance(payload[req_k], str):
+                raise FederationError(f"delta field '{req_k}' must be str")
 
         signed = {k: payload[k] for k in required if k != "mac"}
         expected_mac = hmac.new(
@@ -125,6 +130,8 @@ class FederatedVaultNode:
             raise FederationError("invalid tombstone value")
         if not signed["key_id"] or not signed["node_id"]:
             raise FederationError("key_id and node_id must be non-empty")
+        if signed["tombstone"] == "1" and signed["value_b64"] != "":
+            raise FederationError("tombstone delta must carry empty value_b64")
         if signed["tombstone"] == "0":
             try:
                 base64.b64decode(signed["value_b64"], validate=True)
@@ -134,7 +141,8 @@ class FederatedVaultNode:
             logical_ts = int(signed["logical_ts"])
         except ValueError as exc:
             raise FederationError("invalid logical_ts") from exc
-        max_future_ns = int(time.time_ns()) + 300_000_000_000  # 5 min skew cap
+        now_ns = int(time.time_ns())
+        max_future_ns = now_ns + 30_000_000_000  # tighter 30s skew bound
         if logical_ts < 0 or logical_ts > max_future_ns:
             raise FederationError("logical_ts out of acceptable clock skew bounds")
 
@@ -150,7 +158,8 @@ class FederatedVaultNode:
             current = self._state.get(incoming.key_id)
             if current is None or self._wins(incoming, current):
                 self._state[incoming.key_id] = incoming
-                self._clock = max(self._clock, incoming.logical_ts)
+                # Clamp peer-clock advance to current wall clock + skew to block clock poisoning
+                self._clock = max(self._clock, min(incoming.logical_ts, now_ns + 5_000_000_000))
                 return True
             return False
 
@@ -158,8 +167,8 @@ class FederatedVaultNode:
     def _wins(a: CrdtRecord, b: CrdtRecord) -> bool:
         if a.logical_ts != b.logical_ts:
             return a.logical_ts > b.logical_ts
-        # deterministic tie-breaker for same timestamp
         return a.node_id > b.node_id
 
     def snapshot(self) -> Dict[str, CrdtRecord]:
-        return dict(self._state)
+        with self._lock:
+            return dict(self._state)

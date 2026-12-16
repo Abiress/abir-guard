@@ -114,6 +114,20 @@ impl QuoteVerifier {
             .map(|d| d.as_secs())
             .unwrap_or(0);
 
+        // Reject future-dated timestamps beyond 5s clock skew
+        if quote.timestamp > current_time.saturating_add(5) {
+            return Ok(QuoteVerificationResult {
+                is_valid: false,
+                signature_valid: false,
+                cert_chain_valid: false,
+                is_fresh: false,
+                cpu_patched: false,
+                advisories: vec![],
+                verified_at: current_time,
+                quote_age_seconds: 0,
+            });
+        }
+
         let quote_age = current_time.saturating_sub(quote.timestamp);
 
         // Check freshness
@@ -149,7 +163,7 @@ impl QuoteVerifier {
 
     /// Verify Intel signature on quote
     fn verify_signature(&self, quote: &Quote) -> Result<bool, EnclaveError> {
-        if !cfg!(any(feature = "sgx-simulator", debug_assertions, test)) {
+        if !cfg!(any(feature = "sgx-simulator", test)) {
             return Err(EnclaveError::QuoteVerificationFailed(
                 "Real Intel DCAP/EPID cryptographic quote verification is not linked".to_string(),
             ));
@@ -159,12 +173,10 @@ impl QuoteVerifier {
 
     /// Verify certificate chain
     fn verify_cert_chain(&self, quote: &Quote) -> Result<bool, EnclaveError> {
-        // In production, would:
-        // 1. Parse certificate chain from quote
-        // 2. Verify each cert is signed by next
-        // 3. Verify root cert matches Intel root
-        // For now, return true if certs present
-        Ok(!quote.cert_chain.is_empty() || self.intel_root_certs.is_empty())
+        if cfg!(any(feature = "sgx-simulator", test)) {
+            return Ok(!quote.cert_chain.is_empty() || self.intel_root_certs.is_empty());
+        }
+        Ok(!self.intel_root_certs.is_empty() && !quote.cert_chain.is_empty())
     }
 
     /// Check for security advisories
@@ -244,5 +256,26 @@ mod tests {
 
         assert!(result.is_valid);
         assert!(result.is_fresh);
+    }
+
+    #[test]
+    fn test_future_quote_timestamp_rejected() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let quote = Quote {
+            quote: vec![1u8; 64],
+            signature: vec![1u8; 64],
+            cert_chain: vec![],
+            user_data: vec![0u8; 32],
+            pcr_values: crate::confidential_computing::sgx::PcrValues::new(
+                [0u8; 32], [0u8; 32], [0u8; 32],
+            ),
+            timestamp: now + 3600,
+        };
+        let res = verify_quote_standard(&quote).unwrap();
+        assert!(!res.is_fresh);
+        assert!(!res.is_valid);
     }
 }

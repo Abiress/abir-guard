@@ -33,9 +33,12 @@ import secrets
 import struct
 import subprocess
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, cast
+
+_SW_KEY_LOCK = threading.RLock()
 
 
 class TPM2Error(Exception):
@@ -72,19 +75,42 @@ class TPM2Sealer:
     TPM_DEVICE = os.environ.get("TPM2_DEVICE", "/dev/tpmrm0")
     TCTI = f"device:{TPM_DEVICE}"
 
-    def __init__(self, tcti: Optional[str] = None, prefer_native_tss: bool = True):
+    def __init__(
+        self,
+        tcti: Optional[str] = None,
+        prefer_native_tss: bool = True,
+        allow_simulated: bool = True,
+    ):
         """
         Initialize TPM sealer.
 
         Args:
             tcti: TCTI interface string (default: device:/dev/tpmrm0)
+            prefer_native_tss: Deprecated compatibility flag (unused).
+            allow_simulated: Allow non-hardware software fallback when TPM is unavailable.
         """
         self.tcti = tcti or self.TCTI
         self._available: Optional[bool] = None
         self._temp_dir = tempfile.mkdtemp(prefix="abir_guard_tpm_")
         self._prefer_native_tss = prefer_native_tss
         self._native_tss_available = self._detect_native_tss()
+        self._allow_simulated = bool(allow_simulated)
         self._sw_fallback_key: Optional[bytes] = None
+
+    def _tpm_env(self) -> Dict[str, str]:
+        env = os.environ.copy()
+        env.setdefault("TPM2TOOLS_TCTI", self.tcti)
+        return env
+
+    @staticmethod
+    def _validate_pcr_indices(pcr_indices: Optional[List[int]]) -> List[int]:
+        indices = [0, 7] if pcr_indices is None else list(pcr_indices)
+        if not indices:
+            raise TPM2Error("At least one PCR index is required")
+        for idx in indices:
+            if isinstance(idx, bool) or not isinstance(idx, int) or idx < 0 or idx > 23:
+                raise TPM2Error(f"Invalid TPM PCR index: {idx!r} (expected int 0..23)")
+        return indices
 
     @staticmethod
     def _detect_native_tss() -> bool:
@@ -99,13 +125,9 @@ class TPM2Sealer:
         Return current backend selection.
 
         Values:
-        - native-tss: tpm2_pytss available and preferred
         - cli: tpm2-tools based operations
         - software: no hardware-capable backend detected
         """
-        if self._prefer_native_tss and self._native_tss_available:
-            return "native-tss"
-
         if self.is_available():
             return "cli"
 
@@ -118,7 +140,7 @@ class TPM2Sealer:
         allow_simulated: bool = False,
     ) -> "TPM2Sealer":
         """Fail-closed factory refusing software TPM fallback unless explicitly allowed."""
-        sealer = cls(tcti=tcti)
+        sealer = cls(tcti=tcti, allow_simulated=allow_simulated)
         if not sealer.is_available() and not allow_simulated:
             raise TPM2NotAvailable(
                 "TPM 2.0 hardware/CLI is unavailable; pass allow_simulated=True "
@@ -160,22 +182,30 @@ class TPM2Sealer:
         if not self.is_available():
             raise TPM2NotAvailable("TPM 2.0 not available")
 
-        indices = pcr_indices or [0, 7]
+        indices = self._validate_pcr_indices(pcr_indices)
         pcr_values = {}
+        env = self._tpm_env()
 
         for idx in indices:
+            pcr_file = f"{self._temp_dir}/pcr_{idx}_{secrets.token_hex(6)}.bin"
             try:
                 result = subprocess.run(
-                    ["tpm2_pcrread", f"sha256:{idx}", "-o", f"{self._temp_dir}/pcr_{idx}.bin"],
+                    ["tpm2_pcrread", f"sha256:{idx}", "-o", pcr_file],
                     capture_output=True,
                     text=True,
                     timeout=10,
+                    env=env,
                 )
                 if result.returncode == 0:
-                    with open(f"{self._temp_dir}/pcr_{idx}.bin", "rb") as f:
+                    with open(pcr_file, "rb") as f:
                         pcr_values[idx] = f.read().hex()
             except (subprocess.TimeoutExpired, FileNotFoundError):
                 pass
+            finally:
+                try:
+                    os.unlink(pcr_file)
+                except FileNotFoundError:
+                    pass
 
         return pcr_values
 
@@ -206,22 +236,36 @@ class TPM2Sealer:
             raise TPM2Error(
                 "TPM object auth_value is not supported without wired hardware password auth"
             )
+        indices = self._validate_pcr_indices(pcr_indices)
         if not self.is_available():
+            if not self._allow_simulated:
+                raise TPM2NotAvailable(
+                    "TPM 2.0 hardware/CLI unavailable and software fallback disabled"
+                )
             # Fallback: use software sealing with PCR simulation
-            return self._software_seal(data, pcr_indices)
+            return self._software_seal(data, indices)
 
-        indices = pcr_indices or [0, 7]
         pcr_policy = ",".join(f"sha256:{i}" for i in indices)
 
         # Create temp files for TPM operations
-        sealed_file = f"{self._temp_dir}/sealed_{secrets.token_hex(8)}.dat"
-        secret_file = f"{self._temp_dir}/secret_{secrets.token_hex(8)}.dat"
-        policy_file = f"{self._temp_dir}/policy_{secrets.token_hex(8)}.bin"
+        call_tag = secrets.token_hex(8)
+        sealed_file = f"{self._temp_dir}/sealed_{call_tag}.dat"
+        secret_file = f"{self._temp_dir}/secret_{call_tag}.dat"
+        policy_file = f"{self._temp_dir}/policy_{call_tag}.bin"
+        primary_ctx = f"{self._temp_dir}/primary_{call_tag}.ctx"
+        env = self._tpm_env()
 
         try:
-            # Write secret data
-            with open(secret_file, "wb") as f:
-                f.write(data)
+            # Write secret data with strict 0o600 permissions
+            sec_fd = os.open(
+                secret_file,
+                os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+            )
+            try:
+                os.write(sec_fd, data)
+            finally:
+                os.close(sec_fd)
 
             # Create PCR policy
             result = subprocess.run(
@@ -229,12 +273,12 @@ class TPM2Sealer:
                 capture_output=True,
                 text=True,
                 timeout=10,
+                env=env,
             )
             if result.returncode != 0:
                 raise TPM2Error(f"Policy creation failed: {result.stderr}")
 
             # Create primary key first (required for tpm2_create)
-            primary_ctx = f"{self._temp_dir}/primary.ctx"
             result = subprocess.run(
                 [
                     "tpm2_createprimary",
@@ -250,6 +294,7 @@ class TPM2Sealer:
                 capture_output=True,
                 text=True,
                 timeout=10,
+                env=env,
             )
             if result.returncode != 0:
                 raise TPM2Error(f"Primary key creation failed: {result.stderr}")
@@ -269,7 +314,7 @@ class TPM2Sealer:
                 policy_file,
             ]
 
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=10, env=env)
             if result.returncode != 0:
                 raise TPM2Error(f"TPM create failed: {result.stderr}")
 
@@ -286,7 +331,13 @@ class TPM2Sealer:
 
         finally:
             # Cleanup temp files
-            for path in [secret_file, policy_file, f"{sealed_file}.pub", f"{sealed_file}.priv"]:
+            for path in [
+                secret_file,
+                policy_file,
+                primary_ctx,
+                f"{sealed_file}.pub",
+                f"{sealed_file}.priv",
+            ]:
                 try:
                     os.unlink(path)
                 except FileNotFoundError:
@@ -309,15 +360,24 @@ class TPM2Sealer:
             TPM2NotAvailable: If TPM is not available
             TPM2Error: If unsealing fails (e.g., PCR mismatch)
         """
+        if auth_value is not None:
+            raise TPM2Error(
+                "TPM object auth_value is not supported without wired hardware password auth"
+            )
         if not self.is_available():
+            if not self._allow_simulated:
+                raise TPM2NotAvailable(
+                    "TPM 2.0 hardware/CLI unavailable and software fallback disabled"
+                )
             return self._software_unseal(sealed)
 
-        # Write sealed blob to temp files
-        sealed_pub = f"{self._temp_dir}/unseal_{secrets.token_hex(8)}.pub"
-        sealed_priv = f"{self._temp_dir}/unseal_{secrets.token_hex(8)}.priv"
-        primary_ctx = f"{self._temp_dir}/primary_unseal.ctx"
-        sealed_ctx = f"{self._temp_dir}/sealed_obj.ctx"
-        unsealed_file = f"{self._temp_dir}/unsealed_out.bin"
+        # Write sealed blob to unique temp files
+        call_tag = secrets.token_hex(8)
+        sealed_pub = f"{self._temp_dir}/unseal_{call_tag}.pub"
+        sealed_priv = f"{self._temp_dir}/unseal_{call_tag}.priv"
+        primary_ctx = f"{self._temp_dir}/primary_unseal_{call_tag}.ctx"
+        sealed_ctx = f"{self._temp_dir}/sealed_obj_{call_tag}.ctx"
+        unsealed_file = f"{self._temp_dir}/unsealed_out_{call_tag}.bin"
 
         try:
             # Unpack length-framed pub/priv blobs
@@ -330,13 +390,18 @@ class TPM2Sealer:
             pub_data = blob_data[8 : 8 + pub_len]
             priv_data = blob_data[8 + pub_len :]
 
-            with open(sealed_pub, "wb") as f:
-                f.write(pub_data)
-            with open(sealed_priv, "wb") as f:
-                f.write(priv_data)
+            for path, content in ((sealed_pub, pub_data), (sealed_priv, priv_data)):
+                fd = os.open(
+                    path,
+                    os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
+                    0o600,
+                )
+                try:
+                    os.write(fd, content)
+                finally:
+                    os.close(fd)
 
-            env = os.environ.copy()
-            env.setdefault("TPM2TOOLS_TCTI", self.tcti)
+            env = self._tpm_env()
 
             # Create primary key (same as seal)
             result = subprocess.run(
@@ -402,6 +467,8 @@ class TPM2Sealer:
         Returns:
             Context file path
         """
+        if algorithm not in {"ecc", "rsa"}:
+            raise TPM2Error(f"Unsupported TPM primary key algorithm: {algorithm!r}")
         if not self.is_available():
             raise TPM2NotAvailable("TPM 2.0 not available")
 
@@ -409,7 +476,9 @@ class TPM2Sealer:
 
         cmd = ["tpm2_createprimary", "-C", "o", "-c", ctx_file, "-g", "sha256", "-G", algorithm]
 
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=10, env=self._tpm_env()
+        )
         if result.returncode != 0:
             raise TPM2Error(f"Create primary failed: {result.stderr}")
 
@@ -420,37 +489,56 @@ class TPM2Sealer:
         Generate cryptographically secure random bytes from TPM.
 
         Args:
-            num_bytes: Number of bytes (max 32)
+            num_bytes: Number of bytes (1..64)
 
         Returns:
             Random bytes from TPM RNG
         """
+        if (
+            isinstance(num_bytes, bool)
+            or not isinstance(num_bytes, int)
+            or not 1 <= num_bytes <= 64
+        ):
+            raise TPM2Error(f"num_bytes must be an integer in 1..64, got {num_bytes!r}")
         if not self.is_available():
             return secrets.token_bytes(num_bytes)
 
         rand_file = f"{self._temp_dir}/rand_{secrets.token_hex(8)}"
-
-        cmd = ["tpm2_getrandom", "-o", rand_file, str(num_bytes)]
-        result = subprocess.run(cmd, capture_output=True, timeout=10)
-
-        if result.returncode == 0:
-            with open(rand_file, "rb") as f:
-                return f.read()
-        else:
+        try:
+            cmd = ["tpm2_getrandom", "-o", rand_file, str(num_bytes)]
+            result = subprocess.run(cmd, capture_output=True, timeout=10, env=self._tpm_env())
+            if result.returncode == 0:
+                with open(rand_file, "rb") as f:
+                    raw = f.read()
+                if len(raw) == num_bytes:
+                    return raw
             return secrets.token_bytes(num_bytes)
+        finally:
+            try:
+                os.unlink(rand_file)
+            except FileNotFoundError:
+                pass
 
     def _compute_policy_hash(self, pcr_indices: List[int]) -> str:
         """Compute SHA-256 hash of PCR policy."""
+        indices = self._validate_pcr_indices(pcr_indices)
         policy_data = b""
-        for idx in pcr_indices:
+        env = self._tpm_env()
+        for idx in indices:
             try:
                 result = subprocess.run(
-                    ["tpm2_pcrread", f"sha256:{idx}"], capture_output=True, text=True, timeout=5
+                    ["tpm2_pcrread", f"sha256:{idx}"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    env=env,
                 )
                 if result.returncode == 0:
                     policy_data += result.stdout.encode()
             except (subprocess.TimeoutExpired, FileNotFoundError):
                 pass
+        if not policy_data:
+            raise TPM2Error("Failed to read PCR values for policy hash")
 
         return hashlib.sha256(policy_data).hexdigest()
 
@@ -462,37 +550,49 @@ class TPM2Sealer:
             with open(f"{base_file}.priv", "rb") as f:
                 priv = f.read()
             return struct.pack(">II", len(pub), len(priv)) + pub + priv
-        except FileNotFoundError:
-            return b""
+        except FileNotFoundError as exc:
+            raise TPM2Error(f"TPM sealed blob file missing: {exc}") from exc
 
     def _get_software_wrapping_key(self) -> bytes:
         """Return per-host random 256-bit software fallback key (0o600), never hardcoded."""
-        if self._sw_fallback_key is not None:
-            return self._sw_fallback_key
-        key_path = Path.home() / ".abir_guard" / ".tpm_sw_key"
-        try:
-            if key_path.exists() and not key_path.is_symlink():
-                raw = key_path.read_bytes()
-                if len(raw) == 32:
-                    self._sw_fallback_key = raw
-                    return raw
-            key_path.parent.mkdir(parents=True, exist_ok=True)
-            key = secrets.token_bytes(32)
-            fd = os.open(
-                key_path,
-                os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
-                0o600,
-            )
+        with _SW_KEY_LOCK:
+            if self._sw_fallback_key is not None:
+                return self._sw_fallback_key
+            key_path = Path.home() / ".abir_guard" / ".tpm_sw_key"
             try:
-                os.write(fd, key)
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-            self._sw_fallback_key = key
-            return key
-        except OSError:
-            self._sw_fallback_key = secrets.token_bytes(32)
-            return self._sw_fallback_key
+                if key_path.is_symlink():
+                    raise TPM2Error(f"Refusing symlinked TPM software fallback key: {key_path}")
+                if key_path.exists():
+                    raw = key_path.read_bytes()
+                    if len(raw) == 32:
+                        self._sw_fallback_key = raw
+                        return raw
+                key_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                os.chmod(key_path.parent, 0o700)
+                key = secrets.token_bytes(32)
+                try:
+                    fd = os.open(
+                        key_path,
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                        0o600,
+                    )
+                except FileExistsError:
+                    if key_path.is_symlink():
+                        raise TPM2Error(f"Refusing symlinked TPM software fallback key: {key_path}")
+                    raw = key_path.read_bytes()
+                    if len(raw) == 32:
+                        self._sw_fallback_key = raw
+                        return raw
+                    raise TPM2Error("Corrupt existing TPM software fallback key file")
+                try:
+                    os.write(fd, key)
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                self._sw_fallback_key = key
+                return key
+            except OSError as exc:
+                raise TPM2Error(f"Unable to initialize TPM software fallback key: {exc}") from exc
 
     def _derive_software_key(self, pcr_sim: Dict[int, str]) -> bytes:
         from cryptography.hazmat.primitives import hashes
@@ -519,7 +619,8 @@ class TPM2Sealer:
             UserWarning,
         )
 
-        pcr_sim = self._simulate_pcr_values(pcr_indices)
+        indices = self._validate_pcr_indices(pcr_indices)
+        pcr_sim = self._simulate_pcr_values(indices)
         policy_hash = hashlib.sha256(str(sorted(pcr_sim.items())).encode()).hexdigest()
         key = self._derive_software_key(pcr_sim)
 
@@ -531,7 +632,7 @@ class TPM2Sealer:
         return SealedData(
             sealed_blob=nonce + ct_and_tag,
             pcr_bank="sha256",
-            pcr_indices=pcr_indices or [0, 7],
+            pcr_indices=indices,
             policy_hash=policy_hash,
             metadata={"software_fallback": True, "sealed_at": os.times()[0]},
         )
@@ -543,7 +644,8 @@ class TPM2Sealer:
         nonce = sealed.sealed_blob[:12]
         ct_and_tag = sealed.sealed_blob[12:]
 
-        pcr_sim = self._simulate_pcr_values(sealed.pcr_indices)
+        indices = self._validate_pcr_indices(sealed.pcr_indices)
+        pcr_sim = self._simulate_pcr_values(indices)
         expected_policy = hashlib.sha256(str(sorted(pcr_sim.items())).encode()).hexdigest()
         if sealed.policy_hash != expected_policy:
             raise TPM2Error("PCR policy hash mismatch")
@@ -555,10 +657,8 @@ class TPM2Sealer:
 
     def _simulate_pcr_values(self, indices: Optional[List[int]] = None) -> Dict[int, str]:
         """Simulate PCR values for software fallback."""
-        return {
-            idx: hashlib.sha256(f"sim_pcr_{idx}".encode()).hexdigest()
-            for idx in (indices or [0, 7])
-        }
+        valid = self._validate_pcr_indices(indices)
+        return {idx: hashlib.sha256(f"sim_pcr_{idx}".encode()).hexdigest() for idx in valid}
 
     def cleanup(self) -> None:
         """Clean up temporary files."""

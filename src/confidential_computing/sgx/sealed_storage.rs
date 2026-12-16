@@ -6,8 +6,14 @@
 //! - Another enclave with matching PCR values (if policy allows)
 
 use super::{EnclaveError, PcrPolicy, PcrValues};
+use aes_gcm::{
+    aead::{Aead, KeyInit, Payload},
+    Aes256Gcm, Nonce,
+};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// Sealed data blob (encrypted to specific enclave state)
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,20 +77,41 @@ impl SealedDataBlob {
 }
 
 /// Sealed storage management
+#[derive(Zeroize, ZeroizeOnDrop)]
 pub struct SealedStorage {
     /// In-memory cache of sealed blobs (key_id -> blob)
+    #[zeroize(skip)]
     cache: HashMap<String, SealedDataBlob>,
     /// Current enclave PCR values
+    #[zeroize(skip)]
     current_pcr: PcrValues,
+    /// Ephemeral simulator sealing key (AES-256-GCM) so simulator blobs are encrypted/authenticated
+    sim_sealing_key: [u8; 32],
 }
 
 impl SealedStorage {
     /// Create new sealed storage manager
     pub fn new(pcr_values: PcrValues) -> Self {
+        let mut sim_sealing_key = [0u8; 32];
+        getrandom::fill(&mut sim_sealing_key).expect("OS CSPRNG unavailable for SGX sealed store");
         Self {
             cache: HashMap::new(),
             current_pcr: pcr_values,
+            sim_sealing_key,
         }
+    }
+
+    fn policy_aad(pcr_policy: &PcrPolicy, extra_aad: Option<&[u8]>) -> Vec<u8> {
+        let mut hasher = Sha256::new();
+        hasher.update(b"Abir-Guard-SGX-Sealed-v1|");
+        let pol_bytes = serde_json::to_vec(pcr_policy).unwrap_or_default();
+        hasher.update((pol_bytes.len() as u64).to_le_bytes());
+        hasher.update(&pol_bytes);
+        if let Some(ext) = extra_aad {
+            hasher.update((ext.len() as u64).to_le_bytes());
+            hasher.update(ext);
+        }
+        hasher.finalize().to_vec()
     }
 
     /// Store encrypted data with PCR policy
@@ -104,19 +131,39 @@ impl SealedStorage {
         plaintext: &[u8],
         pcr_policy: PcrPolicy,
     ) -> Result<SealedDataBlob, EnclaveError> {
-        if !cfg!(any(feature = "sgx-simulator", debug_assertions, test)) {
+        if !cfg!(any(feature = "sgx-simulator", test)) {
             return Err(EnclaveError::SealedStorageError(
                 "SGX hardware sealing driver is not linked; refusing unencrypted mock storage"
                     .to_string(),
             ));
         }
-        // Simulator placeholder only (debug/test/sgx-simulator builds)
 
-        let nonce = vec![0u8; SealedDataBlob::NONCE_SIZE];
-        let ciphertext = plaintext.to_vec(); // Would be encrypted in production
-        let auth_tag = vec![0u8; SealedDataBlob::AUTH_TAG_SIZE];
+        let mut nonce_bytes = [0u8; SealedDataBlob::NONCE_SIZE];
+        getrandom::fill(&mut nonce_bytes)
+            .map_err(|e| EnclaveError::SealedStorageError(format!("RNG failed: {e}")))?;
+        let aad = Self::policy_aad(&pcr_policy, None);
+        let cipher = Aes256Gcm::new_from_slice(&self.sim_sealing_key)
+            .map_err(|e| EnclaveError::SealedStorageError(e.to_string()))?;
+        let sealed = cipher
+            .encrypt(
+                Nonce::from_slice(&nonce_bytes),
+                Payload {
+                    msg: plaintext,
+                    aad: &aad,
+                },
+            )
+            .map_err(|e| EnclaveError::SealedStorageError(e.to_string()))?;
 
-        let blob = SealedDataBlob::new(nonce, ciphertext, auth_tag, pcr_policy);
+        if sealed.len() < SealedDataBlob::AUTH_TAG_SIZE {
+            return Err(EnclaveError::SealedStorageError(
+                "Sealed output missing GCM tag".to_string(),
+            ));
+        }
+        let split_at = sealed.len() - SealedDataBlob::AUTH_TAG_SIZE;
+        let ct = sealed[..split_at].to_vec();
+        let tag = sealed[split_at..].to_vec();
+
+        let blob = SealedDataBlob::new(nonce_bytes.to_vec(), ct, tag, pcr_policy);
         self.cache.insert(key_id.to_string(), blob.clone());
 
         Ok(blob)
@@ -138,7 +185,7 @@ impl SealedStorage {
     /// - Current PCR values don't match policy
     /// - Authentication tag is invalid (tampering detected)
     pub fn unseal(&self, blob: &SealedDataBlob) -> Result<Vec<u8>, EnclaveError> {
-        if !cfg!(any(feature = "sgx-simulator", debug_assertions, test)) {
+        if !cfg!(any(feature = "sgx-simulator", test)) {
             return Err(EnclaveError::SealedStorageError(
                 "SGX hardware unsealing driver is not linked".to_string(),
             ));
@@ -149,13 +196,34 @@ impl SealedStorage {
                 "Current PCR values don't match sealing policy".to_string(),
             ));
         }
+        if blob.nonce.len() != SealedDataBlob::NONCE_SIZE
+            || blob.auth_tag.len() != SealedDataBlob::AUTH_TAG_SIZE
+        {
+            return Err(EnclaveError::SealedStorageError(
+                "Invalid sealed blob nonce or auth tag length".to_string(),
+            ));
+        }
 
-        // In production, would:
-        // 1. Verify auth tag
-        // 2. Decrypt ciphertext
-        // 3. Return plaintext
-        // For now, return placeholder
-        Ok(blob.ciphertext.clone())
+        let aad = Self::policy_aad(&blob.pcr_policy, blob.aad.as_deref());
+        let mut combined = Vec::with_capacity(blob.ciphertext.len() + blob.auth_tag.len());
+        combined.extend_from_slice(&blob.ciphertext);
+        combined.extend_from_slice(&blob.auth_tag);
+
+        let cipher = Aes256Gcm::new_from_slice(&self.sim_sealing_key)
+            .map_err(|e| EnclaveError::SealedStorageError(e.to_string()))?;
+        cipher
+            .decrypt(
+                Nonce::from_slice(&blob.nonce),
+                Payload {
+                    msg: &combined,
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| {
+                EnclaveError::SealedStorageError(
+                    "Authentication tag invalid (sealed blob tampered)".to_string(),
+                )
+            })
     }
 
     /// Cache a sealed blob for fast access
@@ -302,5 +370,16 @@ mod tests {
 
         let retrieved = key_store.retrieve_private_key(&blob).unwrap();
         assert_eq!(retrieved, private_key);
+    }
+
+    #[test]
+    fn test_sealed_storage_encrypts_and_rejects_tamper() {
+        let pcr_values = PcrValues::new([1u8; 32], [2u8; 32], [3u8; 32]);
+        let mut storage = SealedStorage::new(pcr_values);
+        let plaintext = b"sensitive-enclave-material";
+        let mut blob = storage.seal("k1", plaintext, PcrPolicy::any()).unwrap();
+        assert_ne!(blob.ciphertext, plaintext);
+        blob.auth_tag[0] ^= 0xff;
+        assert!(storage.unseal(&blob).is_err());
     }
 }

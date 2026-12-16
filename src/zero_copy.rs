@@ -42,27 +42,44 @@ impl ZeroCopyVault {
 
     pub fn generate_keypair(&self, key_id: &str) -> String {
         let (kp, sk) = self.encryptor.generate_keypair();
-        let mut keys = self.keys.lock().unwrap();
+        let mut keys = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((old_sec_str, old_sk)) = keys.get_mut(key_id) {
+            old_sec_str.zeroize();
+            old_sk.zeroize();
+        }
         keys.insert(key_id.to_string(), (kp.secret_key, sk));
         kp.public_key
     }
 
     pub fn store(&self, key_id: &str, plaintext: &[u8]) -> Result<Ciphertext, String> {
-        let keys = self.keys.lock().unwrap();
+        if key_id.is_empty() {
+            return Err("key_id cannot be empty".to_string());
+        }
+        let keys = self.keys.lock().unwrap_or_else(|e| e.into_inner());
         let (_, sk) = keys.get(key_id).ok_or("Key not found")?;
 
-        Ok(self.encryptor.encrypt(plaintext, sk))
+        let mut ct = self
+            .encryptor
+            .encrypt_with_aad(plaintext, sk, key_id.as_bytes());
+        ct.key_id = key_id.to_string();
+        Ok(ct)
     }
 
     pub fn retrieve(&self, key_id: &str, ct: &Ciphertext) -> Result<Vec<u8>, String> {
-        let keys = self.keys.lock().unwrap();
+        if key_id.is_empty() {
+            return Err("key_id cannot be empty".to_string());
+        }
+        if ct.key_id != key_id {
+            return Err("Ciphertext key_id mismatch".to_string());
+        }
+        let keys = self.keys.lock().unwrap_or_else(|e| e.into_inner());
         let (_, sk) = keys.get(key_id).ok_or("Key not found")?;
 
-        self.encryptor.decrypt(ct, sk)
+        self.encryptor.decrypt_with_aad(ct, sk, key_id.as_bytes())
     }
 
     pub fn cache_write(&self, key_id: &str, data: &[u8]) {
-        let mut guard = self.cache.lock().unwrap();
+        let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         let (cache, order) = &mut *guard;
 
         if cache.contains_key(key_id) {
@@ -75,12 +92,15 @@ impl ZeroCopyVault {
             }
         }
 
-        cache.insert(key_id.to_string(), data.to_vec());
+        if let Some(old_val) = cache.insert(key_id.to_string(), data.to_vec()) {
+            let mut old_val = old_val;
+            old_val.zeroize();
+        }
         order.push_back(key_id.to_string());
     }
 
     pub fn cache_read(&self, key_id: &str) -> Option<Vec<u8>> {
-        let mut guard = self.cache.lock().unwrap();
+        let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         let (cache, order) = &mut *guard;
         let out = cache.get(key_id).cloned();
         if out.is_some() {
@@ -91,13 +111,25 @@ impl ZeroCopyVault {
     }
 
     pub fn clear_cache(&self) {
-        let mut guard = self.cache.lock().unwrap();
+        let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         let (cache, order) = &mut *guard;
         for val in cache.values_mut() {
             val.zeroize();
         }
         cache.clear();
         order.clear();
+    }
+}
+
+impl Drop for ZeroCopyVault {
+    fn drop(&mut self) {
+        self.clear_cache();
+        let mut keys = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+        for (_, (sec_str, sk)) in keys.iter_mut() {
+            sec_str.zeroize();
+            sk.zeroize();
+        }
+        keys.clear();
     }
 }
 

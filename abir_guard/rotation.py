@@ -31,6 +31,11 @@ class KeyMetadata:
     max_operations: int = 0  # 0 = no usage limit
     is_expired: bool = False
     rotated_to: str = ""  # key_id of replacement key
+    _created_mono: float = field(default_factory=time.monotonic, repr=False)
+    _init_wall: float = field(default=0.0, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._init_wall = self.created_at
 
     def record_encrypt(self) -> None:
         self.encrypt_count += 1
@@ -46,10 +51,14 @@ class KeyMetadata:
 
     @property
     def age_seconds(self) -> float:
-        return time.time() - self.created_at
+        if self.created_at != self._init_wall:
+            return max(0.0, time.time() - self.created_at)
+        return max(0.0, time.monotonic() - self._created_mono)
 
     def should_expire(self) -> bool:
-        """Check if key should be rotated based on policy."""
+        """Check if key should be rotated based on policy or explicit expiration."""
+        if self.is_expired:
+            return True
         if self.max_lifetime_seconds > 0 and self.age_seconds > self.max_lifetime_seconds:
             return True
         if self.max_operations > 0 and self.total_operations >= self.max_operations:
@@ -72,9 +81,21 @@ class KeyRotationManager:
         default_max_lifetime: float = 0.0,  # seconds, 0 = unlimited
         default_max_operations: int = 0,  # operations, 0 = unlimited
     ):
+        if (
+            isinstance(default_max_lifetime, bool)
+            or not isinstance(default_max_lifetime, (int, float))
+            or default_max_lifetime < 0
+        ):
+            raise ValueError("default_max_lifetime must be >= 0")
+        if (
+            isinstance(default_max_operations, bool)
+            or not isinstance(default_max_operations, int)
+            or default_max_operations < 0
+        ):
+            raise ValueError("default_max_operations must be >= 0")
         self._metadata: Dict[str, KeyMetadata] = {}
         self._lock = threading.RLock()
-        self._default_max_lifetime = default_max_lifetime
+        self._default_max_lifetime = float(default_max_lifetime)
         self._default_max_operations = default_max_operations
 
     def register_key(
@@ -84,10 +105,24 @@ class KeyRotationManager:
         max_operations: Optional[int] = None,
     ) -> KeyMetadata:
         """Register or rotate a key while preserving existing per-key rotation limits."""
+        if not isinstance(key_id, str) or not key_id.strip():
+            raise ValueError("key_id must be a non-empty string")
+        if max_lifetime is not None and (
+            isinstance(max_lifetime, bool)
+            or not isinstance(max_lifetime, (int, float))
+            or max_lifetime < 0
+        ):
+            raise ValueError("max_lifetime must be >= 0")
+        if max_operations is not None and (
+            isinstance(max_operations, bool)
+            or not isinstance(max_operations, int)
+            or max_operations < 0
+        ):
+            raise ValueError("max_operations must be >= 0")
         with self._lock:
             existing = self._metadata.get(key_id)
             resolved_lifetime = (
-                max_lifetime
+                float(max_lifetime)
                 if max_lifetime is not None
                 else (
                     existing.max_lifetime_seconds
@@ -112,14 +147,21 @@ class KeyRotationManager:
             self._metadata[key_id] = meta
             return meta
 
+    def remove_key(self, key_id: str) -> None:
+        """Remove tracked key metadata safely under lock."""
+        with self._lock:
+            self._metadata.pop(key_id, None)
+
     def record_usage(self, key_id: str, operation: str = "encrypt") -> None:
         """Record key usage for rotation tracking."""
+        if operation not in ("encrypt", "decrypt"):
+            raise ValueError(f"Unsupported key usage operation: {operation}")
         with self._lock:
             if key_id in self._metadata:
                 meta = self._metadata[key_id]
                 if operation == "encrypt":
                     meta.record_encrypt()
-                elif operation == "decrypt":
+                else:
                     meta.record_decrypt()
 
     def needs_rotation(self, key_id: str) -> bool:
@@ -143,32 +185,34 @@ class KeyRotationManager:
 
     def list_keys(self) -> List[Dict[str, object]]:
         """List all keys with rotation status."""
-        result = []
-        for key_id, meta in self._metadata.items():
-            result.append(
-                {
-                    "key_id": key_id,
-                    "age_seconds": round(meta.age_seconds, 1),
-                    "total_operations": meta.total_operations,
-                    "encrypt_count": meta.encrypt_count,
-                    "decrypt_count": meta.decrypt_count,
-                    "is_expired": meta.is_expired,
-                    "needs_rotation": meta.should_expire(),
-                    "rotated_to": meta.rotated_to or "",
-                    "max_lifetime": meta.max_lifetime_seconds,
-                    "max_operations": meta.max_operations,
-                }
-            )
-        return result
+        with self._lock:
+            result = []
+            for key_id, meta in self._metadata.items():
+                result.append(
+                    {
+                        "key_id": key_id,
+                        "age_seconds": round(meta.age_seconds, 1),
+                        "total_operations": meta.total_operations,
+                        "encrypt_count": meta.encrypt_count,
+                        "decrypt_count": meta.decrypt_count,
+                        "is_expired": meta.is_expired,
+                        "needs_rotation": meta.should_expire(),
+                        "rotated_to": meta.rotated_to or "",
+                        "max_lifetime": meta.max_lifetime_seconds,
+                        "max_operations": meta.max_operations,
+                    }
+                )
+            return result
 
     def get_expiring_keys(self, warning_seconds: float = 3600) -> List[str]:
         """Get keys that will expire within the warning window."""
-        expiring = []
-        for key_id, meta in self._metadata.items():
-            if meta.is_expired:
-                continue
-            if meta.max_lifetime_seconds > 0:
-                remaining = meta.max_lifetime_seconds - meta.age_seconds
-                if remaining <= warning_seconds:
-                    expiring.append(key_id)
-        return expiring
+        with self._lock:
+            expiring = []
+            for key_id, meta in self._metadata.items():
+                if meta.is_expired:
+                    continue
+                if meta.max_lifetime_seconds > 0:
+                    remaining = meta.max_lifetime_seconds - meta.age_seconds
+                    if remaining <= warning_seconds:
+                        expiring.append(key_id)
+            return expiring

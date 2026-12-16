@@ -128,11 +128,14 @@ fn main() {
                     std::process::exit(1);
                 }
             };
-            let (pub_key, sec_key) = vault.generate_keypair(&key_id);
-            persistent_vault::persist(&vault, &passphrase);
+            let (pub_key, mut sec_key) = vault.generate_keypair(&key_id);
+            zeroize::Zeroize::zeroize(&mut sec_key);
+            if let Err(e) = persistent_vault::persist(&vault, &passphrase) {
+                eprintln!("Failed to persist vault: {}", e);
+                std::process::exit(1);
+            }
             println!("Generated keypair: {}", key_id);
             println!("Public key: {}", pub_key);
-            let _ = sec_key;
         }
 
         Some(Commands::Encrypt { key_id, data }) => {
@@ -196,7 +199,10 @@ fn main() {
                         std::process::exit(1);
                     }
                 };
-            println!("{}", String::from_utf8_lossy(&plain));
+            if let Err(e) = io::stdout().write_all(&plain) {
+                eprintln!("Failed to write plaintext: {}", e);
+                std::process::exit(1);
+            }
         }
 
         Some(Commands::ListKeys) => {
@@ -232,18 +238,17 @@ fn main() {
                 }
             };
             vault.remove_keypair(&key_id);
-            persistent_vault::persist(&vault, &passphrase);
+            if let Err(e) = persistent_vault::persist(&vault, &passphrase) {
+                eprintln!("Failed to persist vault: {}", e);
+                std::process::exit(1);
+            }
             println!("Deleted key: {}", key_id);
         }
 
         Some(Commands::ClearCache) => {
-            if let Some(home) = dirs::home_dir() {
-                let vault_dir = home.join(".abir_guard");
-                if vault_dir.exists() {
-                    std::fs::remove_dir_all(&vault_dir).ok();
-                }
-            }
-            println!("Vault cleared (all keys removed)");
+            println!(
+                "Zero-copy vault stores no plaintext key cache on disk; persisted vault files were preserved. Use `delete-key <key_id>` to remove individual keys."
+            );
         }
 
         Some(Commands::McpServer { mode }) => {
@@ -370,9 +375,8 @@ fn main() {
                         println!("Verify Key: {}", BASE64.encode(&keypair.verifying_key));
                     }
                     Err(e) => {
-                        eprintln!("Failed to store in vault: {}", e);
-                        println!("Exported as JSON for manual storage:");
-                        println!("{}", json);
+                        eprintln!("Failed to store ML-DSA key in vault: {}", e);
+                        std::process::exit(1);
                     }
                 }
             } else {
@@ -522,22 +526,31 @@ fn run_stdio_server() {
                 if line.trim().is_empty() {
                     continue;
                 }
-
-                match abir_guard::mcp_gateway::parse_request(&line) {
-                    Ok(request) => {
-                        let response = server.handle(request);
-                        match serde_json::to_string(&response) {
-                            Ok(resp_json) => {
-                                println!("{}", resp_json);
-                                stdout.flush().ok();
-                            }
-                            Err(e) => {
-                                eprintln!("Error: {}", e);
-                            }
-                        }
+                if line.len() > 2 * 1024 * 1024 {
+                    let err_resp = abir_guard::McpResponse {
+                        jsonrpc: "2.0".to_string(),
+                        id: None,
+                        result: None,
+                        error: Some(abir_guard::mcp_gateway::McpError::invalid_request(
+                            "Request line exceeds 2 MiB limit",
+                        )),
+                    };
+                    if let Ok(resp_json) = serde_json::to_string(&err_resp) {
+                        println!("{}", resp_json);
+                        stdout.flush().ok();
                     }
-                    Err(e) => {
-                        eprintln!("Parse error: {}", e);
+                    continue;
+                }
+
+                if let Some(response) = abir_guard::mcp_gateway::handle_json_line(&server, &line) {
+                    match serde_json::to_string(&response) {
+                        Ok(resp_json) => {
+                            println!("{}", resp_json);
+                            stdout.flush().ok();
+                        }
+                        Err(e) => {
+                            eprintln!("Error: {}", e);
+                        }
                     }
                 }
             }

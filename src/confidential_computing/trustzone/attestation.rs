@@ -67,6 +67,16 @@ impl TrustZoneAttestationVerifier {
             .map(|d| d.as_secs())
             .unwrap_or(0);
 
+        if report.timestamp > now.saturating_add(5) {
+            return Ok(TrustZoneVerificationResult {
+                is_valid: false,
+                is_fresh: false,
+                has_expected_format: false,
+                report_age_seconds: 0,
+                verified_at: now,
+            });
+        }
+
         let age = now.saturating_sub(report.timestamp);
         let is_fresh = age <= self.policy.max_age_seconds;
 

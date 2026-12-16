@@ -8,6 +8,7 @@ hybrid, post-quantum, high-assurance, and CNSA 2.0 interoperability targets.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from typing import Dict, Optional, Protocol, Tuple, runtime_checkable
 
@@ -172,20 +173,28 @@ class PluggableKemProvider(Protocol):
 
 
 _CUSTOM_KEM_PROVIDERS: Dict[str, PluggableKemProvider] = {}
+_PROVIDER_LOCK = threading.RLock()
 
 
-def register_pqc_provider(provider: PluggableKemProvider) -> None:
+def register_pqc_provider(provider: PluggableKemProvider, *, overwrite: bool = False) -> None:
     """Register an explicit pluggable PQC provider (never auto-selected as default)."""
     if not isinstance(provider, PluggableKemProvider):
         raise TypeError("Provider must implement PluggableKemProvider protocol")
-    _CUSTOM_KEM_PROVIDERS[provider.name] = provider
+    if not isinstance(provider.name, str) or not provider.name.strip():
+        raise ValueError("Provider name must be a non-empty string")
+    with _PROVIDER_LOCK:
+        if provider.name in _CUSTOM_KEM_PROVIDERS and not overwrite:
+            raise ValueError(f"Provider '{provider.name}' is already registered")
+        _CUSTOM_KEM_PROVIDERS[provider.name] = provider
 
 
 def get_pqc_provider(name: str) -> Optional[PluggableKemProvider]:
     """Retrieve a registered pluggable PQC provider by name."""
-    return _CUSTOM_KEM_PROVIDERS.get(name)
+    with _PROVIDER_LOCK:
+        return _CUSTOM_KEM_PROVIDERS.get(name)
 
 
 def list_pqc_providers() -> Tuple[str, ...]:
     """List registered pluggable PQC provider names."""
-    return tuple(sorted(_CUSTOM_KEM_PROVIDERS))
+    with _PROVIDER_LOCK:
+        return tuple(sorted(_CUSTOM_KEM_PROVIDERS))

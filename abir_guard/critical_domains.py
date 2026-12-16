@@ -342,7 +342,7 @@ class TelecomSuciPq:
             kem_ct_b64 = base64.b64encode(kem_ct).decode("ascii")
             eph_pk_bytes = b""
             scheme = "SUCI-MLKEM1024-X25519"
-            hash_alg = hashes.SHA384()
+            hash_alg: hashes.HashAlgorithm = hashes.SHA384()
             info = f"Abir-Guard-5G-SUCI-PQC|hnk={self.hn_key_id}".encode("utf-8")
             aad = f"{self.home_network_id}|{scheme}|hnk={self.hn_key_id}".encode("utf-8")
         else:
@@ -390,7 +390,7 @@ class TelecomSuciPq:
             ):
                 raise ValueError("Refusing classical SUCI Profile B downgrade when require_pq=True")
             shared = self._kem.decapsulate(base64.b64decode(suci.kem_ct), home_secret_key)
-            hash_alg = hashes.SHA384()
+            hash_alg: hashes.HashAlgorithm = hashes.SHA384()
             info = f"Abir-Guard-5G-SUCI-PQC|hnk={suci.hn_key_id}".encode("utf-8")
             aad = f"{self.home_network_id}|{suci.scheme_id}|hnk={suci.hn_key_id}".encode("utf-8")
         else:

@@ -209,11 +209,15 @@ impl Bb84Simulator {
         let qber = (mismatches as f64) / (self.params.sample_size as f64);
         let accepted = qber <= self.params.max_qber;
 
-        let final_key_bits = sifted_alice
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &bit)| if is_sample[i] { None } else { Some(bit) })
-            .collect::<Vec<_>>();
+        let final_key_bits = if accepted {
+            sifted_alice
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &bit)| if is_sample[i] { None } else { Some(bit) })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
 
         Ok(QkdSessionReport {
             raw_bits: n,

@@ -15,7 +15,9 @@
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
+use std::fmt;
 use thiserror::Error;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// Errors for JWK operations.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -60,7 +62,7 @@ impl PqcAlgorithm {
 ///
 /// Maps directly to the JSON structure and can be serialised / deserialised
 /// with `serde_json`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct PqcJwk {
     /// Key type — always `"OKP"` for PQC keys.
     pub kty: String,
@@ -76,6 +78,19 @@ pub struct PqcJwk {
     /// Optional key ID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kid: Option<String>,
+}
+
+impl fmt::Debug for PqcJwk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PqcJwk")
+            .field("kty", &self.kty)
+            .field("alg", &self.alg)
+            .field("crv", &self.crv)
+            .field("x", &self.x)
+            .field("d", &self.d.as_ref().map(|_| "[REDACTED]"))
+            .field("kid", &self.kid)
+            .finish()
+    }
 }
 
 impl PqcJwk {
@@ -129,9 +144,25 @@ impl PqcJwk {
     /// # Errors
     /// Returns [`JwkError::DecodeError`] on invalid base64url.
     pub fn decode_public_key(&self) -> Result<Vec<u8>, JwkError> {
-        URL_SAFE_NO_PAD
+        let bytes = URL_SAFE_NO_PAD
             .decode(&self.x)
-            .map_err(|e| JwkError::DecodeError(e.to_string()))
+            .map_err(|e| JwkError::DecodeError(e.to_string()))?;
+        if bytes.is_empty() {
+            return Err(JwkError::EmptyKey);
+        }
+        Ok(bytes)
+    }
+
+    /// Return a cloned public-only JWK with any private material (`d`) stripped.
+    pub fn to_public_only(&self) -> Self {
+        Self {
+            kty: self.kty.clone(),
+            alg: self.alg.clone(),
+            crv: self.crv.clone(),
+            x: self.x.clone(),
+            d: None,
+            kid: self.kid.clone(),
+        }
     }
 
     /// Decode the private key bytes from the JWK (if present).
@@ -150,11 +181,20 @@ impl PqcJwk {
         }
     }
 
-    /// Parse the algorithm from the `alg` field.
+    /// Parse the algorithm from the `alg` field after checking `kty == "OKP"` and `crv == alg`.
     ///
     /// # Errors
-    /// Returns [`JwkError::UnsupportedKeyType`] for unknown values.
+    /// Returns [`JwkError::UnsupportedKeyType`] for unknown or inconsistent values.
     pub fn algorithm(&self) -> Result<PqcAlgorithm, JwkError> {
+        if self.kty != "OKP" {
+            return Err(JwkError::UnsupportedKeyType(format!("kty={}", self.kty)));
+        }
+        if self.crv != self.alg {
+            return Err(JwkError::UnsupportedKeyType(format!(
+                "crv ({}) != alg ({})",
+                self.crv, self.alg
+            )));
+        }
         PqcAlgorithm::from_str(&self.alg)
     }
 

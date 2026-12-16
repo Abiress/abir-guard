@@ -206,6 +206,9 @@ pub struct Enclave {
 }
 
 impl Enclave {
+    /// Explicit simulation marker when compiled with `sgx-simulator` or under `test`.
+    pub const IS_SIMULATED: bool = true;
+
     /// Initialize SGX enclave
     ///
     /// # Arguments
@@ -226,11 +229,7 @@ impl Enclave {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn initialize(config: AttestationConfig) -> Result<Self, EnclaveError> {
-        // In production, this would call sgx_enclave_create() via FFI
-        // For now, we provide a placeholder that works in non-SGX environments
-
-        if cfg!(any(feature = "sgx-simulator", debug_assertions)) {
-            // Simulator mode or development
+        if cfg!(any(feature = "sgx-simulator", test)) {
             Ok(Enclave {
                 config,
                 enclave_id: 1,
@@ -238,7 +237,7 @@ impl Enclave {
             })
         } else {
             Err(EnclaveError::InitializationFailed(
-                "SGX not available on this platform".to_string(),
+                "SGX hardware enclave is not linked; compile with feature `sgx-simulator` only for non-production simulation".to_string(),
             ))
         }
     }
@@ -277,10 +276,19 @@ impl Enclave {
                 "Enclave not initialized".to_string(),
             ));
         }
+        if key_id.is_empty() {
+            return Err(EnclaveError::InvalidState(
+                "key_id cannot be empty".to_string(),
+            ));
+        }
+        if !cfg!(any(feature = "sgx-simulator", test)) {
+            return Err(EnclaveError::OperationFailed(
+                "SGX hardware keygen ECALL not linked".to_string(),
+            ));
+        }
 
-        // In production, this would call enclave function via ecall
-        // For now, placeholder implementation
-        Ok((format!("pub_{}", key_id), format!("sec_{}", key_id)))
+        // Simulator placeholder only
+        Ok((format!("pub_{}", key_id), String::new()))
     }
 
     /// Get attestation quote
@@ -302,8 +310,13 @@ impl Enclave {
                 "Enclave not initialized".to_string(),
             ));
         }
+        if !cfg!(any(feature = "sgx-simulator", test)) {
+            return Err(EnclaveError::QuoteGenerationFailed(
+                "SGX hardware quote ECALL not linked".to_string(),
+            ));
+        }
 
-        // In production, this would call sgx_get_quote() via ecall
+        // Simulator quote payload only
         Ok(Quote {
             quote: vec![0u8; 1024],
             signature: vec![0u8; 256],
@@ -338,9 +351,13 @@ impl Enclave {
                 "Enclave not initialized".to_string(),
             ));
         }
+        if !cfg!(any(feature = "sgx-simulator", test)) {
+            return Err(EnclaveError::SealedStorageError(
+                "SGX hardware sealing ECALL not linked".to_string(),
+            ));
+        }
 
-        // In production, this would call sgx_seal_data() via ecall
-        // For now, placeholder that returns sealed data structure:
+        // Simulator placeholder that returns sealed structure length
         // [nonce(12) | ciphertext | auth_tag(16) | pcr_policy_hash(32)]
         Ok(vec![0u8; plaintext.len() + 72])
     }
@@ -367,6 +384,11 @@ impl Enclave {
                 "Enclave not initialized".to_string(),
             ));
         }
+        if !cfg!(any(feature = "sgx-simulator", test)) {
+            return Err(EnclaveError::SealedStorageError(
+                "SGX hardware unsealing ECALL not linked".to_string(),
+            ));
+        }
 
         if sealed_blob.len() < 72 {
             return Err(EnclaveError::SealedStorageError(
@@ -374,7 +396,7 @@ impl Enclave {
             ));
         }
 
-        // In production, this would call sgx_unseal_data() via ecall
+        // Simulator placeholder
         Ok(vec![0u8; sealed_blob.len() - 72])
     }
 
@@ -382,22 +404,31 @@ impl Enclave {
     ///
     /// # Arguments
     ///
-    /// * `_key_id` - ID of key to sign with
+    /// * `key_id` - ID of key to sign with
     /// * `_data` - Data to sign
     ///
     /// # Returns
     ///
     /// ML-DSA-65 signature
-    pub fn sign(&self, _key_id: &str, _data: &[u8]) -> Result<Vec<u8>, EnclaveError> {
+    pub fn sign(&self, key_id: &str, _data: &[u8]) -> Result<Vec<u8>, EnclaveError> {
         if !self.is_initialized {
             return Err(EnclaveError::InvalidState(
                 "Enclave not initialized".to_string(),
             ));
         }
+        if key_id.is_empty() {
+            return Err(EnclaveError::InvalidState(
+                "key_id cannot be empty".to_string(),
+            ));
+        }
+        if !cfg!(any(feature = "sgx-simulator", test)) {
+            return Err(EnclaveError::OperationFailed(
+                "SGX hardware signing ECALL not linked".to_string(),
+            ));
+        }
 
-        // In production, this would call sign function via ecall
-        // Returns placeholder signature (4096 bytes for ML-DSA-65)
-        Ok(vec![0u8; 4096])
+        // Simulator placeholder signature (3309 bytes for FIPS 204 ML-DSA-65)
+        Ok(vec![0u8; 3309])
     }
 }
 
