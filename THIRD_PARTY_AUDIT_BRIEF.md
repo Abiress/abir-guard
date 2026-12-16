@@ -3,7 +3,7 @@
 **Organization:** Artificial Quantum Dyson Intelligence Private Limited ([AQDI](https://aqdi.world)), India  
 **Project Creator:** Abir Maheshwari (Founder & Managing Director, AQDI)  
 **Repository:** https://github.com/Abiress/abir-guard  
-**Package Version:** `v4.3.2` · **Baseline Audit Commit:** `0aaa52c3863e52ab4ad7d95f643c19c74e958aa3` (`master` — plus Part F hardening commits on `master`)
+**Package Version:** `v4.3.2` (`master` HEAD post-`38ccb8b`) · **Baseline Audit Commit:** `38ccb8be6e531` *(current `master` snapshot; includes Deployment Console GUI & full-stack hardening)*
 **Assurance Package:** [docs/v4.4/INTERNAL_SECURITY_ASSESSMENT_REPORT.md](docs/v4.4/INTERNAL_SECURITY_ASSESSMENT_REPORT.md) (Internal Type A/B only)
 **Suggested External Review Order:** Start with **Core `Vault` + KEM lifecycle + HTTP/ASGI REST & MCP gateway + `SecretBroker` + `ToolManifestRegistry` + release pipeline**, then inspect `NewPQCVault` / `NoblePQCProvider` / experimental domain primitives (`MerkleOtsSigner`, `GF(251)`, `GF(256)`, `TESLA`).
 

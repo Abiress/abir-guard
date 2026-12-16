@@ -1,4 +1,4 @@
-   Compiling abir_guard v4.3.2 (/home/abir/ai_dev/abir_guard)
+   Compiling abir_guard v4.3.2 (<REPO_ROOT>)
     Finished `release` profile [optimized] target(s) in 14.25s
      Running unittests src/lib.rs (target/release/deps/abir_guard-6634f34c8b8a5b6d)
 
@@ -226,7 +226,7 @@ test performance::key_cache::tests::test_capacity_evicts_oldest ... ok
 
 test result: ok. 220 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.65s
 
-   Compiling abir_guard v4.3.2 (/home/abir/ai_dev/abir_guard)
+   Compiling abir_guard v4.3.2 (<REPO_ROOT>)
     Finished `release` profile [optimized] target(s) in 8.61s
      Running unittests src/main.rs (target/release/deps/abir_guard-7f9856873d5507ea)
 

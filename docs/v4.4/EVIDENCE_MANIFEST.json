@@ -2,9 +2,9 @@
   "programme": "ABIR GUARD v4.4 Security Validation & Pre-Launch Evidence Manifest",
   "organization": "Artificial Quantum Dyson Intelligence Private Limited (AQDI)",
   "assessment_type": "Type A (Automated) + Type B (Internal Adversarial); Type C external assessment NOT YET PERFORMED; Type D certifications NOT PERFORMED",
-  "git_commit_baseline": "0aaa52c3863e52ab4ad7d95f643c19c74e958aa3",
+  "git_commit_baseline": "38ccb8bc68a1c7ed2f47bcde6111337348a6e4b3",
   "working_tree_dirty_before_commit": true,
-  "utc_timestamp": "2026-12-14T07:24:46Z",
+  "utc_timestamp": "2026-12-16T20:20:16Z",
   "toolchain": {
     "python": "3.14.4",
     "cryptography": "51.0.1",
@@ -17,42 +17,46 @@
     "npm": "11.19.1"
   },
   "signature_algorithm": "ML-DSA-87 (NIST FIPS 204)",
-  "public_key_b64": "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",
+  "public_key_b64": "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",
   "artifacts": {
     "SECURITY_AUDIT_REPORT.md": {
       "sha256": "dad488aef071ec39a601e2ce6f858f21790861e4fbb0b58115061a7ad7b50db7",
       "bytes": 10705
+    },
+    "SECURITY_CAPABILITIES.md": {
+      "sha256": "f70155314125afbf72df9cbc7604d44765db648d94176d1ec7480a58b421b643",
+      "bytes": 7491
     },
     "SECURITY_REMEDIATION_LOG.md": {
       "sha256": "262ec022c7209945a7ced66bdde65194ace9e1451e43d8886e49f66ef2bcc3d5",
       "bytes": 6857
     },
     "SECURITY_TEST_LOGS/acvp_mlkem_kat.log": {
-      "sha256": "d40e6eef68ad67574c5954840d25f8575b58b7554371b5df1e04ab5106a68b4c",
-      "bytes": 860
+      "sha256": "5f68b21c6ee6ab1ae84a46f67927f6bff4eeb4ce7a20236b56aa2cbda4d84a7c",
+      "bytes": 419
     },
     "SECURITY_TEST_LOGS/bandit.log": {
-      "sha256": "6838cf6173b8a759a45f2fea7aff892cc81582ef87b389efd243c0573b3ffa0a",
-      "bytes": 625
+      "sha256": "5f36682872f60d06b9a0c0af35a2784816aa7101f00b234b52c0bc8caae037e2",
+      "bytes": 770
     },
     "SECURITY_TEST_LOGS/cargo_audit.log": {
-      "sha256": "3d93c495adaa691730872fa92ffaace568bbcb4909fda056cde1feed2d224eed",
-      "bytes": 144
+      "sha256": "e40318910382d8bd23ae5560c7e2f6ef2dc78ebb6c46afa985bc54acdc39a305",
+      "bytes": 140
     },
     "SECURITY_TEST_LOGS/cargo_clippy.log": {
-      "sha256": "6733bf8f141ecc3ca6e694e20052fc09fbbf7d942151ae3f20c6dba36c8e04dd",
-      "bytes": 134
+      "sha256": "ee1d3fffa2022e962e63e0dbe4d35c9c198450a20c29fc09030f635dbb38bfcd",
+      "bytes": 72
     },
     "SECURITY_TEST_LOGS/cargo_test_release.log": {
-      "sha256": "e0663dc59aaa269b40597fa430702446a4daf1a3b60f1d3df9ae0df48edf903f",
-      "bytes": 16287
+      "sha256": "5315e6ceb7e2d44caf37ddee1ff7bab7240d419c040f8103afcb0289d3c91057",
+      "bytes": 17174
     },
     "SECURITY_TEST_LOGS/cbom-repo.json": {
       "sha256": "6888a9e5ebc30df76a11a5ff2eb972c6a0de87ecaaa0ab79fc7a43d7f0492068",
       "bytes": 13757
     },
     "SECURITY_TEST_LOGS/go_race_fuzz.log": {
-      "sha256": "6de2fad948461a38e8e85a7941701dc339da41494374edaa088e154043446998",
+      "sha256": "1e473a855a083e8bf286d32775d6efb484699c5951ad1b548d29963356a7f3a7",
       "bytes": 2509
     },
     "SECURITY_TEST_LOGS/js_sdk_test.log": {
@@ -64,8 +68,8 @@
       "bytes": 1137
     },
     "SECURITY_TEST_LOGS/mypy_ruff.log": {
-      "sha256": "5368653f5ffb6cc79ef3edfeb4f0431dacb558af4b20f6d2881e8b9ff7db570c",
-      "bytes": 90
+      "sha256": "1667c659dc63adccf38a554b2beef96be0dddcd11d4974b950b8315da8899bed",
+      "bytes": 63
     },
     "SECURITY_TEST_LOGS/owasp_api_curl.log": {
       "sha256": "d26338d581b4ee76873277eac30d3803149fcd72af8b77166b642bc166337913",
@@ -76,24 +80,236 @@
       "bytes": 140
     },
     "SECURITY_TEST_LOGS/pytest_full.log": {
-      "sha256": "64340c30fe4d36c9ee65a01cdbf3ed996d6b64f972e976a847a87958d9936ec7",
-      "bytes": 25454
+      "sha256": "9b1f68b92dd353e9a4226947fcc025d27ae4526789e441309f7c2ffcb8509507",
+      "bytes": 34199
+    },
+    "SECURITY_TEST_LOGS/resilience_matrix.log": {
+      "sha256": "3aa704bfc254276a620af8a4b90892ab30cd74379ad7c109cdf07db6db98048b",
+      "bytes": 3389
     },
     "SECURITY_TEST_LOGS/sbom-python.json": {
       "sha256": "c3582e9de7acceceb990930be2404ab8e6c613d36f660b86cdef4ba9a08d2a4e",
       "bytes": 12677
     },
     "SECURITY_TEST_RESULTS.md": {
-      "sha256": "1b186964228105165b76224a64f0fec30f7b2b94605b9149d5272e68368de4ad",
-      "bytes": 3711
+      "sha256": "aed2850fb8cf4b531e767f34d2cd9f70c6c59b72eaab362be1859b052481a091",
+      "bytes": 3907
+    },
+    "THIRD_PARTY_AUDIT_BRIEF.md": {
+      "sha256": "f9c50606e6a98e5f607c2a6856fc5d9faafa938957583d161befefa751a66f26",
+      "bytes": 10752
     },
     "THREAT_MODEL.md": {
-      "sha256": "3135d17cf4572c5610f1d2e2cb842e205b882ba7992ef77cda69cd33d60b841c",
-      "bytes": 23730
+      "sha256": "68ccd3ecbdf12b72874faa1f1535835b7dca170513ade7ab2786c45e4a5d4046",
+      "bytes": 26443
+    },
+    "abir_guard/__init__.py": {
+      "sha256": "bf0d8159673f42fe336f2335a3881743aa20e661c8b2595009f4bdb3cf15aa09",
+      "bytes": 84600
+    },
+    "abir_guard/abir_hsm.py": {
+      "sha256": "0ea90720ecb250cb37cbf342a7b774cca384c707999f5819a74f21aba086287c",
+      "bytes": 19190
+    },
+    "abir_guard/abiratics.py": {
+      "sha256": "a716aa730f31d5e9e1483bf8803291c28f7808277c6d55f41a75eb01b2383d5a",
+      "bytes": 39863
+    },
+    "abir_guard/admin_sso.py": {
+      "sha256": "96a8cb56f4598397c021fa5c3bfe5abd6f9eb5c3b8a00cbdcef58f003c7face8",
+      "bytes": 6685
+    },
+    "abir_guard/ai_red_team.py": {
+      "sha256": "88259a8c03d7707fc73f30caa5ceced359217f32af5d49238f50f2c106dce982",
+      "bytes": 2477
+    },
+    "abir_guard/attestation.py": {
+      "sha256": "25b04af7c515b42f8d84e3323aab56715303196b747a63453c94f22ce6157427",
+      "bytes": 11206
+    },
+    "abir_guard/audit_siem.py": {
+      "sha256": "f811e82539e1ea4c91419402500b877e165653a53565330363c9a18988a21e6e",
+      "bytes": 12368
+    },
+    "abir_guard/cli_files.py": {
+      "sha256": "c21b40e99c743a77f33f9a1a9180ec9dec94c84815db6a8b7903069e0374946f",
+      "bytes": 12127
+    },
+    "abir_guard/cloud_kms.py": {
+      "sha256": "e563c7a44637e259dc36cf02492393577a666ca25731d8dfdcd7bcd75dcc1dca",
+      "bytes": 9982
+    },
+    "abir_guard/compliance.py": {
+      "sha256": "4b030ba01371de0740c9ca2add518343b2e8291914a0a0c4c96d538d31a7fc4d",
+      "bytes": 4417
+    },
+    "abir_guard/crewai.py": {
+      "sha256": "cd9468834cf0f4d60076763a179b1edd56ba19c79814f30e1498cf1d3a64feb6",
+      "bytes": 8100
+    },
+    "abir_guard/critical_domains.py": {
+      "sha256": "3eeddd8358cd037cbeac21fa038a9121a306c1ff2c4580a83b7eb0913429d713",
+      "bytes": 34203
+    },
+    "abir_guard/crypto_scanner.py": {
+      "sha256": "98c3df24812c0bca9b045c8c43ed367d2bfc30c2eca07123e6c796d4dd1a087d",
+      "bytes": 8815
+    },
+    "abir_guard/crypto_store.py": {
+      "sha256": "bfbdad848583237b2e58a1df775450795ffec9d24ff0394165320759aef88006",
+      "bytes": 11645
+    },
+    "abir_guard/deploy_ui.py": {
+      "sha256": "90dbf85cacdaddfee3e6c670ff7c233bbdb218d2627d7581ff8fe4e979c51c43",
+      "bytes": 31204
+    },
+    "abir_guard/did_identity.py": {
+      "sha256": "d1377ddcf22b7c4928b3140f8ee11121578fb301ac6c301afa809e5d9bc09ab6",
+      "bytes": 4389
+    },
+    "abir_guard/differential_privacy.py": {
+      "sha256": "f5bb14a1c85acec358bc4682e12880270f9d303d910d12f13d7299e56317b81b",
+      "bytes": 7749
+    },
+    "abir_guard/energy_grid.py": {
+      "sha256": "dccd9b85f24a021287a1f6832cb6873e9e5ae3dacbbfd2315654484f224216fd",
+      "bytes": 25648
+    },
+    "abir_guard/federated_vault.py": {
+      "sha256": "754947556fed38bc027912d8b65c414417d7b9412d78bc1eb799a274c0c125d1",
+      "bytes": 6259
+    },
+    "abir_guard/fips_mode.py": {
+      "sha256": "d077e4442a1b6c7e0f8a1f7988fdadf265e4451a36fbfcf1c5745e6c9d0a029a",
+      "bytes": 7873
+    },
+    "abir_guard/hardware_enclave.py": {
+      "sha256": "c955630a7298c601a4035773b2651aa5789ff9ce0098f6dd17eb39d0c5acde09",
+      "bytes": 13839
+    },
+    "abir_guard/hashicorp_vault.py": {
+      "sha256": "d93eb7773a8c0ca8ccd221ca4b04f14760142744772d17ce6240f57bb7e50386",
+      "bytes": 7324
+    },
+    "abir_guard/hashing.py": {
+      "sha256": "78e47cd62783d29bb3b058936c07114e2b12810ae1a6f4eaae50d8b5e3007d1a",
+      "bytes": 8215
+    },
+    "abir_guard/hsm_cluster.py": {
+      "sha256": "377365c94ec6ca602cf4f376af69f14a420c420e35802546e774398e9e86dfd8",
+      "bytes": 3634
+    },
+    "abir_guard/kubernetes_operator.py": {
+      "sha256": "6d238342ef68fcfe96f89218f73e1239bca4a6f20aed4b51ce60ee3e3d238257",
+      "bytes": 6392
+    },
+    "abir_guard/langchain.py": {
+      "sha256": "c29e9ea53ac18ffa346a4a38dde48b9d199fe8cb3d1874a02e8e0d0871b2ec6f",
+      "bytes": 8935
+    },
+    "abir_guard/mcp_asgi.py": {
+      "sha256": "9b6786e012f8dfdd589512bfbd020e8015be461f623e2545069e10098a6b42d9",
+      "bytes": 40393
+    },
+    "abir_guard/mcp_http.py": {
+      "sha256": "6bc2501ad058f7a78da127090f8217e51a9842a7cbfc56acc4fecf104390e142",
+      "bytes": 55755
+    },
+    "abir_guard/mcp_security.py": {
+      "sha256": "0e96e28adf51b0e87294ae9462c2f719a1bc4ab1a24c13b5e9f172d1c5a18665",
+      "bytes": 18576
+    },
+    "abir_guard/ml_kem.py": {
+      "sha256": "dbf28a2d884bd7820bb50ec94483d92c48440b3ea35b183ffcae8d52c8bc4309",
+      "bytes": 25569
+    },
+    "abir_guard/model_weight_encryption.py": {
+      "sha256": "bf749881477d6ec43568d4c2e579798bf2c0e58bf074900af613f2169805192d",
+      "bytes": 7065
+    },
+    "abir_guard/multi_agent_key_sharing.py": {
+      "sha256": "79e94b57cffdc9926729ec079e72366b10a936f14e29bc4c721aed620f1e8b82",
+      "bytes": 4655
+    },
+    "abir_guard/native_enclave.py": {
+      "sha256": "5240f782103958af0831d56205d7b13cf554d1cb5af56601dbabe4400f4adc53",
+      "bytes": 3327
+    },
+    "abir_guard/performance_benchmark.py": {
+      "sha256": "6fcef7928c9a80035bd7f7988136f3c6d704e8b993cbad33c0b0427b56736459",
+      "bytes": 4992
+    },
+    "abir_guard/pq_tls.py": {
+      "sha256": "d12b05f4da8555a702be9a900a5f6992bde4c5391a914ab6087f8457a2c46790",
+      "bytes": 5580
+    },
+    "abir_guard/pqc_signatures.py": {
+      "sha256": "d0d977f718201ac215b0f160902f2956642e524ae121c18941afb4e36894326a",
+      "bytes": 7291
+    },
+    "abir_guard/profiles.py": {
+      "sha256": "5080d37433b2cfa0dcaa7c2ddebcbd31e8793a58155ae6f45591687a65e2454e",
+      "bytes": 7151
+    },
+    "abir_guard/prompt_injection_shield.py": {
+      "sha256": "9d620bf76a4d0c93bb324bd29cd1ca73c405386b7176d085c948fd4b86a8d997",
+      "bytes": 6382
+    },
+    "abir_guard/qkd_network.py": {
+      "sha256": "8e5920635fafd9dd11ef283dfd0a15b47e8c23af670fc65184444caaa0c577ac",
+      "bytes": 4572
+    },
+    "abir_guard/rbac.py": {
+      "sha256": "c4c85a5b915e3a0ea0d5509a52df066675ddc72c698c05e0dc6da79f6eaa6053",
+      "bytes": 3239
+    },
+    "abir_guard/resilient_vault.py": {
+      "sha256": "aa6f9df520ef08cf5fac82bb53f57f07227dccb2978a03493cdd15b74e6921f4",
+      "bytes": 72472
+    },
+    "abir_guard/revocation.py": {
+      "sha256": "dd60ca4309cf28f9f4a4dc986e4679504047c78ec3c69e3c8099eea8cd1f3aa4",
+      "bytes": 7225
+    },
+    "abir_guard/rotation.py": {
+      "sha256": "957416b998941d2ad48794d81fc072515dc360d3426864ab8a25fa15fcbb30fa",
+      "bytes": 8101
+    },
+    "abir_guard/secret_broker.py": {
+      "sha256": "a3090673added5fc8bd7f8023be2f0d88654ec515acd8c93d609350fb68cdddf",
+      "bytes": 10689
+    },
+    "abir_guard/secure_enclave_llm.py": {
+      "sha256": "250edeb0abc557854847ba46794440e0fa9ff6478e2f95e346ced1afb743d63b",
+      "bytes": 4267
+    },
+    "abir_guard/space_satcom.py": {
+      "sha256": "c9033ce09439735228eb9f6f60414cc7dfa5a714996650ed3ba214517a2fdd79",
+      "bytes": 72450
+    },
+    "abir_guard/telemetry.py": {
+      "sha256": "b66a32fc324fe44afe4132661513bd0246a80ace0ba193a26911cf957c5eb00f",
+      "bytes": 2561
+    },
+    "abir_guard/tpm2_seal.py": {
+      "sha256": "472e0ab00ddd4939ff367fff0118520090514133f7dbb32c3a7a10266eac1cff",
+      "bytes": 23543
+    },
+    "abir_guard/wasm_edge.py": {
+      "sha256": "0e9d7b7aee0dcda00a46e6321fe234f0b9f382007105e6bb387d78c5f35fab62",
+      "bytes": 1499
+    },
+    "abir_guard/yubikey_integration.py": {
+      "sha256": "847677ee56cf3b736c8397569f8bcd59290dc345a8333e4c8f8c8a768a68f813",
+      "bytes": 19787
+    },
+    "abir_guard/zk_compliance.py": {
+      "sha256": "511a4f1c39dfe3d3e3eb81a23b8e6d28feef9a812867dfdead878e07d7c0c946",
+      "bytes": 3731
     },
     "docs/ACVP_COVERAGE.md": {
-      "sha256": "c01ff62860a2ab6f5c7608ca97e6446474ccc5b0ec8d88faab78d9e425867db6",
-      "bytes": 2702
+      "sha256": "ea39a896fa735273219eb2bc085cb24bb4b4cc672546f77f53487575b920e4c9",
+      "bytes": 2581
     },
     "docs/API_PRELAUNCH_TEST_SUMMARY.md": {
       "sha256": "ed689168f76887983bd9aa34a1c79398b19e9e4603a42c03184f99996e6463b2",
@@ -104,15 +320,19 @@
       "bytes": 4060
     },
     "docs/CLAIMS_REGISTER.md": {
-      "sha256": "df4325376c37cb382b4d68111b6e00b515d24d7276fe7fbd179b1d8f24f7314d",
-      "bytes": 6373
+      "sha256": "31af85af5f0398b21d3184677fc949e1899ec7968508b4109ec18ae9b6142ee6",
+      "bytes": 9173
     },
     "docs/PITCH_CLAIMS.md": {
-      "sha256": "0d57fda2ec46545412bab7ff15f49ab718f57ec0ff74e520657c3dc03096e591",
-      "bytes": 3658
+      "sha256": "7b16fa1445a2a6cd0b36e885540c8d7c064492c6afce4ef9aad0242eefc397cb",
+      "bytes": 4101
+    },
+    "docs/RESILIENCE_MATRIX.md": {
+      "sha256": "31860faa65be3f16be315290d44954820e32518e00af1c673d2f32ffbdd05cd9",
+      "bytes": 3711
     },
     "docs/TEST_STATUS.md": {
-      "sha256": "f2f45ecfe53c56cdaf6c49587439df62ec0549863b6dcd601ceab64ee502a11e",
+      "sha256": "930a7b9747d6ea9b347b90d2600649b1633a30cf498165d1a696f2c2bbbe54ab",
       "bytes": 1307
     },
     "docs/v4.4/CROSS_SDK_INTEROP_REPORT.md": {
@@ -124,8 +344,8 @@
       "bytes": 4040
     },
     "docs/v4.4/EVIDENCE_MANIFEST.md": {
-      "sha256": "fecaaf42997a13c1fc63e2fc8eceba6ced8ad3d4baf40ab1be8a62dfb13cacad",
-      "bytes": 2390
+      "sha256": "180b07193bd4c28350511f31095a10bae4d57344dc541d1f5555a7d56889dbf2",
+      "bytes": 2470
     },
     "docs/v4.4/FUZZING_AND_SANITIZER_REPORT.md": {
       "sha256": "88734f9599deee4fb53cb76d554bb27954d4c92e2d25a52c6d6418926c7c95d0",
@@ -136,8 +356,8 @@
       "bytes": 517
     },
     "docs/v4.4/INTERNAL_SECURITY_ASSESSMENT_REPORT.md": {
-      "sha256": "07c7cf77fd6cbf02ed4f89a2b8d293b3df6e090350c2a1f4ea691d459c16d446",
-      "bytes": 6373
+      "sha256": "58f4eb1e64499fcb436984b943ee41a92213861958b6cddcd928951fd547019d",
+      "bytes": 6569
     },
     "docs/v4.4/KAT_RESULTS.md": {
       "sha256": "9018a40b335da3b35c04fc93ac4634217761c0407eeebd795d53854ac7345c2b",
@@ -148,12 +368,232 @@
       "bytes": 4414
     },
     "docs/v4.4/RELEASE_READINESS_ASSESSMENT.md": {
-      "sha256": "0c311cbb5b0671ab83548bdb780e8f5fb09e947d8d1dc89a6b32c7ff6fbc0e6b",
-      "bytes": 2646
+      "sha256": "dd5deed4b90facf44b820e1a74de11d3def864f85be91594ff264887307bbedf",
+      "bytes": 2808
     },
     "docs/v4.4/VULNERABILITY_REGISTER.md": {
       "sha256": "319b72544f4edec45be09c2e3c756fbd615b4d03758c4ce95f1945618464aa18",
       "bytes": 12466
+    },
+    "sdk/go/abirguard.go": {
+      "sha256": "05e07efc30929649cd08ae845ac13a8deb2a16755e9ade0690853668d0fd0f0f",
+      "bytes": 16791
+    },
+    "sdk/go/abirguard_interop_test.go": {
+      "sha256": "b58b8a890e945e64554ad3ea3b2e213e721712bd312fde4e141ecc1c845eb573",
+      "bytes": 4142
+    },
+    "sdk/go/abirguard_test.go": {
+      "sha256": "eac1c0faad244604244f67e8ea7a8460d6b715371a630fac8b5dcd09160d3706",
+      "bytes": 4996
+    },
+    "sdk/go/mldsa.go": {
+      "sha256": "1883543f239a11c252fa7bcba81926b46dbeac52eb4bf5226f1e47a4f91101bc",
+      "bytes": 3868
+    },
+    "sdk/go/pqc.go": {
+      "sha256": "83c758b3c0cb20d93521c9e6d285b888f68531c183fb7f6c22e0a2c9eb9524b2",
+      "bytes": 7320
+    },
+    "sdk/go/pqc_test.go": {
+      "sha256": "b2dafe39921336b9dcdfb1af5a9357b79b2d2418b71f7e7a4660052b83798370",
+      "bytes": 7662
+    },
+    "sdk/go/shamir.go": {
+      "sha256": "3f44ad9192d420ee3faf71f19e2b60724c366e112d273ac4117d1a16142a1f07",
+      "bytes": 5328
+    },
+    "sdk/go/shamir_test.go": {
+      "sha256": "6d327b94137dfe639ce87e78f3e269b2eb05230c263aec984ed320a665d7b80f",
+      "bytes": 1702
+    },
+    "sdk/js/abir_guard.js": {
+      "sha256": "fdc2d7a17c2bc163b1054b22a0d637a3952569b4ad785344865b27b50ad30b88",
+      "bytes": 26963
+    },
+    "src/advanced_secret_sharing.rs": {
+      "sha256": "0b2f29dbadf51584c2486c0543015e40890e03d6141d8e716db979c805031ac4",
+      "bytes": 23892
+    },
+    "src/audit/audit_log.rs": {
+      "sha256": "11dfa95d01691a89f87756ab16e7f935766c64e9fdf18e0f810402a7015cb6b3",
+      "bytes": 10359
+    },
+    "src/audit/compliance.rs": {
+      "sha256": "66695973027c9d71e78db317c681fd2b9df246b7727f86b566a5b411fd4d63f3",
+      "bytes": 11283
+    },
+    "src/audit/mod.rs": {
+      "sha256": "baefd5c8311cc3ee172c63dac08febcecc0a1316f5033d3f2b0fd9df5c5cd6b4",
+      "bytes": 199
+    },
+    "src/blockchain/dpki.rs": {
+      "sha256": "335c1b4e7c5ca63982a25695a807c44d9c7b6c73506181a1b0e7751cb6a17fea",
+      "bytes": 8926
+    },
+    "src/blockchain/key_anchor.rs": {
+      "sha256": "4e90372fa8781b8841f0ed4093819f28e0c8a0a8e7778bb0ec533a04285bff57",
+      "bytes": 8868
+    },
+    "src/blockchain/mod.rs": {
+      "sha256": "7b783641f709bf3d0cae09c0919eb70f8ea851a90bcaccbcfc95f8d8ef95ad49",
+      "bytes": 598
+    },
+    "src/blockchain/smart_contract.rs": {
+      "sha256": "5c5080b8e6cf6d210160ce7e900320daba2820b1226afa555f4923d94f629734",
+      "bytes": 6763
+    },
+    "src/confidential_computing/attestation_service/mod.rs": {
+      "sha256": "d3584d42a7c9d7e5af7dffa01af3baa271b97799b1c67612250738db8a0e818a",
+      "bytes": 14134
+    },
+    "src/confidential_computing/mod.rs": {
+      "sha256": "de851908bc263fde3d17f4773ae027beddb23181207765e5f96bf1fd77446b81",
+      "bytes": 1726
+    },
+    "src/confidential_computing/mpc/mod.rs": {
+      "sha256": "601880affe997c13f7e347668e7ca8a976e17e5b180a91e4151a8201f0a7af33",
+      "bytes": 16989
+    },
+    "src/confidential_computing/sgx/attestation.rs": {
+      "sha256": "c74cd6de9903be5694fb7724169965107f3c462e06a8588c5f7fe944db993e53",
+      "bytes": 8751
+    },
+    "src/confidential_computing/sgx/enclave_interface.rs": {
+      "sha256": "9daf3120ad0a7f9c54a821f5c864e23c4570c737192cd69b427e3fc61d3346b9",
+      "bytes": 7010
+    },
+    "src/confidential_computing/sgx/mod.rs": {
+      "sha256": "6559c1c7c66baea64a743e56fe8495e0d2db276219241dfa49196dd69d7849b3",
+      "bytes": 14832
+    },
+    "src/confidential_computing/sgx/quote_verifier.rs": {
+      "sha256": "6a4a0a4636514c17a7d41157c47080a706e7e20409584feaa993c0f4cbe2b9c2",
+      "bytes": 8669
+    },
+    "src/confidential_computing/sgx/sealed_storage.rs": {
+      "sha256": "23d0208d84fa0b2462927cbb56486f597e703d5026eda356cc87dc1eff5cfd0c",
+      "bytes": 12410
+    },
+    "src/confidential_computing/tee_common.rs": {
+      "sha256": "f03590548ab27b6ee85e872c51c7015992ad91ec5a299d2a4f0825cbe3427f4d",
+      "bytes": 2818
+    },
+    "src/confidential_computing/trustzone/attestation.rs": {
+      "sha256": "2e004e51d6ea23a45b96d32d867d3805fa0278a41fffd63b477c98ba304fe7d3",
+      "bytes": 4924
+    },
+    "src/confidential_computing/trustzone/interface.rs": {
+      "sha256": "ac055e37d97ceb35931288c1945644fa627f00d8332963754b4ab5ab1f3004a3",
+      "bytes": 6186
+    },
+    "src/confidential_computing/trustzone/mod.rs": {
+      "sha256": "13bd831d2dda631d3205166973a52c8190744cfb975061d70d9889be58418d1a",
+      "bytes": 6922
+    },
+    "src/critical_domains.rs": {
+      "sha256": "b49ed86072eff8afe3c5e726496c2bfc40e7b695d6e7bb93e09c50d17cc252c7",
+      "bytes": 42480
+    },
+    "src/differential_privacy.rs": {
+      "sha256": "13235dc92fca3e61ac79ba19e7bee8e56c55aa689a8347030c84825ce0fa5afb",
+      "bytes": 5117
+    },
+    "src/energy_grid.rs": {
+      "sha256": "11e3b530d8fdf0da851cdd4219d97bae0eec5b80706b780110cc462c2ff8bc17",
+      "bytes": 35001
+    },
+    "src/entropy_inject.rs": {
+      "sha256": "edb66e0f541759a6ea1984066044a76560852c5b0f58b6680a57783ab1289ed0",
+      "bytes": 2292
+    },
+    "src/hashing.rs": {
+      "sha256": "4cfa8f47df478c816e32231e0d425157ff09461fa1732f2d6c1be33e118a652c",
+      "bytes": 13516
+    },
+    "src/interop/did.rs": {
+      "sha256": "8e9327d5ba87973aaff6f73576b083d6d6f3d8984eb68eb48365cb1d58b1decf",
+      "bytes": 12092
+    },
+    "src/interop/jwk.rs": {
+      "sha256": "6f241ba8b9fce1c20a357b577e3ad9ad056f8c51002c0f8758a466604fbd20a8",
+      "bytes": 9910
+    },
+    "src/interop/mod.rs": {
+      "sha256": "4d5e0c92ac4227f00e3759713f84e518b0b8a0847871e43b4c34a984efac5d7e",
+      "bytes": 407
+    },
+    "src/kdf.rs": {
+      "sha256": "2229cb811f1f579762aea890bb52055a24bb4e05d6131187157f8ab64a854105",
+      "bytes": 3861
+    },
+    "src/lib.rs": {
+      "sha256": "206c873f73060d8dd42213275234851ebd107716934a1b7ef4ead7efca30e634",
+      "bytes": 5917
+    },
+    "src/main.rs": {
+      "sha256": "af24fcaf84714bae28b9e21eb52c9a5b46ba31beb9c0e7ea3e577736b486b97b",
+      "bytes": 20721
+    },
+    "src/mcp_gateway.rs": {
+      "sha256": "808cdebccd379deb2881208d7cac2dd49c01ab1f9281d711060f18b4f4788188",
+      "bytes": 11677
+    },
+    "src/ml_dsa.rs": {
+      "sha256": "1954ffb370f4176c1c6b2feac990eafefeaadea5a9ae9d87c9cd72fec6eab3aa",
+      "bytes": 6899
+    },
+    "src/performance/batch_ops.rs": {
+      "sha256": "9e410e098f9e133015f9c286fab3ee9596bfd38fdd2d791313fb7ff492170afd",
+      "bytes": 8035
+    },
+    "src/performance/key_cache.rs": {
+      "sha256": "598f6820564921378d0d903fa4f4c177e12638d11e125d4c6a39423f219136d6",
+      "bytes": 9729
+    },
+    "src/performance/mod.rs": {
+      "sha256": "c2a39a08cb767d50780ef25e0dc0e9afa29878646dc88bbb7cb7e883c9cba753",
+      "bytes": 447
+    },
+    "src/persistent_vault.rs": {
+      "sha256": "b6fd3a692feab5765f4ec81bc8850c1972b1f66385a84b014666662cf6426acf",
+      "bytes": 12925
+    },
+    "src/pqc_signatures.rs": {
+      "sha256": "71b10629e521d5f8d37b8c6348cb227e65bf206e46a9b45fac890476da210aa1",
+      "bytes": 14199
+    },
+    "src/profiles.rs": {
+      "sha256": "4cf975badac2b4ebef5e1b8061db9004d91d87a4b525be058cbd5c0706fd85b1",
+      "bytes": 6102
+    },
+    "src/qkd/mod.rs": {
+      "sha256": "5f040ff5f34852d53358d210eaefa387cb92987b3677e55a31944a5d8e7de24d",
+      "bytes": 12896
+    },
+    "src/quantum_kernel.rs": {
+      "sha256": "a864aff82630e22c976bac2bd66b802ee58b81d5cac6c8ce4cbbf3659a9fae26",
+      "bytes": 25003
+    },
+    "src/revocation.rs": {
+      "sha256": "3ba44928c98cecb0998c8865218275158f62a1d37bff15840d19e01c08040fe0",
+      "bytes": 7037
+    },
+    "src/rotation.rs": {
+      "sha256": "daa1a08623c11b26894ddc6955439e77972ad3f84fa3f5c2d20e8fbe9d26404a",
+      "bytes": 4673
+    },
+    "src/shamir.rs": {
+      "sha256": "821a024354795781cad2e23499f47a2b7499e79e264f105ff8b593a25a988c9e",
+      "bytes": 13476
+    },
+    "src/space_satcom.rs": {
+      "sha256": "efbbdbde45ccd3c4f7017615e8a5e10aec92e4c5bcb76b6d7724737195e0f0aa",
+      "bytes": 98646
+    },
+    "src/zero_copy.rs": {
+      "sha256": "92d34bdddbe0794d465133f5844d8844fe7ed39ef95ead63900edc84b8799278",
+      "bytes": 5045
     }
   }
 }
